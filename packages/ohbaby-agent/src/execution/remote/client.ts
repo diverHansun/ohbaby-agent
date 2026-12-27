@@ -548,11 +548,10 @@ export class ExecClient {
     );
   };
 
-  protocolError(message: string, sent = false): never {
-    // A receipt checked after dequeue belongs to one dispatched request.
-    // The shared close reason must not mark queued requests as sent.
-    this.finish(new ExecError("PROTOCOL_ERROR", message));
-    throw new ExecError("PROTOCOL_ERROR", message, sent);
+  protocolError(message: string): never {
+    const err = new ExecError("PROTOCOL_ERROR", message);
+    this.finish(err);
+    throw err;
   }
 
   /** Withdraw unsent work, then wait for receipts before closing stdin, under a single deadline. */

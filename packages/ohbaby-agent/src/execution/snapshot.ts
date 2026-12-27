@@ -36,7 +36,6 @@ export type SnapshotReader = (
   params: Fields,
   signal: AbortSignal,
   receive: (data: Fields) => void,
-  dispatch: { sent: boolean },
 ) => Promise<Fields>;
 
 export async function snapshotPage(
@@ -52,11 +51,10 @@ export async function snapshotPage(
       "Snapshots cannot resume from a cursor. Read again for a new sample.",
     );
   const model = filePath === MODEL;
-  const dispatch = { sent: false };
   const timer = new AbortController();
   const deadline = performance.now() + DEADLINE_MS;
   const timeout = setTimeout(() => {
-    timer.abort(new SnapshotError("TIMEOUT", dispatch.sent));
+    timer.abort(new SnapshotError("TIMEOUT"));
   }, DEADLINE_MS);
   const signal = AbortSignal.any([input.signal, timer.signal]);
   const chunks: Buffer[] = [];
@@ -88,22 +86,12 @@ export async function snapshotPage(
           if (!signal.aborted)
             chunks.push(Buffer.from(data.base64 as string, "base64"));
         },
-        dispatch,
       ),
     ]);
   } catch (error) {
-    if (timer.signal.aborted) throw new SnapshotError("TIMEOUT", dispatch.sent);
+    if (timer.signal.aborted) throw new SnapshotError("TIMEOUT");
     if (error instanceof ExecError && error.code === "BINARY_FILE")
       throw new BinaryTextFileError(filePath);
-    // A binding can abort every request with the same reason. Only this
-    // request's transport knows whether it had already left the host.
-    if (
-      error instanceof ExecError &&
-      error === signal.reason &&
-      dispatch.sent &&
-      !error.sent
-    )
-      throw new ExecError(error.code, error.message, true);
     throw error;
   } finally {
     signal.removeEventListener("abort", abort);
@@ -111,7 +99,7 @@ export async function snapshotPage(
   }
   input.signal.throwIfAborted();
   if (performance.now() >= deadline || timer.signal.aborted)
-    throw new SnapshotError("TIMEOUT", dispatch.sent);
+    throw new SnapshotError("TIMEOUT");
   const receipt = snapshotReceipt.parse(raw);
   const { startByte, sizeBytes, scannedBytes, stopReason } = receipt;
   let bytes = Buffer.concat(chunks);
@@ -225,29 +213,42 @@ export async function readRemoteSnapshot(
   if (binding.disconnected) signals.push(binding.disconnected);
   const signal = AbortSignal.any(signals);
   binding.check?.();
-  const page = await snapshotPage(
-    { ...input, signal },
-    identity,
-    async (params, signal, receive, dispatch) => {
-      try {
-        return await client.request("fs.readSnapshot", params, {
-          signal,
-          dispatch,
-          check: binding.check,
-          revoked: binding.revoked,
-          onEvent(_kind, data) {
-            receive(data);
-          },
-        });
-      } catch (error) {
-        if (error instanceof ExecError && error.code === "TIMEOUT")
-          throw new SnapshotError("TIMEOUT", error.sent);
-        throw error;
-      }
-    },
-    (message) => client.protocolError(message, true),
-  );
-  signal.throwIfAborted();
-  binding.check?.();
-  return page;
+  const dispatch = { sent: false };
+  const read: SnapshotReader = (params, signal, receive) =>
+    client.request("fs.readSnapshot", params, {
+      signal,
+      dispatch,
+      check: binding.check,
+      revoked: binding.revoked,
+      onEvent(_kind, data) {
+        receive(data);
+      },
+    });
+  try {
+    const page = await snapshotPage(
+      { ...input, signal },
+      identity,
+      read,
+      (message) => client.protocolError(message),
+    );
+    signal.throwIfAborted();
+    binding.check?.();
+    return page;
+  } catch (error) {
+    // Closing the channel or retiring a binding can abort several requests
+    // with the same reason, even after receipt. Never mutate that reason.
+    if (error instanceof ExecError) {
+      if (error.code === "TIMEOUT")
+        throw new SnapshotError("TIMEOUT", dispatch.sent || error.sent);
+      if (
+        dispatch.sent &&
+        !error.sent &&
+        (error.code === "DISCONNECTED" ||
+          error.code === "CANCELLED" ||
+          error.code === "PROTOCOL_ERROR")
+      )
+        throw new ExecError(error.code, error.message, true);
+    }
+    throw error;
+  }
 }

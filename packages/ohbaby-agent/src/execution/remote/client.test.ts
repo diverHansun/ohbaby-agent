@@ -2,7 +2,12 @@ import { readRemoteSnapshot } from "../snapshot.js";
 import { PassThrough, Writable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ExecClient, type ExecChannel, type ExecInfo } from "./client.js";
+import {
+  ExecClient,
+  ExecError,
+  type ExecChannel,
+  type ExecInfo,
+} from "./client.js";
 import { encodeFrame, type Fields, SEND_BYTES } from "./protocol.js";
 
 const host = vi.hoisted(() => ({ uptime: 1000 }));
@@ -923,3 +928,45 @@ it("reports a dispatched snapshot when the peer returns the wrong selection", as
   });
   await client.closed;
 });
+
+it.each(["signal", "check"] as const)(
+  "keeps dispatch status if %s revokes delivery after a valid snapshot receipt",
+  async (stage) => {
+    const peer = fakePeer();
+    const client = await peer.start({ capabilities: ["fs.readSnapshot"] });
+    const revoked = new AbortController();
+    const reason = new ExecError("CANCELLED", "Binding retired");
+    let retired = false;
+    const read = readRemoteSnapshot(
+      client,
+      {
+        filePath: "/proc/cpuinfo",
+        offset: 1,
+        limit: 1,
+        signal: new AbortController().signal,
+      },
+      { dev: "1", ino: "2" },
+      {
+        revoked: revoked.signal,
+        check() {
+          if (retired) throw reason;
+        },
+      },
+    );
+    peer.event(2, "fileChunk", { offset: 0, base64: "YQ==" });
+    peer.result(2, {
+      startByte: 0,
+      sizeBytes: 1,
+      scannedBytes: 1,
+      stopReason: "eof",
+    });
+    if (stage === "signal")
+      queueMicrotask(() => {
+        revoked.abort(reason);
+      });
+    else retired = true;
+    await expect(read).rejects.toMatchObject({ code: "CANCELLED", sent: true });
+    expect(reason.sent).toBe(false);
+    await client.close();
+  },
+);
