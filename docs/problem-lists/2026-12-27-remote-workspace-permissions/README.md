@@ -2,15 +2,22 @@
 
 用户选了远程项目，Agent 应能直接查看同一设备的普通系统信息。修改文件时，再按实际写入位置判断授权。
 
-先看 [问题、模块和验收编号对照表](improve-1/01-problem-analysis-and-current-state.md#问题对照表)。讨论、实施和复查沿用同一组 P 编号。设备本身的限制也列在表中，方便排查时分清责任。
+第一轮的 [问题、模块和验收编号对照表](improve-1/01-problem-analysis-and-current-state.md#问题对照表) 记录权限行为。第二轮讨论 [文件查询耗时](improve-2/01-problem-analysis-and-current-state.md)。P1、P2 是第二轮的两个实施阶段，与第一轮的 P01、P02 问题编号分开。
 
 ## 轮次
 
 | 轮次 | 开始日期 | 起因 | 状态 |
 | --- | --- | --- | --- |
 | improve-1 | 2026-12-27 | 树莓派工作区外读取被拦截，放宽读取后又发现虚拟文件误读 | S1 至 S6 已合入本地开发分支，双机联验及合并后复验完成，未发布 |
+| improve-2 | 2026-12-27 | 首轮验收后用真实模型复测，发现普通文件操作重复查询远端路径 | P1 先精简宿主，P2 按双机实测决定 |
 
-## 本轮文档
+## 第二轮 · 远程文件查询性能
+
+[00 讨论边界](improve-2/00-discussion.md) · [01 现状与实测](improve-2/01-problem-analysis-and-current-state.md) · [02 分阶段方案](improve-2/02-optimization-plan-and-change-scope.md) · [03 同类项目与双模型意见](improve-2/03-reference-projects.md) · [04 测试和验收](improve-2/04-test-and-acceptance.md)
+
+沿用首轮审批规则。Opus 主写，Neon 主持分支和独立验收，Codex 加固、双机复测并合并。结果另记第二轮的 `05-implementation-acceptance.md`。
+
+## 第一轮 · 权限与工具行为
 
 | 入口 | 用途 |
 | --- | --- |
@@ -23,7 +30,7 @@
 
 本轮覆盖会话绑定、文件和搜索工具、Shell、Permission、Sandbox、远端执行器及相关提示。保留 SSH 身份校验与断开规则。不调整设备用户组，不自动提权，不安装系统工具，不新增设备管理模式。
 
-## 阶段实施说明
+## 第一轮阶段实施说明
 
 需要分给多个 Agent 时，先看 [S2～S6 多会话实施指南](improve-1/dispatch/README.md)。第一批可分别发送 [S2](improve-1/dispatch/S2.md)、[S3](improve-1/dispatch/S3.md)、[S5](improve-1/dispatch/S5.md)。后续使用 [S4](improve-1/dispatch/S4.md)、[S6](improve-1/dispatch/S6.md) 和[集成验收任务](improve-1/dispatch/integration.md)。
 
