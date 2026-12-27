@@ -8,7 +8,7 @@
 
 | 轮次 | 开始日期 | 起因 | 状态 |
 | --- | --- | --- | --- |
-| improve-1 | 2026-12-27 | 树莓派工作区外读取被拦截，放宽读取后又发现虚拟文件误读 | S1 至 S5 已合入本地开发分支，S6 正在联验 |
+| improve-1 | 2026-12-27 | 树莓派工作区外读取被拦截，放宽读取后又发现虚拟文件误读 | S1 至 S6 已合入本地开发分支，双机联验及合并后复验完成，未发布 |
 
 ## 本轮文档
 
@@ -27,7 +27,7 @@
 
 需要分给多个 Agent 时，先看 [S2～S6 多会话实施指南](improve-1/dispatch/README.md)。第一批可分别发送 [S2](improve-1/dispatch/S2.md)、[S3](improve-1/dispatch/S3.md)、[S5](improve-1/dispatch/S5.md)。后续使用 [S4](improve-1/dispatch/S4.md)、[S6](improve-1/dispatch/S6.md) 和[集成验收任务](improve-1/dispatch/integration.md)。
 
-S1 至 S6 共 48 项设计已确认并完成补充复审。S3-3 采用 B 方案，仅对明确的简单查询信任账号原有登录环境。[S6-4](improve-1/stages/S6-integration.md#工具卡如何保持一致) 采用 B 方案，仅用一个可选标记说明错误首行能否作为摘要。S1 的[五项修复](improve-1/05-implementation-acceptance.md#五项修复复验)已复验。S2、S5、S3 依次合入本地开发分支，[联合验收](improve-1/05-implementation-acceptance.md#s2s3s5-联合验收)的代码基线为 `c2e672b1`。随后完成 [S4 验收](improve-1/05-implementation-acceptance.md#s4--写入与撤权)和 Windows 两项实机补验。
+S1 至 S6 共 48 项设计已确认并完成补充复审。S3-3 采用 B 方案，仅对明确的简单查询信任账号原有登录环境。[S6-4](improve-1/stages/S6-integration.md#工具卡如何保持一致) 采用 B 方案，仅用一个可选标记说明错误首行能否作为摘要。S1 的[五项修复](improve-1/05-implementation-acceptance.md#五项修复复验)已复验。S2、S5、S3 依次合入本地开发分支，[联合验收](improve-1/05-implementation-acceptance.md#s2s3s5-联合验收)的代码基线为 `c2e672b1`。随后完成 [S4 验收](improve-1/05-implementation-acceptance.md#s4--写入与撤权)和 Windows 两项实机补验。[S6 和整轮验收](improve-1/05-implementation-acceptance.md#s6--客户端与整轮验收)记录双机端到端结果与合并后修正。
 
 | 阶段 | 主要问题 | 交付与依赖 |
 | --- | --- | --- |
@@ -36,7 +36,7 @@ S1 至 S6 共 48 项设计已确认并完成补充复审。S3-3 采用 B 方案�
 | [S3 · Shell 与 Permission](improve-1/stages/S3-shell-and-permission.md) | P06–P08 | 已合入 `c2e672b1`，Windows 简单查询补验合入 `de721612` |
 | [S4 · 写入与撤权](improve-1/stages/S4-write-and-revocation.md) | P09–P11、P16 | 已合入 `7b9fea45`，写入、撤权和断线核查已复验 |
 | [S5 · 虚拟文件与协议](improve-1/stages/S5-virtual-file-protocol.md) | P12–P15 | 已合入 `a7658f74`，树莓派 CPU、型号及温度已实测 |
-| [S6 · 客户端与整机联验](improve-1/stages/S6-integration.md) | P17、P18，复核全部 18 项 | 复核新旧会话、工具卡、SSH、Files 和实机工作流 |
+| [S6 · 客户端与整机联验](improve-1/stages/S6-integration.md) | P17、P18，复核全部 18 项 | 已合入 `ddb2ca7f`，补验后的代码基线为 `61602671` |
 
 单人建议按 S1 → S2 → S3 → S5 → S4 → S6 推进，先验证树莓派的原始问题。使用三个实施会话时，先并行做 S2、S3 的命令分析和 S5 的快照协议。S2 合入后接通 S3、S5，同时准备 S6 的界面。S4 等 S2、S3，整机联验放在最后。共同修改的 remote/files.ts、fs.rs、environment.rs 先约定字段，由同一人合入公共入口。S2、S3、S5 联验是扩大读取的前提。本轮发布还需要通过 S4 写入回归和 S6 的整体验收。
 
