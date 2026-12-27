@@ -8,7 +8,7 @@
 
 | 轮次 | 开始日期 | 起因 | 状态 |
 | --- | --- | --- | --- |
-| improve-1 | 2026-12-27 | 树莓派工作区外读取被拦截，放宽读取后又发现虚拟文件误读 | S1、S2、S3、S5 已在本地集成，S4 可启动，S6 待实施 |
+| improve-1 | 2026-12-27 | 树莓派工作区外读取被拦截，放宽读取后又发现虚拟文件误读 | S1 至 S5 已合入本地开发分支，S6 正在联验 |
 
 ## 本轮文档
 
@@ -19,7 +19,7 @@
 | [02 · 修复方案与改动范围](improve-1/02-optimization-plan-and-change-scope.md) | 按阶段交付的行为、关键文件和函数、兼容与回滚 |
 | [03 · 参考项目](improve-1/03-reference-projects.md) | 相邻项目怎样处理同类问题，哪些做法适合沿用 |
 | [04 · 测试与验收](improve-1/04-test-and-acceptance.md) | 按问题编号复测，记录真实执行和拒绝位置 |
-| [05 · 实施验收](improve-1/05-implementation-acceptance.md) | S1 复验和 S2、S3、S5 的提交、冲突处理、回归及待联验项 |
+| [05 · 实施验收](improve-1/05-implementation-acceptance.md) | 按阶段记录独立验收、合并、双模型复审与实机结果 |
 
 本轮覆盖会话绑定、文件和搜索工具、Shell、Permission、Sandbox、远端执行器及相关提示。保留 SSH 身份校验与断开规则。不调整设备用户组，不自动提权，不安装系统工具，不新增设备管理模式。
 
@@ -27,16 +27,16 @@
 
 需要分给多个 Agent 时，先看 [S2～S6 多会话实施指南](improve-1/dispatch/README.md)。第一批可分别发送 [S2](improve-1/dispatch/S2.md)、[S3](improve-1/dispatch/S3.md)、[S5](improve-1/dispatch/S5.md)。后续使用 [S4](improve-1/dispatch/S4.md)、[S6](improve-1/dispatch/S6.md) 和[集成验收任务](improve-1/dispatch/integration.md)。
 
-S1 至 S6 共 48 项设计已确认并完成补充复审。S3-3 采用 B 方案，仅对明确的简单查询信任账号原有登录环境。[S6-4](improve-1/stages/S6-integration.md#工具卡如何保持一致) 采用 B 方案，仅用一个可选标记说明错误首行能否作为摘要。S1 的[五项修复](improve-1/05-implementation-acceptance.md#五项修复复验)已复验。S2、S5、S3 依次合入本地开发分支，[联合验收](improve-1/05-implementation-acceptance.md#s2s3s5-联合验收)的代码基线为 `c2e672b1`。下一步可分发 [S4 完整任务](improve-1/dispatch/S4.md)。S4 与 S6 尚未实施，完整发布验收待完成。
+S1 至 S6 共 48 项设计已确认并完成补充复审。S3-3 采用 B 方案，仅对明确的简单查询信任账号原有登录环境。[S6-4](improve-1/stages/S6-integration.md#工具卡如何保持一致) 采用 B 方案，仅用一个可选标记说明错误首行能否作为摘要。S1 的[五项修复](improve-1/05-implementation-acceptance.md#五项修复复验)已复验。S2、S5、S3 依次合入本地开发分支，[联合验收](improve-1/05-implementation-acceptance.md#s2s3s5-联合验收)的代码基线为 `c2e672b1`。随后完成 [S4 验收](improve-1/05-implementation-acceptance.md#s4--写入与撤权)和 Windows 两项实机补验。
 
 | 阶段 | 主要问题 | 交付与依赖 |
 | --- | --- | --- |
 | [S1 · 会话、诊断与错误处理](improve-1/stages/S1-session-diagnostics.md) | P01、P02、P16、P18 | [后端复验通过](improve-1/05-implementation-acceptance.md#五项修复复验)，错误来源和跨层样例可复用 |
-| [S2 · 读取与搜索](improve-1/stages/S2-read-and-search.md) | P03–P05 | 已合入 `fa799134`，提供核准读取目标及身份 |
-| [S3 · Shell 与 Permission](improve-1/stages/S3-shell-and-permission.md) | P06–P08 | 已合入 `c2e672b1`，完成 Shell 启动与精确授权联验 |
-| [S4 · 写入与撤权](improve-1/stages/S4-write-and-revocation.md) | P09–P11、P16 | 依赖已就绪，待实施跨目录写入、身份复核和断线核查 |
-| [S5 · 虚拟文件与协议](improve-1/stages/S5-virtual-file-protocol.md) | P12–P15 | 已合入 `a7658f74`，Linux CPU 已实测，温度及型号待实机验收 |
-| [S6 · 客户端与整机联验](improve-1/stages/S6-integration.md) | P17、P18，复核全部 18 项 | 用 S1 的样例准备客户端测试，最后复核新旧会话、工具卡、SSH 与 Files |
+| [S2 · 读取与搜索](improve-1/stages/S2-read-and-search.md) | P03–P05 | 已合入 `fa799134`，Windows 目录和搜索补验合入 `353c166b` |
+| [S3 · Shell 与 Permission](improve-1/stages/S3-shell-and-permission.md) | P06–P08 | 已合入 `c2e672b1`，Windows 简单查询补验合入 `de721612` |
+| [S4 · 写入与撤权](improve-1/stages/S4-write-and-revocation.md) | P09–P11、P16 | 已合入 `7b9fea45`，写入、撤权和断线核查已复验 |
+| [S5 · 虚拟文件与协议](improve-1/stages/S5-virtual-file-protocol.md) | P12–P15 | 已合入 `a7658f74`，树莓派 CPU、型号及温度已实测 |
+| [S6 · 客户端与整机联验](improve-1/stages/S6-integration.md) | P17、P18，复核全部 18 项 | 复核新旧会话、工具卡、SSH、Files 和实机工作流 |
 
 单人建议按 S1 → S2 → S3 → S5 → S4 → S6 推进，先验证树莓派的原始问题。使用三个实施会话时，先并行做 S2、S3 的命令分析和 S5 的快照协议。S2 合入后接通 S3、S5，同时准备 S6 的界面。S4 等 S2、S3，整机联验放在最后。共同修改的 remote/files.ts、fs.rs、environment.rs 先约定字段，由同一人合入公共入口。S2、S3、S5 联验是扩大读取的前提。本轮发布还需要通过 S4 写入回归和 S6 的整体验收。
 
