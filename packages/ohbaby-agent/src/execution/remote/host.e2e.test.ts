@@ -1027,12 +1027,31 @@ it("C3 keeps only unknown attempts across restart, verifies complete bytes on ex
     content,
   });
   expect(result.status).toBe("error");
-  expect(result.error?.message).toContain("Outcome unknown");
+  expect(result.output).toContain("Outcome unknown");
+  expect(result.output).toContain("Do not replay");
+  expect(result.error?.message).not.toContain("Outcome unknown");
   expect(await readFile(join(root, "note.txt"), "utf8")).toBe(content);
   closeDatabase();
   const db = initDatabase({ dbPath });
   expect(remoteWriteSummary(db, "host")).toEqual({ retained: 1, pending: 1 });
   const [row] = pendingRemoteWrites("host");
+  expect(result.output).toContain(row.id);
+  expect(result.error?.message).not.toContain(row.id);
+  const state = resultToToolState(result, note);
+  if (state.status !== "error") throw new Error("Expected failed write");
+  expect(state.output).toBe(result.output);
+  const model = toolResultContent({
+    id: "part",
+    sessionId: "host",
+    messageId: "msg",
+    orderIndex: 0,
+    type: "tool",
+    tool: "write",
+    callId: result.callId,
+    state,
+  });
+  expect(model.split(row.id)).toHaveLength(2);
+  expect(model).toContain("Do not replay");
   const reminder = createEnvironmentReminderProvider();
   const context = {
     sessionId: "host",
@@ -1103,6 +1122,17 @@ it("C3 keeps only unknown attempts across restart, verifies complete bytes on ex
   });
   expect(skipped.status).toBe("error");
   expect(calls.filter((op) => op === "fs.read")).toHaveLength(reads);
+  await rename(join(root, "note.txt"), join(root, "moved.txt"));
+  const absent = await execute("absent", "read", {
+    ...verify,
+    workspace: "pi",
+  });
+  expect(absent.output).toContain("original path does not exist");
+  expect(absent.output).toContain("outcome remains unknown");
+  expect(absent.output).toContain("Do not replay");
+  expect(pendingRemoteWrites("host")).toHaveLength(1);
+  expect(calls.filter((op) => op === "fs.read")).toHaveLength(reads);
+  await rename(join(root, "moved.txt"), join(root, "note.txt"));
   await writeFile(join(root, "note.txt"), "?" + content.slice(1));
   const mismatch = await execute("wrong-bytes", "read", {
     ...verify,
@@ -1257,6 +1287,37 @@ it.each([
         );
         expect(check.status, check.error?.message).toBe("success");
         expect(check.output).toContain("committed");
+        await rename(join(root, input.file_path), join(root, "moved.txt"));
+        const verify = {
+          workspace: "pi",
+          file_path: input.file_path,
+          verify_write: row.id,
+        };
+        const missing = await scheduler.execute(
+          request("missing", "read", verify),
+        );
+        expect(missing.output).toContain("committed");
+        expect(missing.output).toContain("original path does not exist");
+        expect(missing.output).toContain("Do not replay");
+        const moved = await scheduler.execute(
+          request("moved", "read", { ...verify, file_path: "moved.txt" }),
+        );
+        expect(moved.status).toBe("error");
+        expect(moved.error?.message).toContain("Do not replay");
+        expect(moved.error?.message).not.toContain("committed");
+        const differentSession = await scheduler.execute(
+          request("another-session", "read", verify, "other"),
+        );
+        expect(differentSession.error?.message).toContain("Cannot verify");
+        expect(differentSession.error?.message).not.toContain("committed");
+        const plain = await scheduler.execute(
+          request("plain", "read", { file_path: input.file_path }),
+        );
+        expect(plain.error?.message).toContain("ENOENT");
+        expect(remoteWriteSummary(db, "host")).toEqual({
+          retained: 1,
+          pending: 0,
+        });
         expect(calls).not.toContain("fs.read");
       } else {
         expect(reminder?.text).toContain("Unconfirmed remote write " + row.id);

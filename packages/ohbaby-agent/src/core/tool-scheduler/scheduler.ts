@@ -255,7 +255,7 @@ function executionFailure(
   error: unknown,
   stage: "preflight" | "execution",
   write?: ReturnType<typeof writeFacts>,
-): Pick<ToolCallResult, "error" | "metadata"> {
+): Pick<ToolCallResult, "error" | "metadata" | "output"> {
   const { environment: env } = prepared.request;
   const remote = prepared.target && env?.workspace && env.fs.id !== "local";
   const cause =
@@ -281,6 +281,13 @@ function executionFailure(
             ? " stopped before execution."
             : " stopped during execution.")
         : remoteFailure(cause, env.workspace, prepared.tool.name, stage);
+    // The model's error envelope already includes output. Keep the verification
+    // instructions in one place for both the live result and persisted history.
+    if (write?.metadata.outcomeUnknown === true)
+      return {
+        ...diagnostic(env.workspace, message, write.metadata),
+        output: write.output,
+      };
     return diagnostic(
       env.workspace,
       write ? message + " " + write.output : message,
