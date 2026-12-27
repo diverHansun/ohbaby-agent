@@ -298,3 +298,18 @@ it("keeps PowerShell cp positional semantics separate from GNU options", async (
     (await analyzeShellCommand("cp -t dir src", "powershell")).completeness,
   ).toBe("incomplete");
 });
+
+it("S3 preserves the last pipeline redirect and ignores descriptor copies", async () => {
+  const result = await analyzeShellCommand(
+    "cd ../x && cat a 2>&1 | wc -l <&0 > out",
+    "bash",
+  );
+  expect(result.simpleSyntax).toBe(true);
+  expect(result.commands.slice(1).map((c) => [c.cwd, c.operations])).toEqual([
+    ["../x", [{ original: "a", operation: "read" }]],
+    ["../x", [{ original: "out", operation: "write", redirect: true }]],
+  ]);
+  expect(
+    (await analyzeShellCommand("df -h /", "bash")).commands[0].pathArgs,
+  ).toEqual(["/"]);
+});

@@ -11,6 +11,12 @@ export type ShellCommandClass = "readonly" | "mutating" | "dangerous";
 
 const READONLY_ROOTS = new Set([
   "cat",
+  "df",
+  "free",
+  "uname",
+  "whoami",
+  "uptime",
+  "wc",
   "dir",
   "find",
   "get-childitem",
@@ -139,6 +145,7 @@ export function classifyShellCommandDetail(
     return chmodCommandClass(args);
   }
   if (detail.writesFiles) return "mutating";
+  if (root === "hostname" && !args.length) return "readonly";
   if (root === "git") {
     return gitCommandClass(args);
   }

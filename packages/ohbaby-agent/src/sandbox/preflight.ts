@@ -106,6 +106,16 @@ export async function preflightSandboxShellAnalysis(
   const git: GitTarget[] = [];
   const operations: ShellOperationFact[] = [];
   const reasons = new Set(input.shellAnalysis.incompleteReasons);
+  const p = pathFor(files.paths);
+  const inherited = files.id === "local" ? process.env.PATH : undefined;
+  if (
+    input.env?.PATH !== undefined ||
+    inherited?.split(p.delimiter).some((dir) => !p.isAbsolute(dir)) ||
+    Object.keys(input.env ?? {}).some((key) =>
+      /^(?:BASH_ENV|ENV|ZDOTDIR|BASH_FUNC_)/u.test(key),
+    )
+  )
+    reasons.add("Shell program resolution is overridden.");
   let changed = false;
   for (const command of commands) {
     const cwd = resolveAnalyzedPath(
@@ -116,6 +126,18 @@ export async function preflightSandboxShellAnalysis(
       files.paths,
     );
     const facts = [...commandPathFacts(command)];
+    if (
+      ["rg", "find"].includes(command.root) ||
+      (command.root === "grep" &&
+        command.tokens
+          .slice(1)
+          .some((arg) => /^-[^-]*[rR]|^--recursive/u.test(arg))) ||
+      (command.root === "ls" &&
+        command.tokens
+          .slice(1)
+          .some((arg) => /^-[^-]*R|^--recursive/u.test(arg)))
+    )
+      reasons.add("Search or recursive scope may include sensitive files.");
     if (command.root === "git") {
       const target = await inspectGit(
         command,

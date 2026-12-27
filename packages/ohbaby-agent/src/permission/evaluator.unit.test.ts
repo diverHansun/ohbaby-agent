@@ -543,11 +543,82 @@ it.each([
 ])("requires approval for cross-workspace task %s", async (command) => {
   expect((await bashPolicy(command)).decision.type).toBe("ask");
 });
-it("keeps normal repository task arguments but never remembers a deletion fact", async () => {
+it("requires approval for forwarded task arguments and never remembers a deletion fact", async () => {
   const command = "pnpm test -- --reporter=dot tests/example.test.ts";
-  expect((await bashPolicy(command)).decision.type).toBe("allow");
+  expect((await bashPolicy(command)).decision.type).toBe("ask");
   expect((await bashPolicy(command, true)).decision).toMatchObject({
     type: "ask",
     rememberable: false,
   });
 });
+it.each([
+  "ls -l",
+  "ls -la",
+  "df -h /",
+  "free -h",
+  "uname -a",
+  "whoami",
+  "hostname",
+  "uptime",
+  "cat a | wc -l",
+  "cd ../x && ls -la",
+  "ls 2>&1 | wc -l > count",
+  "cat <a | wc -l",
+  "wc -l <&0",
+])("S3 allows a fully described query: %s", async (command) => {
+  expect((await bashPolicy(command)).decision.type).toBe("allow");
+});
+it.each([
+  "ls -R",
+  "ls -lR src",
+  "grep -rl key .",
+  "rg --count key .",
+  "find .",
+  "cat *.txt",
+  "cat $FILE",
+  "hostname changed",
+  "PATH=./bin ls -la",
+  "env PATH=/tmp ls",
+  "source .profile && ls",
+  "alias ls=other && ls",
+  "ls() { echo test; }; ls",
+  "git status",
+  "git show HEAD:.env",
+  "ls > $OUT",
+])("S3 only asks once for uncertain scope: %s", async (command) => {
+  const policy = await bashPolicy(command);
+  expect(policy.decision).toMatchObject({ type: "ask", rememberable: false });
+  expect(policy.grantKey).toBeUndefined();
+});
+it("S3 keeps the last output in a single pipeline decision", async () => {
+  const policy = await bashPolicy("cat a | wc -l > ../count");
+  expect(policy.decision.type).toBe("ask");
+  expect(policy.summary).toContain("write ");
+  expect(policy.summary).toContain("count");
+});
+
+it("S3 does not trust relative search paths or empty PATH entries", async () => {
+  try {
+    for (const value of [".", "relative", ""]) {
+      vi.stubEnv("PATH", value);
+      expect((await bashPolicy("ls -la")).decision).toMatchObject({
+        type: "ask",
+        rememberable: false,
+      });
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it.skipIf(process.platform === "win32")(
+  "S3 checks explicit system paths without trusting project programs",
+  async () => {
+    expect((await bashPolicy("/bin/ls -l")).decision.type).toBe("allow");
+    expect((await bashPolicy("./ls -l")).decision.type).toBe("ask");
+    expect((await bashPolicy("/bin/ls .env")).decision).toMatchObject({
+      type: "ask",
+      rememberable: false,
+    });
+  },
+);

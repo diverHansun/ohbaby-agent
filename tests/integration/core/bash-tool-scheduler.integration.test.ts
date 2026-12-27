@@ -247,9 +247,8 @@ describe("bash tool scheduler integration", () => {
       "head -n 10 src/note.txt",
       "tail -n 10 src/note.txt",
       "wc -l src/note.txt",
-      "git status",
-      `cd "${workspace.split(path.sep).join("/")}" && git status --short --branch`,
-      "cd src && cd .. && git status --porcelain",
+      "ls -l",
+      "cat src/note.txt | wc -l",
       "cd src && ls && cat note.txt",
       "ls src 2>/dev/null",
     ];
@@ -270,17 +269,21 @@ describe("bash tool scheduler integration", () => {
     expect(spawn).toHaveBeenCalledTimes(commands.length + 1);
   });
 
-  it.each(["git log", "grep foo a.txt", "ls -R", "cd sub && git status"])(
-    "keeps the ordinary shell prompt for %s",
-    async (command) => {
-      await fs.mkdir(path.join(workspace, "sub"));
-      const { prompts, scheduler } = createHarness();
-      expect((await scheduler.execute(request("ask", command))).status).toBe(
-        "success",
-      );
-      expect(prompts).toMatchObject([{ type: "bash" }]);
-    },
-  );
+  it.each([
+    "git status",
+    "git status --porcelain",
+    "git log",
+    "grep foo a.txt",
+    "ls -R",
+    "cd sub && git status",
+  ])("keeps the ordinary shell prompt for %s", async (command) => {
+    await fs.mkdir(path.join(workspace, "sub"));
+    const { prompts, scheduler } = createHarness();
+    expect((await scheduler.execute(request("ask", command))).status).toBe(
+      "success",
+    );
+    expect(prompts).toMatchObject([{ type: "bash" }]);
+  });
 
   it("reads ordinary external files without any grants", async () => {
     const home = await fs.realpath(tempRoot);
@@ -481,7 +484,7 @@ function joint(
     },
   };
 }
-it("requires approval for a parent package script until the workspace has its own package.json", async () => {
+it("requires approval for both parent and workspace package scripts", async () => {
   const f = joint("default");
   const manifest = JSON.stringify({ scripts: { test: "echo test" } });
   await fs.writeFile(path.join(tempRoot, "package.json"), manifest);
@@ -490,16 +493,16 @@ it("requires approval for a parent package script until the workspace has its ow
   expect(f.spawn).not.toHaveBeenCalled();
 
   await fs.writeFile(path.join(workspace, "package.json"), manifest);
-  expect((await f.run("npm test")).status).toBe("success");
-  expect(f.ask).toHaveBeenCalledOnce();
-  expect(f.spawn).toHaveBeenCalledOnce();
+  expect((await f.run("npm test")).status).toBe("rejected");
+  expect(f.ask).toHaveBeenCalledTimes(2);
+  expect(f.spawn).not.toHaveBeenCalled();
 
   await fs.mkdir(path.join(workspace, "child"));
   expect((await f.run("npm test && cd child && npm test")).status).toBe(
     "rejected",
   );
-  expect(f.ask).toHaveBeenCalledTimes(2);
-  expect(f.spawn).toHaveBeenCalledOnce();
+  expect(f.ask).toHaveBeenCalledTimes(3);
+  expect(f.spawn).not.toHaveBeenCalled();
 });
 
 it.each(["default", "auto-review", "full-access"] as const)(
@@ -512,9 +515,6 @@ it.each(["default", "auto-review", "full-access"] as const)(
       "git add file.txt",
       "git commit -m first",
       "git commit -m second",
-      "pnpm test",
-      "npm run build",
-      "bash ./build.sh",
       "echo ok > report.txt",
       "cp a.txt b.txt",
     ]) {
@@ -529,7 +529,25 @@ it.each(["default", "auto-review", "full-access"] as const)(
     expect(next.status).toBe(level === "default" ? "rejected" : "success");
     expect(f.ask).toHaveBeenCalledTimes(level === "default" ? 1 : 0);
     expect(f.review).not.toHaveBeenCalled();
-    expect(f.spawn).toHaveBeenCalledTimes(level === "default" ? 8 : 9);
+    expect(f.spawn).toHaveBeenCalledTimes(level === "default" ? 5 : 6);
+    const before = f.spawn.mock.calls.length;
+    for (const cmd of [
+      "pnpm test",
+      "npm run build",
+      "bash ./build.sh",
+      "./build.sh",
+      "ls | ./build.sh",
+      "echo sample > build.sh && ./build.sh",
+    ]) {
+      expect((await f.run(cmd)).status, cmd).toBe(
+        level === "full-access" ? "success" : "rejected",
+      );
+    }
+    expect(f.ask).toHaveBeenCalledTimes(level === "default" ? 7 : 0);
+    expect(f.review).toHaveBeenCalledTimes(level === "auto-review" ? 6 : 0);
+    expect(f.spawn).toHaveBeenCalledTimes(
+      before + (level === "full-access" ? 6 : 0),
+    );
   },
 );
 it("T07 T08 T11 rechecks uncovered test without extending report approval", async () => {
@@ -541,7 +559,7 @@ it("T07 T08 T11 rechecks uncovered test without extending report approval", asyn
   });
   expect((await f.run("pnpm test > ../report.txt")).status).toBe("rejected");
   expect(f.review).toHaveBeenCalledTimes(2);
-  expect(f.review.mock.calls[0][0].summary).not.toContain("execute ");
+  expect(f.review.mock.calls[0][0].summary).toContain("execute ");
   expect(f.review.mock.calls[1][0].summary).toContain("execute ");
   expect(f.ask).not.toHaveBeenCalled();
   expect(f.spawn).not.toHaveBeenCalled();

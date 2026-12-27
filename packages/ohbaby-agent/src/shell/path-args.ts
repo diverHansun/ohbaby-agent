@@ -8,6 +8,7 @@ const PATH_COMMANDS = new Set([
   "copy",
   "del",
   "dir",
+  "df",
   "erase",
   "head",
   "less",
@@ -187,12 +188,20 @@ function copyPaths(
   return { pathArgs, copy: { sources, recursive } };
 }
 
+// An explicit path is only a candidate. Permission also checks the resolved file.
+export function systemQueryName(program: string): string | undefined {
+  return /^\/(?:usr\/)?bin\/(ls|df|free|uname|hostname|whoami|uptime|cat|head|tail|wc|pwd)$/u.exec(
+    program,
+  )?.[1];
+}
+
 /** Command-specific argv semantics only. Shell structure and redirection come from the AST. */
 export function extractShellPathFacts(
   command: ShellCommandFacts,
   powershell = false,
 ): ShellPathFacts {
-  const root = command.root;
+  const query = systemQueryName(command.tokens[0]);
+  const root = query ?? command.root;
   const args = command.tokens.slice(1);
   if (root === "cp") return copyPaths(args, powershell);
   const execution = resolveShellExecutionTarget(command.tokens);
@@ -201,9 +210,10 @@ export function extractShellPathFacts(
   const add = (value: string | undefined): void => {
     if (value && !URL_PATTERN.test(value)) paths.add(value);
   };
-  const directScript = looksLikePath(command.tokens[0] ?? "")
-    ? command.tokens[0]
-    : undefined;
+  const directScript =
+    !query && looksLikePath(command.tokens[0] ?? "")
+      ? command.tokens[0]
+      : undefined;
   const scripted = execution.executedScript ?? directScript;
   const gitWrites = new Set<string>();
   const gitPathCandidates = new Set<string>();
