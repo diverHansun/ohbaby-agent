@@ -72,11 +72,21 @@ fn unsupported_reparse() -> io::Error {
     )
 }
 
+// A query on an already opened handle gives only a Win32 error, not
+// the original NT status. Error 5 cannot prove an ordinary ACL denial.
+fn handle_error(error: io::Error) -> io::Error {
+    if error.kind() == io::ErrorKind::PermissionDenied {
+        io::Error::other(error)
+    } else {
+        error
+    }
+}
+
 fn identity(file: &File) -> io::Result<(FileType, u64)> {
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: the handle is borrowed for the call and info is a fixed-size output.
     if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
-        return Err(io::Error::last_os_error());
+        return Err(handle_error(io::Error::last_os_error()));
     }
     let id = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
     if id == 0 {
@@ -94,7 +104,7 @@ fn identity(file: &File) -> io::Result<(FileType, u64)> {
             )
         } == 0
         {
-            return Err(io::Error::last_os_error());
+            return Err(handle_error(io::Error::last_os_error()));
         }
         if kind(tag.FileAttributes, tag.ReparseTag) != FileType::Symlink {
             return Err(unsupported_reparse());
@@ -348,7 +358,7 @@ pub fn entries(
             if error.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) {
                 return Ok(());
             }
-            return Err(error.into());
+            return Err(handle_error(error).into());
         }
         let mut offset = 0;
         loop {
@@ -474,6 +484,10 @@ mod tests {
     #[test]
     fn windows_only_permission_denials_allow_partial_search() {
         use windows_sys::Win32::Foundation::{STATUS_DELETE_PENDING, STATUS_SHARING_VIOLATION};
+        let denied = io::Error::from_raw_os_error(
+            windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED as i32,
+        );
+        assert_eq!(handle_error(denied).kind(), io::ErrorKind::Other);
         assert_eq!(
             open_error(STATUS_ACCESS_DENIED).kind(),
             io::ErrorKind::PermissionDenied
