@@ -105,7 +105,7 @@ it.skipIf(process.platform === "win32")(
         (await probe("/usr/bin/git diff --stat", other)).policy("default")
           .decision,
       ).toMatchObject({ type: "ask", rememberable: false });
-      // The two Git inspections share the same 32 request slots with file tools.
+      // Git inspections share the same 32 request slots with file tools.
       const readGit = device.process.readGit;
       if (!readGit) throw new Error("Missing remote Git reader");
       const rootQuery = (): Promise<readonly string[]> =>
@@ -117,19 +117,21 @@ it.skipIf(process.platform === "win32")(
           args: ["rev-parse", "--show-toplevel"],
           env: {},
         });
-      const [a, b, page] = await Promise.all([
-        rootQuery(),
-        rootQuery(),
-        device.fs.readPage({
-          filePath: config,
-          offset: 1,
-          limit: 2,
-          signal: new AbortController().signal,
-        }),
-      ]);
-      expect(a).toEqual([remote]);
-      expect(b).toEqual([remote]);
-      expect(page.output).toContain("[core]");
+      for (const count of [2, 4]) {
+        const [repositories, page] = await Promise.all([
+          Promise.all(Array.from({ length: count }, rootQuery)),
+          device.fs.readPage({
+            filePath: config,
+            offset: 1,
+            limit: 2,
+            signal: new AbortController().signal,
+          }),
+        ]);
+        expect(repositories).toEqual(
+          Array.from({ length: count }, () => [remote]),
+        );
+        expect(page.output).toContain("[core]");
+      }
       const clean = await probe("/usr/bin/git status");
       for (const cmd of [
         "/usr/bin/git status",
