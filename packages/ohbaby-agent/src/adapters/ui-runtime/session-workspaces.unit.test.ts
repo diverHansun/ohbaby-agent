@@ -134,6 +134,32 @@ it("cannot read files or spawn commands on the host when SSH access is unavailab
   expect(dial).not.toHaveBeenCalled();
 });
 
+it.each(["account", "fingerprint"])(
+  "stops a child call if the bound %s changes",
+  async (field) => {
+    const { a, bind } = sessions();
+    const targets = await bind("child");
+    a.remoteWorkspace = {
+      ...initial,
+      target: {
+        ...target,
+        expectedIdentity: { ...target.expectedIdentity, [field]: "changed" },
+      },
+    };
+    const dial = vi
+      .spyOn(connections, "acquire")
+      .mockRejectedValue(new Error("unexpected SSH"));
+    const host = createToolHost(process.cwd(), targets);
+    const result = await host.execute("wrong-device", "read", {
+      file_path: "package.json",
+    });
+    expect(result.status).toBe("error");
+    expect(result.metadata?.sshCode).toBeUndefined();
+    expect(result.error?.message).toContain("did not run");
+    expect(dial).not.toHaveBeenCalled();
+  },
+);
+
 it("reminders list the SSH roots without disclosing the host or connecting to discover its shell", async () => {
   const { bind } = sessions();
   const dial = vi

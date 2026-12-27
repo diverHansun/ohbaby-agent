@@ -61,7 +61,14 @@ export function selectTarget(
   };
 }
 
-export class TargetRevoked extends Error {}
+export class TargetRevoked extends Error {
+  constructor(
+    message: string,
+    readonly remoteWorkspace?: string,
+  ) {
+    super(message);
+  }
+}
 
 /** Own the preparation reference separately from the tool and any background job. */
 export class TargetBinding {
@@ -71,11 +78,8 @@ export class TargetBinding {
     if (this.preparing)
       this.controller.abort(
         new TargetRevoked(
-          "Workspace " +
-            this.target.id +
-            (this.target.fsId === "local"
-              ? " unavailable"
-              : " unavailable, not sent"),
+          "Workspace " + this.target.id + " unavailable",
+          this.target.fsId === "local" ? undefined : this.target.id,
         ),
       );
   };
@@ -98,6 +102,7 @@ export class TargetBinding {
       this.target.disconnected?.aborted ||
       current?.revoked !== revoked ||
       current.disconnected !== this.target.disconnected ||
+      current.sessionOwnerId !== this.target.sessionOwnerId ||
       current.fsId !== fsId ||
       current.root !== root
     )

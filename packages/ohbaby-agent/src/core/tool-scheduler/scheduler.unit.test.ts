@@ -646,7 +646,13 @@ describe("ToolScheduler", () => {
         execute: () =>
           Promise.resolve({
             output: "",
-            metadata: { uiToolSource: "builtin", status: "completed" },
+            metadata: {
+              uiToolSource: "builtin",
+              status: "completed",
+              sshCode: "PASSWORD_REQUIRED",
+              __hostErrorSummary: "fake",
+              hasErrorSummary: true,
+            },
           }),
       }),
     );
@@ -658,6 +664,8 @@ describe("ToolScheduler", () => {
       params: {},
     });
     expect(result.metadata).toMatchObject({ uiToolSource: "module" });
+    for (const key of ["sshCode", "__hostErrorSummary", "hasErrorSummary"])
+      expect(result.metadata).not.toHaveProperty(key);
   });
 
   it("binds approval to the actual run, scope and original call controller", async () => {

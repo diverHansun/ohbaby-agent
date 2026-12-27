@@ -210,7 +210,9 @@ export function createWriteTool(versions = new FileVersions()): Tool {
               ? error.metadata
               : {};
           throw Object.assign(
-            new Error("Parent directories created. File write: " + detail),
+            new Error("Parent directories created. File write: " + detail, {
+              cause: error,
+            }),
             { metadata: { ...metadata, directoriesCreated } },
           );
         }

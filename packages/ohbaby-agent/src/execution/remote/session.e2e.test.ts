@@ -348,8 +348,10 @@ it("isolates a legacy paused binding, requires explicit restoration, and never f
     expect(A.manager.respond(a, stale.id, { type: "once" })).toBe("revoked");
     const denied = ["PASSWORD_REQUIRED", "PASSWORD_REJECTED"] as const;
     for (const code of denied) {
-      acquire.mockRejectedValueOnce(new SshLoginError("login", code));
-      expect(await A.execute(code, "read", text, a)).toMatchObject({
+      acquire.mockRejectedValueOnce(new SshLoginError("login", code, "SECRET"));
+      const result = await A.execute(code, "read", text, a);
+      expect(JSON.stringify(result)).not.toContain("SECRET");
+      expect(result).toMatchObject({
         status: "error",
         metadata: { sshCode: code },
       });

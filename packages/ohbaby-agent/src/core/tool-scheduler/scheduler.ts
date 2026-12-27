@@ -1,3 +1,5 @@
+import { ExecError } from "../../execution/remote/protocol.js";
+import { remoteFailure } from "../../execution/remote/diagnostics.js";
 import { SshLoginError } from "../../execution/ssh/identity.js";
 import {
   selectTarget,
@@ -174,12 +176,88 @@ export function timeoutForTool(
   return config.byTool?.[toolName] ?? config.defaultTimeout;
 }
 
-function envError(prepared: PreparedCall, error: unknown): string {
-  const id = prepared.request.environment?.workspace;
-  return id
-    ? "Workspace " + id + ", not sent: " + errorMessage(error)
-    : errorMessage(error);
+// This value is minted only for a bound builtin, never copied from a tool.
+// S6 compares it with the final first line after truncation and cancellation.
+function diagnostic(
+  workspace: string | undefined,
+  message: string,
+  metadata?: Record<string, unknown>,
+): Pick<ToolCallResult, "error" | "metadata"> {
+  return {
+    error: createError("ExecutionError", message),
+    metadata: {
+      ...metadata,
+      uiToolSource: "builtin",
+      workspace,
+      __hostErrorSummary: message.split("\n", 1)[0],
+    },
+  };
 }
+
+function executionFailure(
+  prepared: PreparedCall,
+  error: unknown,
+  stage: "preflight" | "execution",
+): Pick<ToolCallResult, "error" | "metadata"> {
+  const { environment: env } = prepared.request;
+  const remote = prepared.target && env?.workspace && env.fs.id !== "local";
+  const cause =
+    error instanceof Error && error.cause instanceof ExecError
+      ? error.cause
+      : error;
+  if (cause instanceof ExecError) {
+    if (!remote)
+      return {
+        error: createError("ExecutionError", "The remote request failed."),
+      };
+    const created =
+      error !== cause &&
+      isRecord(error) &&
+      isRecord(error.metadata) &&
+      error.metadata.directoriesCreated === true;
+    const message = remoteFailure(
+      cause,
+      env.workspace,
+      prepared.tool.name,
+      stage,
+    );
+    return diagnostic(
+      env.workspace,
+      created ? message + " Parent directories created." : message,
+      hostResultMetadata(
+        prepared,
+        created ? { directoriesCreated: true } : undefined,
+        false,
+      ),
+    );
+  }
+  const metadata =
+    isRecord(error) && isRecord(error.metadata)
+      ? hostResultMetadata(prepared, error.metadata, false)
+      : undefined;
+  if (remote && stage === "preflight")
+    return {
+      metadata,
+      error: createError(
+        "ExecutionError",
+        errorMessage(error) +
+          "\nWorkspace " +
+          env.workspace +
+          " · " +
+          prepared.tool.name +
+          " preflight failed. The requested operation did not run.",
+      ),
+    };
+  return {
+    metadata,
+    error: createError(
+      "ExecutionError",
+      errorMessage(error),
+      remote ? undefined : error,
+    ),
+  };
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -204,6 +282,8 @@ function hostResultMetadata(
       : {}),
   };
   Reflect.deleteProperty(metadata, "sshCode");
+  Reflect.deleteProperty(metadata, "__hostErrorSummary");
+  Reflect.deleteProperty(metadata, "hasErrorSummary");
   Reflect.deleteProperty(metadata, HOST_FILE_OP_KEY);
   const role = trustedToolAdmission(tool)?.fileOpKind;
   if (!role) {
@@ -561,9 +641,20 @@ export function createToolScheduler(
     const reason: unknown = controllers.get(identity(call))?.signal.reason;
     if (reason instanceof TargetRevoked) {
       transition(call, "error");
-      return makeResult(call, "error", {
-        error: createError("ExecutionError", reason.message),
-      });
+      return makeResult(
+        call,
+        "error",
+        reason.remoteWorkspace
+          ? diagnostic(
+              reason.remoteWorkspace,
+              "The workspace became unavailable.\nWorkspace " +
+                reason.remoteWorkspace +
+                " · " +
+                call.toolName +
+                " stopped before execution. Check the selected workspace.",
+            )
+          : { error: createError("ExecutionError", reason.message) },
+      );
     }
     transition(call, "cancelled");
     return makeResult(call, "cancelled", {
@@ -1058,9 +1149,11 @@ export function createToolScheduler(
         return makeCancelledResult(call, "Tool permission was cancelled");
       }
       transition(call, "error");
-      return makeResult(call, "error", {
-        error: createError("ExecutionError", errorMessage(error), error),
-      });
+      return makeResult(
+        call,
+        "error",
+        executionFailure(prepared, error, "preflight"),
+      );
     }
     if (isCancelled(call)) {
       return makeCancelledResult(call);
@@ -1281,17 +1374,19 @@ export function createToolScheduler(
           )
             ? { media: error.media as ToolExecutionResult["media"] }
             : {}),
-          metadata:
-            isRecord(error) && isRecord(error.metadata)
-              ? hostResultMetadata(prepared, error.metadata, false)
-              : undefined,
-          error: createError(
-            "ExecutionError",
-            error instanceof ResourceUnavailableError
-              ? "Tool not executed: a previous operation has unconfirmed cleanup and related resources remain protected. Continue independent work; if blocked, explain the reason to the user; do not automatically retry, poll, or repeatedly kill."
-              : errorMessage(error),
-            error,
-          ),
+          ...(error instanceof ResourceUnavailableError
+            ? {
+                error: createError(
+                  "ExecutionError",
+                  "Tool not executed: a previous operation has unconfirmed cleanup and related resources remain protected. Continue independent work; if blocked, explain the reason to the user; do not automatically retry, poll, or repeatedly kill.",
+                  error,
+                ),
+              }
+            : executionFailure(
+                prepared,
+                error,
+                call.startedAt !== undefined ? "execution" : "preflight",
+              )),
         },
         environment,
         {
@@ -1490,6 +1585,7 @@ export function createToolScheduler(
     const controller = new AbortController();
     controllers.set(identity(call), controller);
     const unbind = bindRequestSignal(call, request.signal);
+    let selectingRemote = false;
     let selectedId: string | undefined;
     let target: TargetBinding | undefined;
     const cleanup = async (): Promise<void> => {
@@ -1565,9 +1661,13 @@ export function createToolScheduler(
         ((admission?.fileAccess && admission.pathParam) ||
           admission?.prepareShell)
       ) {
+        selectingRemote = !!host?.targets?.ssh;
+        if (selectingRemote && !Object.hasOwn(request.params, "workspace"))
+          selectedId = host?.targets?.defaultId;
         const workspace = selectTarget(host, request.params);
         if (host && workspace) {
           if (admission.pathParam) selected?.(workspace.fsId);
+          selectingRemote = workspace.fsId !== "local";
           selectedId = workspace.id;
           const binding = new TargetBinding(host, workspace, controller);
           target = binding;
@@ -1617,6 +1717,18 @@ export function createToolScheduler(
       if (isStopped(call, controller) || isSchedulerAbortError(error))
         return { result: makeCancelledResult(call) };
       transition(call, "error");
+      if (!selectingRemote) {
+        return {
+          result: makeResult(call, "error", {
+            error: createError(
+              "ExecutionError",
+              error instanceof ExecError
+                ? "The remote request failed."
+                : errorMessage(error),
+            ),
+          }),
+        };
+      }
       const sshCode =
         error instanceof SshDisconnected
           ? "DISCONNECTED"
@@ -1625,17 +1737,18 @@ export function createToolScheduler(
                 error.code === "PASSWORD_REJECTED")
             ? error.code
             : undefined;
-      return {
-        result: makeResult(call, "error", {
-          metadata: sshCode && { sshCode },
-          error: createError(
-            "ExecutionError",
-            selectedId
-              ? "Workspace " + selectedId + ", not sent: " + errorMessage(error)
-              : errorMessage(error),
-          ),
-        }),
-      };
+      const failure = diagnostic(
+        selectedId,
+        error instanceof SshDisconnected
+          ? error.message
+          : error instanceof SshLoginError
+            ? error.publicMessage
+            : selectedId
+              ? remoteFailure(error, selectedId, request.toolName, "workspace")
+              : "No valid SSH workspace is available.\nSelect a workspace on the original device. The requested operation did not run.",
+        sshCode ? { sshCode } : undefined,
+      );
+      return { result: makeResult(call, "error", failure) };
     } finally {
       if (!transferred) await cleanup();
     }
@@ -1760,9 +1873,11 @@ export function createToolScheduler(
         });
       }
       transition(prepared.call, "error");
-      return makeResult(prepared.call, "error", {
-        error: createError("ExecutionError", envError(prepared, error)),
-      });
+      return makeResult(
+        prepared.call,
+        "error",
+        executionFailure(prepared, error, "preflight"),
+      );
     } finally {
       if (prepared.call.result) {
         publish({ phase: "settled", outcome: prepared.call.result });

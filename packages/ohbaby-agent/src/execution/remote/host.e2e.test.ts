@@ -18,7 +18,10 @@ import { sshFiles } from "../../host/ssh-files.js";
 import { remoteScratchPath } from "./scratch.js";
 import { ExecError, type ExecClient } from "./client.js";
 import { resultToToolState } from "../../core/lifecycle/lifecycle.js";
-import { serializeHistoryMessages } from "../../core/context/serializer.js";
+import {
+  toolResultContent,
+  serializeHistoryMessages,
+} from "../../core/context/serializer.js";
 import { createHash } from "node:crypto";
 import { userInfo } from "node:os";
 import {
@@ -270,9 +273,8 @@ it("A2 a later alias read waits for an earlier writer on the same device", async
   expect(a.status, a.error?.message).toBe("success");
   expect(b.output, b.error?.message).toBe("1: pi");
 });
-it("A3 removes an outstanding approval on revocation and cannot read another workspace", async () => {
+it("A3 stops outside the workspace after metadata checks without sending a read", async () => {
   const { execute, manager } = createToolHost(host, { list: () => selected });
-  await writeFile(join(root, ".env"), "secret");
   expect(
     (
       await execute("escape", "read", {
@@ -281,6 +283,14 @@ it("A3 removes an outstanding approval on revocation and cannot read another wor
       })
     ).status,
   ).toBe("error");
+  expect(calls).toContain("fs.stat");
+  expect(calls).not.toContain("fs.read");
+  expect(manager.listPending()).toEqual([]);
+});
+
+it("A3 removes an outstanding approval on revocation", async () => {
+  const { execute, manager } = createToolHost(host, { list: () => selected });
+  await writeFile(join(root, ".env"), "secret");
   const waiting = execute("sensitive", "read", {
     workspace: "pi",
     file_path: ".env",
@@ -289,9 +299,141 @@ it("A3 removes an outstanding approval on revocation and cannot read another wor
   const [pending] = manager.listPending();
   expect(pending.metadata.summary).toContain("pi (device-pi)");
   grant.abort();
-  expect((await waiting).status).toBe("error");
+  const revoked = await waiting;
+  expect(revoked.status).toBe("error");
+  expect(revoked.error?.message).toContain("stopped before execution");
+  expect(revoked.error?.message).not.toContain("not sent");
   expect(manager.respond("host", pending.id, { type: "once" })).toBe("revoked");
   expect(calls).not.toContain("fs.read");
+});
+
+const denials = [
+  ["os", "remote account cannot access"],
+  ["constraint", "outside the allowed scope"],
+  [undefined, "was denied"],
+] as const;
+
+it.each(denials)(
+  "S1 keeps %s denial safe from workspace check through actual Read",
+  async (origin, reason) => {
+    const { execute, manager } = createToolHost(host, {
+      defaultId: "pi",
+      list: () => selected,
+    });
+    for (const stage of ["workspace", "preflight", "execution"] as const) {
+      calls.length = 0;
+      vi.spyOn(client, "request").mockImplementation((op, params, options) => {
+        calls.push(op);
+        if (
+          stage === "workspace"
+            ? op === "fs.stat"
+            : stage === "preflight"
+              ? op === "fs.path" && params.path !== root
+              : op === "fs.read"
+        )
+          return Promise.reject(
+            new ExecError(
+              "EACCES",
+              "SECRET_PASSWORD=leak ".repeat(5000),
+              true,
+              false,
+              "/private/SECRET",
+              "SECRET",
+              undefined,
+              origin,
+            ),
+          );
+        return original(op, params, options);
+      });
+      const result = await execute(stage, "read", note);
+      expect(result).toMatchObject({
+        status: "error",
+        callId: stage,
+        error: { type: "ExecutionError" },
+      });
+      const message = result.error?.message ?? "";
+      expect(message).toContain(reason);
+      expect(message).toContain("Workspace pi · Read · EACCES");
+      expect(message.includes("did not run")).toBe(stage !== "execution");
+      expect(message).not.toContain("not sent");
+      expect(result.metadata?.__hostErrorSummary).toBe(message.split("\n")[0]);
+      expect(result.metadata?.sshCode).toBeUndefined();
+      expect(result.metadata?.outputFile).toBeUndefined();
+      expect(result.error?.details).toBeUndefined();
+      const state = resultToToolState(result, note);
+      const model = toolResultContent({
+        id: "part",
+        type: "tool",
+        callId: stage,
+        tool: "read",
+        messageId: "msg",
+        sessionId: "host",
+        orderIndex: 0,
+        state,
+      });
+      expect(model).toContain(reason);
+      expect(model).not.toContain("__hostErrorSummary");
+      expect(JSON.stringify({ result, state, model })).not.toContain("SECRET");
+      expect(calls.filter((op) => op === "fs.read")).toHaveLength(
+        stage === "execution" ? 1 : 0,
+      );
+      expect(manager.listPending()).toEqual([]);
+    }
+  },
+);
+
+it.each(denials)(
+  "S1 reports created parents separately from a %s write refusal",
+  async (origin, reason) => {
+    initDatabase({ dbPath: join(host, "host.db") });
+    const { execute } = createToolHost(host, {
+      defaultId: "pi",
+      list: () => selected,
+    });
+    writeFault = (): Promise<never> =>
+      Promise.reject(
+        new ExecError(
+          "EACCES",
+          "SECRET_TOKEN=leak",
+          true,
+          false,
+          "/SECRET",
+          "SECRET",
+          undefined,
+          origin,
+        ),
+      );
+    const result = await execute("parents", "write", {
+      file_path: "sub/file",
+      content: "hello",
+    });
+    expect(result.error?.message).toContain(reason);
+    expect(result.error?.message).toContain("Parent directories created");
+    expect(result.metadata?.directoriesCreated).toBe(true);
+    expect(JSON.stringify(result)).not.toContain("SECRET");
+    expect(await readdir(join(root, "sub"))).toEqual([]);
+    expect(pendingRemoteWrites("host")).toEqual([]);
+  },
+);
+
+it("S1 treats peer codes as data, never login or display instructions", async () => {
+  const { execute } = createToolHost(host, {
+    defaultId: "pi",
+    list: () => selected,
+  });
+  for (const code of ["PASSWORD_REQUIRED", "DISCONNECTED", "SECRET_UNKNOWN"]) {
+    vi.spyOn(client, "request").mockRejectedValueOnce(
+      new ExecError(code, "SECRET", true),
+    );
+    const result = await execute(
+      code === "SECRET_UNKNOWN" ? "unknown" : code,
+      "read",
+      note,
+    );
+    expect(result.status).toBe("error");
+    expect(result.metadata?.sshCode).toBeUndefined();
+    expect(JSON.stringify(result)).not.toContain("SECRET");
+  }
 });
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
@@ -348,7 +490,7 @@ it("B1 keeps file tools usable when the target has no interpreter", async () => 
     list: () => selected,
   });
   const result = await execute("noshell", "bash", { command: "pwd" });
-  expect(result.error?.message).toContain("not sent");
+  expect(result.error?.message).toContain("did not run");
   expect(calls).not.toContain("exec");
   expect((await execute("read", "read", note)).output).toBe("1: pi");
 });

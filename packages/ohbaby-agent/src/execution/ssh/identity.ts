@@ -37,6 +37,9 @@ export interface SshLoginOptions {
 
 export class SshLoginError extends Error {
   readonly login?: { host: string; account: string };
+  get publicMessage(): string {
+    return messages[this.code];
+  }
   constructor(
     readonly stage: "login" | "identity" | "admission",
     readonly code: keyof typeof messages,
