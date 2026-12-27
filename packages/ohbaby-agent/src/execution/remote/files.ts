@@ -59,16 +59,19 @@ function identity(
 ): Fields | undefined {
   if (!expected) return undefined;
   const { dev, ino } = expected;
-  if (version) {
-    if (Number(version[0]) !== dev || Number(version[1]) !== ino)
-      throw new ExecError("VERSION_CONFLICT", "File identity changed");
-    return { dev: version[0], ino: version[1] };
-  }
-  if (!Number.isSafeInteger(dev) || !Number.isSafeInteger(ino))
+  if (
+    [dev, ino].some((part) =>
+      typeof part === "number"
+        ? !Number.isSafeInteger(part)
+        : !field.safeParse(part).success,
+    )
+  )
     throw new ExecError(
       "EINVAL",
       "Cannot represent the expected file identity exactly",
     );
+  if (version && (String(dev) !== version[0] || String(ino) !== version[1]))
+    throw new ExecError("VERSION_CONFLICT", "File identity changed");
   return { dev: String(dev), ino: String(ino) };
 }
 
@@ -291,6 +294,12 @@ export function remoteFiles(
       throw err;
     }
     const version = result.version as FileVersion;
+    const expectedId = params.expectedDeviceInode as Fields | undefined;
+    if (
+      expectedId &&
+      (expectedId.dev !== version[0] || expectedId.ino !== version[1])
+    )
+      throw new ExecError("VERSION_CONFLICT", "File identity changed");
     const size = Number(version[2]);
     const startByte = result.startByte as number;
     const eof = result.eof === true;

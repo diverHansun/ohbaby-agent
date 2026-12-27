@@ -451,3 +451,93 @@ it.skipIf(process.platform === "win32")(
     }
   },
 );
+
+it("S2 classifies Linux process credentials by both spellings, without reading a process", async () => {
+  const files = {
+    ...localFiles,
+    id: "linux",
+    paths: {
+      home: "/account",
+      platform: "posix" as const,
+      caseSensitive: true,
+    },
+    targetPath: (path: string): Promise<string> =>
+      Promise.resolve(path === "/account/.ssh" ? "/x/keys" : path),
+    sensitiveLocations: (): { data: string } => ({ data: "/product" }),
+    realpath: (path: string): Promise<string> => Promise.resolve(path),
+    stat: vi
+      .fn()
+      .mockRejectedValue(Object.assign(new Error(), { code: "ENOENT" })),
+  };
+  const roots = [
+    {
+      kind: "session-scratch" as const,
+      path: "/product/sessions/owner/scratch",
+      source: files.id,
+    },
+  ];
+  const r = await sensitiveResources(files, roots);
+  for (const path of [
+    "/proc/self/environ",
+    "/proc/4321/environ",
+    "/proc/21/task/44/environ",
+    "/proc/thread-self/environ",
+    "/product/sessions/other/scratch/.env.example",
+    "/x/keys/.env.example",
+    roots[0].path + "/.env",
+  ]) {
+    expect(classifyResources(r, "/ordinary", path)).toContainEqual(
+      expect.objectContaining({ basis: "realpath" }),
+    );
+    expect(classifyResources(r, path, "/ordinary")).toContainEqual(
+      expect.objectContaining({ basis: "original" }),
+    );
+  }
+  for (const path of [
+    "/proc/cpuinfo",
+    "/x/environ",
+    "/x/.env.example",
+    roots[0].path + "/ok",
+  ])
+    expect(classifyResources(r, path, path)).toEqual([]);
+  const env = createTestEnvironment({
+    fs: files,
+    workdir: "/x",
+    platform: "linux",
+    trustedRoots: () => roots,
+  });
+  expect((await searchFilter(env, "/", "content")).excludeTrees).toContain(
+    "/proc",
+  );
+  expect((await searchFilter(env, "/proc", "content")).excludeNames).toContain(
+    "environ",
+  );
+  expect((await searchFilter(env, "/proc")).excludeNames).not.toContain(
+    "environ",
+  );
+  expect((await searchFilter(env, "/x", "content")).excludeNames).not.toContain(
+    "environ",
+  );
+  expect(
+    (
+      await searchFilter(
+        {
+          ...env,
+          searchScope: {
+            root: "/",
+            fsId: files.id,
+            exclude: [],
+            allowSensitive: true,
+          },
+        },
+        "/",
+        "content",
+      )
+    ).excludeTrees,
+  ).toEqual([]);
+  await expect(
+    (await searchFilter(env, roots[0].path, "content")).allowFile(
+      roots[0].path + "/ok",
+    ),
+  ).resolves.toBe(true);
+});

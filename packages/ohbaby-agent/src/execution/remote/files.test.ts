@@ -284,3 +284,22 @@ it("sends exact bytes and approval version, retaining commit warnings and ambigu
   ).rejects.toBe(lost);
   expect(f.request).toHaveBeenCalledTimes(2);
 });
+
+it("S2 sends exact decimal identities and rejects a mismatched receipt", async () => {
+  const f = new Fixture();
+  const exact = { dev: "12345678901234567890", ino: "9007199254740993" };
+  f.reply("x", 0, undefined, {
+    version: [exact.dev, exact.ino, ...version(1).slice(2)],
+  });
+  await f.files.readPage({ ...input, expectedDeviceInode: exact });
+  expect(f.request.mock.calls[0][1]).toMatchObject({
+    noFollow: true,
+    expectedDeviceInode: exact,
+  });
+  f.reply("x", 0, undefined, {
+    version: [exact.dev, "9007199254740992", ...version(1).slice(2)],
+  });
+  await expect(
+    f.files.readPage({ ...input, expectedDeviceInode: exact }),
+  ).rejects.toMatchObject({ code: "VERSION_CONFLICT" });
+});

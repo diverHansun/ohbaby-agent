@@ -53,6 +53,11 @@ export function classifySensitivePath(
   value: string,
   rules: TargetPaths = localPaths,
 ): DenylistReason | undefined {
+  if (
+    rules.platform === "posix" &&
+    /^\/proc\/(?:self|thread-self|\d+)(?:\/task\/\d+)?\/environ$/u.test(value)
+  )
+    return "credential";
   const name = pathFor(rules).basename(value).toLowerCase();
   if ((name === ".env" || name.startsWith(".env.")) && !templates.has(name))
     return "env-file";

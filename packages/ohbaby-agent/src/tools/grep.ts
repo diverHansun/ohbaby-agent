@@ -172,7 +172,7 @@ export function createGrepTool(options: FileReadOptions = {}): Tool {
             throw new Error("Excluded search file");
         }
         const filter = stats.isDirectory()
-          ? await searchFilter(environment, resolvedPath)
+          ? await searchFilter(environment, resolvedPath, "content")
           : undefined;
         if (filter && !environment.search.supportsFilter)
           throw new Error("Target cannot enforce search scope");
