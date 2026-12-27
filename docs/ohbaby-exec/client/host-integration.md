@@ -84,20 +84,24 @@ Exec 为 Read、Write、Edit、Bash 等工具提供执行能力。**先看原工
 
 **Permission 和 Auto-review 都由运行 Agent 的宿主负责。** 普通 TUI 中，宿主是启动 TUI 的机器。使用 `ohbaby serve` 时，宿主是运行服务的机器。Web 可以展示审批请求和接收用户选择。远端设备上的 `ohbaby-exec` 只接收具体操作和约束，即使安装了另一个 Agent，也不调用它。
 
-1. 宿主工具调度器确定目标。Sandbox 通过目标环境取得路径、文件身份等必要信息，宿主按[会话权限规则](../../problem-lists/2026-12-16-permission-policy/improve-1/00-discussion.md)判断放行、拒绝或需要审核。查询路径不代表已批准读取正文、写入或启动命令。
+1. 宿主工具调度器确定目标。Sandbox 通过目标环境取得路径、文件身份等必要信息，宿主按[当前会话审批表](../../problem-lists/2026-12-27-remote-workspace-permissions/improve-1/00-discussion.md#审批规则)判断放行、拒绝或需要审核。查询路径不代表已批准读取正文、写入或启动命令。
 2. 只有需要审核时才按当前模式请用户确认或执行 Auto-review。[宿主调度器](../../../packages/ohbaby-agent/src/core/tool-scheduler/scheduler.ts#L905)发起审核，[宿主运行时](../../../packages/ohbaby-agent/src/adapters/ui-runtime/composition.ts#L735)读取会话上下文，调用该会话配置的审核模型。模型可以由云服务提供。执行协议不向目标设备下发审核上下文、模型凭据或审批规则。
 3. 采纳审批结果、保存允许规则和发送操作前，宿主都要让原客户端当场检查是否长暂停，再核对[使用权](../../ssh/dfd-interface.md#使用权撤销通知)、请求、目标及授权是否仍有效。撤销时关闭审批，迟到的人工或自动批准既不能执行，也不能留下允许规则。审核拒绝、失败、超时或取消时不执行该操作。执行器仍要检查目录边界、文件版本和系统权限。
 
 | 情况 | 处理 |
 | --- | --- |
-| Ask for approval、Auto-review | 沿用现有规则判断普通工作区操作、敏感访问和命令。人工摘要与[自动审核](../../../packages/ohbaby-agent/src/permission/auto-review.ts#L81)均使用宿主核实的设备、工作区、实际路径或命令及启动目录 |
+| Ask for approval、Auto-review | 工作区外写入、敏感访问、脚本和无法确认的命令交给用户或 AI 审核。人工摘要与[自动审核](../../../packages/ohbaby-agent/src/permission/auto-review.ts#L81)共用设备、启动目录、命令和脚本、原路径与真实目标、显式输出及要建的目录。只在人工可记住项目任务时提醒任务定义可能变化 |
 | Full access | 对该会话已添加的远程工作区沿用此等级。仍检查工具资格、Shell 硬限制、目标身份、授权根、文件版本和系统访问结果。不能借此添加目录或访问未选设备 |
 | 记住的允许规则 | [精确授权](../../../packages/ohbaby-agent/src/permission/matcher.ts#L336)已有 `fsId`。普通路径和命令放行也要匹配目标，旧的无设备放行只用于本机。原有拒绝规则继续按既有等级及优先级判断。批准过本机命令不能作为批准树莓派命令的依据 |
 | 调用期间目标变化 | 每次查询、采纳审批、保存规则及实际发送前，都复核原工作区编号、目标身份、规范目录和会话断开状态。移除后即使重新添加同一路径或上级目录仍在，也不能借其他编号放行原调用 |
 
+新旧会话从下一次调用起使用同一规则，保留原权限档位和断开状态。旧版 [脚本规则](../../problem-lists/2026-12-16-permission-policy/improve-1/00-discussion.md#L155)、[项目任务用例](../../problem-lists/2026-12-16-permission-policy/improve-1/04-test-and-acceptance.md#L29)、[目录边界](../../problem-lists/2026-12-16-sandbox-boundary/improve-1/00-discussion.md#L31)和 [Git 用例](../../problem-lists/2026-12-16-sandbox-boundary/improve-1/04-test-and-acceptance.md#L61)保留当时的判断。现在运行项目脚本、测试和构建都按会话档位审批。Git 操作会触发钩子或无法确认时也要审批。详见[脚本和 Git 规则](../../problem-lists/2026-12-27-remote-workspace-permissions/improve-1/00-discussion.md#脚本执行)。
+
+客户端单独显示扫描不完整和输出截断。策略排除的内容见搜索正文。动态文件重读会重新采样。写入结果未知时保留原编号、目录变化和禁止重放的说明。只有起点仍有效且允许读取，才可核查原目标。迟到的回执只影响后续核查，不改写历史卡片。
+
 **移除目录只撤销该绑定。** 宿主取消相关等待和未发操作，不让同一工具继续发后续请求。上传尚未交出末块时，停止补块，按[原编号取消](./dfd-interface.md#通道提供方与客户端)，确定文件未提交。整帧或末块已交给写端时，保留回执或报告结果未知。已启动的命令仍由任务管理器跟踪。断开整个目标另按[会话断开与恢复](../../ssh/dfd-interface.md#会话断开与恢复)处理。
 
-**写入要沿用审批时的文件版本。** [Sandbox 已经取得版本](../../../packages/ohbaby-agent/src/sandbox/facts.ts#L197)，但[边界比较](../../../packages/ohbaby-agent/src/sandbox/facts.ts#L270)没有核对完整版本。现有 [Write](../../../packages/ohbaby-agent/src/tools/write.ts#L98) 和 [Edit](../../../packages/ohbaby-agent/src/tools/edit.ts#L102) 会检查过去观察到的版本。首次 Write 如果没有先 Read，仅凭这项检查可能覆盖用户在审批期间保存的内容。
+**写入沿用审批时的文件版本。** 即使首次 Write 前没有 Read，[Sandbox](../../../packages/ohbaby-agent/src/sandbox/facts.ts) 也会在准备和复核时检查目标，避免覆盖用户在审批期间保存的内容。
 
 - 宿主在发起审批时固定目标和完整的 [FileVersion](../../../packages/ohbaby-agent/src/tools/utils/file-versions.ts#L17)。直接放行时用本次准入检查取得的版本。执行前复核和工具读到的版本都要与它一致，远端写入再用同一个版本作为 [`previous`](../dfd-interface.md)。即使文件号没变，版本变化也要报冲突。已知旧版本的冲突检查照常保留，首次写入无需额外调用 Read。
 - 审批时文件不存在，只允许排他新建。期间有人抢先创建，或已存在的文件消失、路径改指其他文件，立即停止本次写入。不能用刚读到的版本替换原依据再试。

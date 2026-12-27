@@ -25,7 +25,7 @@
 - **Multi-protocol model support**: speaks `openai-compatible`, `openai-responses`, and `anthropic`, so it works with major API providers as well as local model servers.
 - The **desktop app**, [Ink](https://github.com/vadimdemedes/ink) terminal UI, and local web UI share your sessions on the same computer. In the app or web UI, choose an SSH host to work on a remote project.
 - **Built-in tools**: file read/edit, code search, shell execution, web search, and a todo list.
-- **Permission control**: risky actions pause for confirmation by default, and `/permission` switches a session to Full access when you don't want prompts.
+- **Permissions**. Agents can read ordinary files the account can access across the same device. Selected workspaces set the starting directory and where ordinary edits can run without approval. Use `/permission` to [choose how this chat handles other writes, sensitive files and scripts](docs/releases/unreleased.md#workspace-permissions).
 - **MCP and skills**: connect [MCP](https://modelcontextprotocol.io) servers for external tools, and load skills as `/` slash commands.
 - **Subagents**: hand off multi-step searches or subtasks to separate subagents.
 

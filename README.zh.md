@@ -25,7 +25,7 @@
 - **多协议接入**：支持 `openai-compatible`、`openai-responses` 和 `anthropic` 三种协议，主流厂商 API 或本地跑的模型都能接。
 - 桌面版、[Ink](https://github.com/vadimdemedes/ink) 终端界面和本地 Web 界面共用这台电脑上的会话记录。在桌面版或 Web 界面中，还可以通过 SSH 打开远端项目。
 - **内置工具**：包含文件读写、代码检索、Shell 命令执行、联网搜索和待办列表。
-- **权限控制**：有风险的操作默认会先询问确认，放心的任务可以用 `/permission` 切到 Full access。
+- **权限控制**。Agent 可以读取同一设备上当前账号有权读取的普通文件。工作区决定默认目录和可直接修改普通文件的范围。用 `/permission` 选择本会话如何[审批工作区外写入、敏感访问和脚本执行](docs/releases/unreleased.md#workspace-permissions)。
 - **MCP 与 skills**：可以连接 [MCP](https://modelcontextprotocol.io) server 引入外部工具，本地配好的 skill 会注册成 `/` 斜杠命令。
 - **子 Agent**：遇到耗时的代码搜索或多步任务，可以拆给独立的子 Agent 去跑。
 
