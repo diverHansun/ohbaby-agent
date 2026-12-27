@@ -11,7 +11,11 @@ import { Parser, Language, type Node } from "web-tree-sitter";
 import { classifyShellCommandDetail } from "../command-classifier.js";
 import { packageManager } from "../interpreters.js";
 import { normalizeGitArgs, safeGitMetadata } from "../git-args.js";
-import { extractShellPathFacts, systemQueryName } from "../path-args.js";
+import {
+  explicitToolName,
+  extractShellPathFacts,
+  systemQueryName,
+} from "../path-args.js";
 import type { ShellKind } from "../preflight.js";
 import { computeShellArityKey } from "./arity.js";
 import type { ShellAnalysisResult, ShellCommandAnalysis } from "./types.js";
@@ -471,9 +475,7 @@ export async function analyzeShellCommand(
           simpleSyntax &&=
             literalPath || (name.text === rawRoot && name.text === program);
           const root =
-            /^\/(?:usr\/)?bin\/(git|curl|wget)$/u.exec(program)?.[1] ??
-            packageManager(program) ??
-            rawRoot;
+            explicitToolName(program) ?? packageManager(program) ?? rawRoot;
           if (values[0] === undefined || !root)
             reasons.add("Command name cannot be determined.");
           const commandCwd = effective.cwdUnknown ? undefined : context.cwd;

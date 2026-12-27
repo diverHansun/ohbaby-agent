@@ -850,6 +850,14 @@ it.skipIf(process.platform === "win32")(
       list: () => selected,
     });
     manager.state.setLevel("full-access");
+    // Only a fixed PATH probe is separate from the two original shell launches.
+    const launched: unknown[] = [];
+    const probes: unknown[] = [];
+    fault = (op, params, options): ReturnType<ExecClient["request"]> => {
+      if (params.file === "/usr/bin/printenv") probes.push(params.args);
+      else launched.push(params.args);
+      return original(op, params, options);
+    };
     const failed = await execute("status", "bash", {
       command: "printf 'device permission denied' >&2; exit 1",
     });
@@ -868,7 +876,11 @@ it.skipIf(process.platform === "win32")(
       metadata: { exitCode: 0 },
     });
     expect(piped.output).toContain("ohbaby_missing_s1_command");
-    expect(calls.filter((op) => op === "exec")).toHaveLength(2);
+    for (const args of probes) expect(args).toEqual(["PATH"]);
+    expect(launched).toEqual([
+      ["-lc", "printf 'device permission denied' >&2; exit 1"],
+      ["-lc", "ohbaby_missing_s1_command | head"],
+    ]);
   },
 );
 
@@ -2418,5 +2430,38 @@ it.skipIf(process.platform === "win32")(
     } finally {
       vi.unstubAllEnvs();
     }
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "S3 checks device-only PATH entries before trusting a simple query",
+  async () => {
+    const bin = join(root, "bin");
+    await mkdir(bin);
+    await writeFile(join(bin, "ls"), "# fake", { mode: 0o755 });
+    try {
+      vi.stubEnv("PATH", bin + ":/usr/bin:/bin");
+      client = await pipes.connect();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const ask = vi.fn(() => Promise.resolve("reject" as const));
+    const h = createToolHost(
+      host,
+      { list: () => selected },
+      { permission: { ask } },
+    );
+    const launch = vi
+      .spyOn(h.registry, "start")
+      .mockRejectedValue(new Error("intercepted"));
+    for (const command of ["ls -l", "ls -l | wc -l"]) {
+      const result = await h.execute(command, "bash", {
+        workspace: "pi",
+        command,
+      });
+      expect(result.status, result.error?.message).toBe("rejected");
+    }
+    expect(launch).not.toHaveBeenCalled();
+    expect(ask).toHaveBeenCalledTimes(2);
   },
 );

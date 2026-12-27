@@ -1,6 +1,7 @@
 import { inspectGit, displayCommand, type GitTarget } from "./git.js";
 import { localFiles } from "../execution/local.js";
 import { gitGlobalPathArgs, normalizeGitArgs } from "../shell/git-args.js";
+import { explicitToolName } from "../shell/path-args.js";
 import { resolveProgram } from "./program.js";
 import type { ShellOperationFact, ShellProgram } from "./types.js";
 import { pathFor } from "../utils/path-canonicalize.js";
@@ -110,7 +111,16 @@ export async function preflightSandboxShellAnalysis(
   const p = pathFor(files.paths);
   const programs: ShellProgram[] = [];
   const inherited = files.id === "local" ? process.env.PATH : undefined;
-  let search = input.env?.PATH ?? inherited;
+  const builtin = (name: string): boolean =>
+    ["pwd", "cd", "echo", "printf", "exit"].includes(name);
+  const search =
+    input.env?.PATH ??
+    inherited ??
+    (commands.some(
+      ({ tokens: [name] }) => name && !name.includes("/") && !builtin(name),
+    )
+      ? await input.searchPath?.()
+      : undefined);
   const knownEnv =
     files.id === "local" ? { ...process.env, ...input.env } : (input.env ?? {});
   const runtimeOverride = [
@@ -166,12 +176,11 @@ export async function preflightSandboxShellAnalysis(
       reasons.add(
         "The login shell may select a different program. Approval applies only to this run.",
       );
-    const builtin = ["pwd", "cd", "echo", "printf"].includes(token);
     const inWorkspace = (file: string): boolean =>
       trustedRoots.some((root) => containsOrEqualPath(root, file, files.paths));
     const knownOverride =
       !token.includes("/") &&
-      !builtin &&
+      !builtin(token) &&
       search?.split(p.delimiter).some(inWorkspace);
     if (["source", "."].includes(token))
       reasons.add("Shell loads a script into the current environment.");
@@ -183,10 +192,8 @@ export async function preflightSandboxShellAnalysis(
       !command.hasDynamic &&
       (needsProgram ||
         knownOverride ||
-        (combined && !command.executedScript && !builtin))
+        (combined && !command.executedScript && !builtin(token)))
     ) {
-      if (search === undefined && !token.includes("/") && needsProgram)
-        search = await input.searchPath?.();
       const program = await resolveProgram(
         files,
         index,
@@ -231,9 +238,7 @@ export async function preflightSandboxShellAnalysis(
       const trusted =
         token.includes("/") &&
         program &&
-        /^\/(?:bin|usr\/bin|usr\/local\/bin|opt\/homebrew\/bin)\/git$/u.test(
-          program.candidate,
-        ) &&
+        explicitToolName(program.candidate) === "git" &&
         !/(?:^|\s)(?:PATH=|env\s|sudo\s)/u.test(command.source);
       const target = await inspectGit(
         command,

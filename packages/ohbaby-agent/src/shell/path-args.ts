@@ -189,6 +189,13 @@ function copyPaths(
   return { pathArgs, copy: { sources, recursive } };
 }
 
+/** Recognize arguments here. Git metadata still requires a trusted real program. */
+export function explicitToolName(program: string): string | undefined {
+  return /^\/(?:bin|usr\/bin|usr\/local\/bin|opt\/homebrew\/bin)\/(git|curl|wget)$/u.exec(
+    program,
+  )?.[1];
+}
+
 // An explicit path is only a candidate. Permission also checks the resolved file.
 export function systemQueryName(program: string): string | undefined {
   return /^\/(?:usr\/)?bin\/(ls|df|free|uname|hostname|whoami|uptime|cat|head|tail|wc|pwd)$/u.exec(
