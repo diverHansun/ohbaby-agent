@@ -542,6 +542,7 @@ it
       expect((await run(command)).status, command).toBe("success");
     expect(ask).not.toHaveBeenCalled();
     expect(review).not.toHaveBeenCalled();
+    expect((await run("ls -l", "")).status).toBe("rejected");
     expect((await run("ls -l", ".:/bin")).status).toBe("rejected");
     expect((await run("ls -l", "/bin")).status).toBe("rejected");
     expect((await run("pnpm test")).status).toBe("rejected");

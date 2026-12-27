@@ -62,6 +62,16 @@ class Fixture {
   }
 }
 
+it("preserves an explicitly empty POSIX PATH for the relative lookup check", async () => {
+  const f = new Fixture();
+  const search = f.process.searchPath?.();
+  f.emit("stdout", { base64: Buffer.from("\n").toString("base64") });
+  f.emit("exit", { ...exit, exitCode: 0 });
+  f.emit("outputClosed", { outputComplete: true });
+  await f.finish({ ...completed, exitCode: 0 });
+  await expect(search).resolves.toBe("");
+});
+
 it("skips the POSIX PATH probe on Windows", async () => {
   const request = vi
     .fn<ExecClient["request"]>()
