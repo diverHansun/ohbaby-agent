@@ -54,6 +54,10 @@ const reasons = new Map([
     "PARENT_IDENTITY_UNSUPPORTED",
     "Upgrade the executor to write across workspaces (fs.parentIdentity).",
   ],
+  [
+    "PARENT_IDENTITY_UNAVAILABLE",
+    "Cannot verify this Windows parent directory. Cross-workspace writes require a local NTFS volume.",
+  ],
   ["UNSUPPORTED", "The executor does not support this operation."],
   ["LIMIT_EXCEEDED", "The remote request exceeded an execution limit."],
   ["BUSY", "The remote resource or executor is busy."],

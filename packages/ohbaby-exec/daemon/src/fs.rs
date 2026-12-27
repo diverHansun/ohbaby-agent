@@ -18,7 +18,10 @@ impl Identity {
         if !meta.is_dir() {
             return Err(Error::new("VERSION_CONFLICT", "Write directory changed"));
         }
-        let [dev, ino, ..] = version(path, &meta)?;
+        #[cfg(unix)]
+        let [dev, ino, ..] = unix_version(&meta)?;
+        #[cfg(windows)]
+        let [dev, ino, ..] = windows_parent_version(path)?;
         if ino == "0" {
             return Err(Error::new("UNSUPPORTED", "Directory identity unavailable"));
         }
@@ -98,6 +101,102 @@ fn unix_version(meta: &Metadata) -> Result<Version> {
         nanos(meta.mtime(), meta.mtime_nsec()),
         nanos(meta.ctime(), meta.ctime_nsec()),
     ])
+}
+
+// The protocol carries a 64-bit index. ReFS requires 128 bits, and FAT
+// directory entries do not have a stable index. A network share can also
+// report NTFS, so check the device backing this particular open handle.
+#[cfg(any(windows, test))]
+fn local_ntfs(path: &[u16], filesystem: &[u16]) -> bool {
+    filesystem
+        .iter()
+        .copied()
+        .take(5)
+        .eq("NTFS\0".encode_utf16())
+        && String::from_utf16_lossy(path)
+            .strip_prefix(r"\Device\HarddiskVolume")
+            .and_then(|tail| tail.split_once('\\'))
+            .is_some_and(|(id, _)| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+}
+
+#[cfg(windows)]
+fn windows_parent_version(path: &Path) -> Result<Version> {
+    use std::os::windows::{
+        fs::{MetadataExt, OpenOptionsExt},
+        io::AsRawHandle,
+    };
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_READ_ATTRIBUTES, GetFinalPathNameByHandleW, GetVolumeInformationByHandleW,
+        VOLUME_NAME_NT,
+    };
+    let file = File::options()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(Error::new("VERSION_CONFLICT", "Write directory changed"));
+    }
+    let handle = file.as_raw_handle();
+    let mut name = vec![0u16; 32768];
+    let mut filesystem = [0u16; 32];
+    // SAFETY: file owns the handle throughout both calls and each output
+    // buffer has the requested capacity in UTF-16 code units.
+    let (n, ok) = unsafe {
+        (
+            GetFinalPathNameByHandleW(handle, name.as_mut_ptr(), name.len() as u32, VOLUME_NAME_NT),
+            GetVolumeInformationByHandleW(
+                handle,
+                null_mut(),
+                0,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                filesystem.as_mut_ptr(),
+                filesystem.len() as u32,
+            ),
+        )
+    };
+    if ok == 0
+        || !name
+            .get(..n as usize)
+            .is_some_and(|path| local_ntfs(path, &filesystem))
+    {
+        return Err(Error::new(
+            "PARENT_IDENTITY_UNAVAILABLE",
+            "Expected a local NTFS directory",
+        ));
+    }
+    win_version(&file)
+}
+
+#[test]
+fn cross_root_windows_parent_requires_a_known_local_ntfs_device() {
+    let supported = |path: &str, fs: &str| {
+        local_ntfs(
+            &path.encode_utf16().collect::<Vec<_>>(),
+            &fs.encode_utf16().collect::<Vec<_>>(),
+        )
+    };
+    let volume = r"\Device\HarddiskVolume12\";
+    assert!(supported(volume, "NTFS\0"));
+    assert!(supported(
+        &format!("{volume}nested\\{}", "x".repeat(300)),
+        "NTFS\0"
+    ));
+    for fs in ["ReFS\0", "FAT32\0", "exFAT\0", "", "NTFS", "NTFSX\0"] {
+        assert!(!supported(volume, fs));
+    }
+    for path in [
+        "",
+        r"\Device\Mup\host\share",
+        r"\Device\HarddiskVolume\",
+        r"\Device\HarddiskVolume2x\",
+    ] {
+        assert!(!supported(path, "NTFS\0"));
+    }
 }
 
 #[cfg(windows)]
