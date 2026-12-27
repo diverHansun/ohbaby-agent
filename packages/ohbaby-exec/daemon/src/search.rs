@@ -395,6 +395,7 @@ fn grep_file(
     if !meta.is_file() {
         return Err(Error::invalid());
     }
+    let version = crate::fs::opened_version(&file)?;
     let path = paths::text(path)?;
     let mut scan = Scan {
         matcher,
@@ -432,8 +433,7 @@ fn grep_file(
             ));
         }
     }
-    let end = file.metadata()?;
-    if meta.len() != end.len() || meta.modified()? != end.modified()? {
+    if version != crate::fs::opened_version(&file)? {
         return Err(Error::new(
             "VERSION_CONFLICT",
             "File changed while scanning",
@@ -470,7 +470,7 @@ mod pinned {
             if !found.is_none() {
                 return found.is_ignore();
             }
-            for priority in 0..3 {
+            for priority in 0..4 {
                 for (kind, rules) in self.ignores.iter().rev() {
                     if *kind == priority {
                         let found = rules.matched(path, is_dir);
@@ -501,15 +501,83 @@ mod pinned {
             }
         }
 
-        fn visit(&mut self, dir: File, base: &Path, batch: &mut Batch<'_>) -> Result<()> {
+        // .git is never walked. Load only the repository's local exclusion
+        // file, without following a gitfile, redirected directory or symlink.
+        fn git_exclude(
+            &self,
+            dir: &File,
+            base: &Path,
+            git: &Entry,
+            batch: &mut Batch<'_>,
+        ) -> Result<Option<File>> {
+            let Some(mut parent) = self.child(dir, git, batch)? else {
+                return Ok(None);
+            };
+            let mut path = base.join(".git");
+            for (name, kind) in [
+                ("info", FileType::Directory),
+                ("exclude", FileType::RegularFile),
+            ] {
+                path.push(name);
+                if self
+                    .filter
+                    .excluded(&path, kind == FileType::RegularFile, true)
+                {
+                    batch.restricted.store(true, Ordering::Relaxed);
+                    return Ok(None);
+                }
+                let entry = match Entry::at(&parent, name.as_ref()) {
+                    Ok(e) if e.kind == kind => e,
+                    Ok(_) => return Ok(None),
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+                    Err(e)
+                        if self.search.allow_partial
+                            && e.kind() == io::ErrorKind::PermissionDenied =>
+                    {
+                        batch.partial = true;
+                        return Ok(None);
+                    }
+                    Err(e) => return Err(e.into()),
+                };
+                let Some(next) = self.child(&parent, &entry, batch)? else {
+                    return Ok(None);
+                };
+                parent = next;
+            }
+            Ok(Some(parent))
+        }
+
+        fn list(&mut self, dir: &File, base: &Path, batch: &mut Batch<'_>) -> Result<Vec<Entry>> {
             let mut entries = Vec::new();
-            let listed = directory::entries(batch.ctx, &dir, |entry| {
+            let listed = directory::entries(batch.ctx, dir, |name, kind| {
+                let path = base.join(name);
+                if self.filter.excluded(
+                    &path,
+                    kind == FileType::RegularFile,
+                    self.matcher.is_some(),
+                ) {
+                    batch.restricted.store(true, Ordering::Relaxed);
+                    return Ok(());
+                }
+                let entry = match Entry::at(dir, name) {
+                    Ok(entry) => entry,
+                    Err(e)
+                        if self.search.allow_partial
+                            && e.kind() == io::ErrorKind::PermissionDenied =>
+                    {
+                        batch.partial = true;
+                        return Ok(());
+                    }
+                    Err(e) => return Err(e.into()),
+                };
                 let is_file = entry.kind == FileType::RegularFile;
                 if !is_file && entry.kind != FileType::Directory {
                     return Ok(());
                 }
-                let path = base.join(&entry.name);
-                if self.filter.excluded(&path, is_file, self.matcher.is_some()) {
+                if is_file
+                    && kind != FileType::RegularFile
+                    && self.filter.excluded(&path, true, self.matcher.is_some())
+                {
                     batch.restricted.store(true, Ordering::Relaxed);
                 } else {
                     entries.push(entry);
@@ -521,17 +589,25 @@ mod pinned {
                 if base != self.search.target && self.search.allow_partial && error.code == "EACCES"
                 {
                     batch.partial = true;
-                    return Ok(());
+                    return Ok(Vec::new());
                 }
                 return Err(error);
             }
             entries.sort_unstable_by(|a, b| a.name.cmp(&b.name));
-            let restore = self.ignores.len();
             if !self.search.include_ignored {
-                for (priority, name) in [".rgignore", ".ignore", ".gitignore"].iter().enumerate() {
+                for (priority, name) in [".rgignore", ".ignore", ".gitignore", ".git"]
+                    .iter()
+                    .enumerate()
+                {
+                    let git = *name == ".git";
+                    let expected = if git {
+                        FileType::Directory
+                    } else {
+                        FileType::RegularFile
+                    };
                     let Some(entry) = entries
                         .iter()
-                        .find(|e| e.kind == FileType::RegularFile && e.name == *name)
+                        .find(|e| e.kind == expected && e.name == *name)
                     else {
                         continue;
                     };
@@ -539,18 +615,65 @@ mod pinned {
                         batch.restricted.store(true, Ordering::Relaxed);
                         continue;
                     }
-                    let Some(mut file) = self.child(&dir, entry, batch)? else {
+                    let file = if git {
+                        self.git_exclude(dir, base, entry, batch)?
+                    } else {
+                        self.child(dir, entry, batch)?
+                    };
+                    let Some(mut file) = file else {
                         continue;
                     };
                     let mut builder = GitignoreBuilder::new(base);
                     for line in BufReader::new(Reader(&mut file, batch.ctx)).lines() {
-                        let _ = builder.add_line(None, &line?);
+                        match line {
+                            Ok(line) => {
+                                let _ = builder.add_line(None, &line);
+                            }
+                            // Match ignore's best-effort parsing of non-UTF-8 rules.
+                            Err(error) if error.kind() == io::ErrorKind::InvalidData => break,
+                            Err(error) => return Err(error.into()),
+                        }
                     }
                     self.ignores
                         .push((priority, builder.build().map_err(|_| Error::invalid())?));
                 }
             }
-            for entry in entries {
+            Ok(entries)
+        }
+
+        // Keep the approved root pinned. Reopen deep ancestors relative to it
+        // with each recorded identity, instead of holding one fd per level.
+        fn visit(&mut self, root: File, start: &Path, batch: &mut Batch<'_>) -> Result<()> {
+            struct Parent {
+                child: Entry,
+                remaining: std::vec::IntoIter<Entry>,
+                rules: usize,
+                dir: Option<File>,
+            }
+            let mut parents: Vec<Parent> = Vec::new();
+            let mut dir = root.try_clone()?;
+            let mut base = start.to_owned();
+            let mut entries = self.list(&dir, &base, batch)?.into_iter();
+            loop {
+                let Some(entry) = entries.next() else {
+                    let Some(parent) = parents.pop() else { break };
+                    base.pop();
+                    self.ignores.truncate(parent.rules);
+                    entries = parent.remaining;
+                    if entries.len() == 0 {
+                        continue;
+                    }
+                    if let Some(saved) = parent.dir {
+                        dir = saved;
+                    } else {
+                        dir = root.try_clone()?;
+                        for ancestor in &parents {
+                            batch.ctx.check()?;
+                            dir = ancestor.child.open(&dir)?;
+                        }
+                    }
+                    continue;
+                };
                 batch.ctx.check()?;
                 let path = base.join(&entry.name);
                 let is_dir = entry.kind == FileType::Directory;
@@ -559,7 +682,17 @@ mod pinned {
                 }
                 if is_dir {
                     if let Some(child) = self.child(&dir, &entry, batch)? {
-                        self.visit(child, &path, batch)?;
+                        let rules = self.ignores.len();
+                        let next = self.list(&child, &path, batch)?.into_iter();
+                        parents.push(Parent {
+                            child: entry,
+                            remaining: entries,
+                            rules,
+                            dir: (parents.len() < 16).then_some(dir),
+                        });
+                        dir = child;
+                        base = path;
+                        entries = next;
                     }
                 } else if let Some(matcher) = self.matcher {
                     if let Some(file) = self.child(&dir, &entry, batch)? {
@@ -578,7 +711,6 @@ mod pinned {
                     break;
                 }
             }
-            self.ignores.truncate(restore);
             Ok(())
         }
     }
@@ -836,6 +968,61 @@ mod tests {
         assert_eq!(paths, vec![json!(".ignore")]);
         let (_, paths) = search("search.glob", params(&root, "**/*.log")).unwrap();
         assert_eq!(paths, vec![json!("visible.log")]);
+    }
+
+    #[test]
+    fn uses_repository_excludes_without_following_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::create_dir_all(root.join(".git/info")).unwrap();
+        fs::write(root.join(".git/info/exclude"), "skip.txt\n").unwrap();
+        fs::write(root.join("skip.txt"), "no").unwrap();
+        fs::write(root.join("keep.txt"), "ok").unwrap();
+        let (_, paths) = search("search.glob", params(&root, "**")).unwrap();
+        assert_eq!(paths, vec![json!("keep.txt")]);
+        let mut request = params(&root, "**");
+        request["includeIgnored"] = json!(true);
+        let (_, paths) = search("search.glob", request).unwrap();
+        assert_eq!(paths, vec![json!("keep.txt"), json!("skip.txt")]);
+        #[cfg(unix)]
+        {
+            fs::remove_file(root.join(".git/info/exclude")).unwrap();
+            std::os::unix::fs::symlink("../../keep.txt", root.join(".git/info/exclude")).unwrap();
+            fs::write(root.join("keep.txt"), "skip.txt").unwrap();
+            assert_eq!(
+                search("search.glob", params(&root, "**")).unwrap().1.len(),
+                2
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn preserves_rules_preceding_non_utf8_ignore_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::write(root.join(".gitignore"), b"skip.txt\n# \xff\n").unwrap();
+        fs::write(root.join("skip.txt"), "no").unwrap();
+        let (_, paths) = search("search.glob", params(&root, "**")).unwrap();
+        assert_eq!(paths, vec![json!(".gitignore")]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resumes_siblings_after_a_deep_subtree() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let mut path = root.clone();
+        for _ in 0..140 {
+            path.push("a");
+            fs::create_dir(&path).unwrap();
+        }
+        fs::write(path.join("inner"), "match").unwrap();
+        fs::write(path.parent().unwrap().join("z"), "match").unwrap();
+        fs::write(root.join("last"), "match").unwrap();
+        let (_, rows) = search("search.grep", params(&root, "match")).unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[2]["path"], json!(root.join("last")));
     }
 
     #[test]

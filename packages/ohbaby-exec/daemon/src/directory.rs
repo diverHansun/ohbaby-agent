@@ -32,6 +32,19 @@ pub struct Entry {
 }
 
 impl Entry {
+    pub fn at(dir: &File, name: &OsStr) -> io::Result<Self> {
+        let stat = statat(dir, name, AtFlags::SYMLINK_NOFOLLOW).map_err(io::Error::from)?;
+        Ok(Entry {
+            name: name.to_owned(),
+            kind: FileType::from_raw_mode(stat.st_mode),
+            #[cfg(target_os = "macos")]
+            dev: stat.st_dev as u64,
+            #[cfg(not(target_os = "macos"))]
+            dev: stat.st_dev,
+            ino: stat.st_ino,
+        })
+    }
+
     pub fn open(&self, parent: &File) -> io::Result<File> {
         let mut flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC | OFlags::NOFOLLOW;
         if self.kind == FileType::Directory {
@@ -49,25 +62,18 @@ impl Entry {
 pub fn entries(
     ctx: &Request,
     dir: &File,
-    mut visit: impl FnMut(Entry) -> Result<()>,
+    mut visit: impl FnMut(&OsStr, FileType) -> Result<()>,
 ) -> Result<()> {
-    for item in Dir::read_from(dir).map_err(io::Error::from)? {
+    // Each opened directory is enumerated once. A dup also works when the
+    // account can read names but cannot reopen "." inside this directory.
+    for item in Dir::new(dir.try_clone()?).map_err(io::Error::from)? {
         ctx.check()?;
         let entry = item.map_err(io::Error::from)?;
         let name = OsStr::from_bytes(entry.file_name().to_bytes());
         if name == "." || name == ".." {
             continue;
         }
-        let stat = statat(dir, name, AtFlags::SYMLINK_NOFOLLOW).map_err(io::Error::from)?;
-        visit(Entry {
-            name: name.to_owned(),
-            kind: FileType::from_raw_mode(stat.st_mode),
-            #[cfg(target_os = "macos")]
-            dev: stat.st_dev as u64,
-            #[cfg(not(target_os = "macos"))]
-            dev: stat.st_dev,
-            ino: stat.st_ino,
-        })?;
+        visit(name, entry.file_type())?;
     }
     Ok(())
 }
@@ -92,7 +98,8 @@ fn keeps_the_open_directory_during_a_swap_and_never_follows_children() {
     assert!(open(&path, Some(&id)).is_err());
     let (ctx, _rx) = Request::test_channel();
     let mut seen = vec![];
-    entries(&ctx, &dir, |entry| {
+    entries(&ctx, &dir, |name, _| {
+        let entry = Entry::at(&dir, name)?;
         seen.push(io::read_to_string(entry.open(&dir)?)?);
         fs::remove_file(old.join("item"))?;
         std::os::unix::fs::symlink(path.join("item"), old.join("item"))?;

@@ -168,10 +168,24 @@ fn list(ctx: &Request, dir: &Path, expected: Option<&Identity>) -> Result<Value>
     {
         use rustix::fs::FileType;
         let file = crate::directory::open(dir, expected)?;
-        crate::directory::entries(ctx, &file, |entry| {
+        crate::directory::entries(ctx, &file, |name, kind| {
+            // Listing requires read permission on the directory, but need
+            // not require search permission on every entry.
+            let kind = if kind == FileType::Unknown {
+                match crate::directory::Entry::at(&file, name) {
+                    Ok(entry) => entry.kind,
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                    Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+                        FileType::Unknown
+                    }
+                    Err(err) => return Err(err.into()),
+                }
+            } else {
+                kind
+            };
             send(
-                &entry.name,
-                match entry.kind {
+                name,
+                match kind {
                     FileType::RegularFile => "file",
                     FileType::Directory => "directory",
                     FileType::Symlink => "symlink",
