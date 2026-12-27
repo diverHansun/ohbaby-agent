@@ -198,7 +198,8 @@ export async function snapshotPage(
 
 export async function readRemoteSnapshot(
   client: Pick<ExecClient, "request" | "protocolError"> & {
-    info: Pick<ExecClient["info"], "platform" | "capabilities">;
+    info: Pick<ExecClient["info"], "platform"> &
+      Partial<Pick<ExecClient["info"], "capabilities">>;
   },
   input: PageRequest,
   identity: SnapshotIdentity,
@@ -206,7 +207,7 @@ export async function readRemoteSnapshot(
 ): Promise<FilePage> {
   if (!isSnapshotTarget(client.info.platform, input.filePath))
     throw new ExecError("UNSUPPORTED", "Unsupported snapshot target");
-  if (!client.info.capabilities.includes("fs.readSnapshot"))
+  if (!client.info.capabilities?.includes("fs.readSnapshot"))
     throw new SnapshotError("UNSUPPORTED");
   const signals = [input.signal];
   if (binding.revoked) signals.push(binding.revoked);

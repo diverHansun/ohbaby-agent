@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { readLocalSnapshot } from "../local-snapshot.js";
 import { readRemoteSnapshot } from "../snapshot.js";
 import * as release from "../ssh/release.js";
+import { createToolHost } from "./host.test-utils.js";
 import { binary, PipeFixture } from "./pipe.test-utils.js";
 
 const input = {
@@ -117,6 +118,38 @@ it.runIf(process.platform === "linux")(
     expect((await readRemoteSnapshot(client, input, id, {})).output).toContain(
       field,
     );
+  },
+);
+
+it.runIf(process.platform === "linux")(
+  "S5 routes an approved local Read through the bundled Linux reader",
+  async () => {
+    pipes = await PipeFixture.create();
+    await useBinary(binary);
+    const root = pipes.root;
+    const target = {
+      id: "host",
+      fsId: "local",
+      root,
+      revoked: new AbortController().signal,
+    };
+    const { execute } = createToolHost(root, {
+      defaultId: "host",
+      list: () => [target],
+    });
+    const result = await execute("local", "read", {
+      file_path: input.filePath,
+      limit: 1,
+    });
+    expect(result.status, result.error?.message).toBe("success");
+    expect(result.output).toContain(
+      "1: " + (await readFile(input.filePath, "utf8")).split(":")[0],
+    );
+    expect(result.metadata).toMatchObject({
+      snapshot: true,
+      path: input.filePath,
+      shownLineCount: 1,
+    });
   },
 );
 

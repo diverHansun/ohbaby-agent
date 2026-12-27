@@ -361,3 +361,29 @@ it("S2 limits Windows metadata to local drives and keeps an approved file distin
   });
   expect(fixture.request).toHaveBeenCalledTimes(3);
 });
+
+it("S5 only dispatches a snapshot for the bound file and its exact identity", async () => {
+  const f = new Fixture();
+  const path = "/proc/cpuinfo";
+  const identity = { dev: "7", ino: "9007199254740993" };
+  const file = { path, identity, kind: "file" as const, external: true };
+  const page = { ...input, filePath: path };
+  for (const read of [
+    undefined,
+    "metadata" as const,
+    { ...file, kind: "directory" as const },
+    { ...file, path: "/other" },
+    { ...file, identity: { ...identity, ino: "9007199254740992" } },
+  ]) {
+    const fs = remoteFiles(f.client, { ...binding, read });
+    await expect(fs.readSnapshot?.(page, identity)).rejects.toMatchObject({
+      code: "EACCES",
+    });
+  }
+  const fs = remoteFiles(f.client, { ...binding, read: file });
+  await expect(fs.readSnapshot?.(page, identity)).rejects.toMatchObject({
+    code: "UNSUPPORTED",
+    sent: false,
+  });
+  expect(f.request).not.toHaveBeenCalled();
+});

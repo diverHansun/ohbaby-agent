@@ -1,4 +1,5 @@
 import { containsOrEqualPath } from "../../sandbox/boundary.js";
+import { readRemoteSnapshot } from "../snapshot.js";
 import type { RemoteBinding } from "./environment.js";
 import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
@@ -232,6 +233,17 @@ export function remoteFiles(
       "Missing remote file system identity or absolute root",
     );
 
+  function approvedFile(path: string, expected: Fields | undefined): boolean {
+    return (
+      !!access &&
+      access !== "metadata" &&
+      access.kind === "file" &&
+      access.path === path &&
+      expected?.dev === access.identity.dev &&
+      expected.ino === access.identity.ino
+    );
+  }
+
   async function request(
     op: string,
     path: string,
@@ -263,13 +275,9 @@ export function remoteFiles(
             );
         } else if (
           op !== "fs.read" ||
-          access.kind !== "file" ||
           params.mode === "writeTarget" ||
           !params.noFollow ||
-          (params.expectedDeviceInode as Fields | undefined)?.dev !==
-            access.identity.dev ||
-          (params.expectedDeviceInode as Fields | undefined)?.ino !==
-            access.identity.ino
+          !approvedFile(path, params.expectedDeviceInode as Fields | undefined)
         ) {
           throw new ExecError("EACCES", "Unapproved operation");
         }
@@ -480,6 +488,15 @@ export function remoteFiles(
         if (eof) return hash.digest("hex");
         if (!bytes.length) client.protocolError("Incomplete verification read");
       }
+    },
+    async readSnapshot(input, identity): Promise<FilePage> {
+      if (!approvedFile(input.filePath, identity))
+        throw new ExecError("EACCES", "Unapproved read");
+      return readRemoteSnapshot(client, input, identity, {
+        check,
+        revoked,
+        disconnected,
+      });
     },
     async readPage(input): Promise<FilePage> {
       const { filePath, offset, limit, signal, expectedDeviceInode } = input;

@@ -193,6 +193,10 @@ export interface WorkspaceFiles {
     signal: AbortSignal,
   ): Promise<string>;
   readPage(input: PageRequest): Promise<FilePage>;
+  readSnapshot?(
+    input: PageRequest,
+    identity: ReadTarget["identity"],
+  ): Promise<FilePage>;
   readBounded(input: BoundedRead): Promise<Uint8Array>;
   readWriteTarget(input: TargetRead): Promise<WriteTarget>;
   writeAtomic(input: AtomicWrite): Promise<WriteResult>;
