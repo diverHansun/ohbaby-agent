@@ -310,7 +310,7 @@ export function createGrepTool(options: FileReadOptions = {}): Tool {
             ...(mode === "files" ? {} : { matchCount }),
             restricted: !!result.restricted,
             scanComplete,
-            displayLimited: display.limited || Boolean(result.stopReason),
+            displayLimited: display.limited || result.stopReason === "output-limit",
             truncated: !scanComplete || display.limited,
             stopReason: result.stopReason,
             binaryFileCount: result.binaryFileCount,

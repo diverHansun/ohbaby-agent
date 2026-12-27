@@ -127,7 +127,7 @@ export function createGlobTool(options: FileReadOptions = {}): Tool {
             truncated: !scanComplete,
             restricted,
             scanComplete,
-            displayLimited: displayLimited || !!scan.stopReason,
+            displayLimited,
             stopReason: scan.stopReason,
           }),
         });

@@ -179,6 +179,7 @@ describe("glob file tool", () => {
       count: 1,
       scanComplete: false,
       truncated: true,
+      displayLimited: false,
       stopReason: "match-limit",
     });
     expect(limited.output).toContain("incomplete");
