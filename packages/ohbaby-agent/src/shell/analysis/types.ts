@@ -37,7 +37,7 @@ export interface ShellCommandAnalysis {
 }
 
 export interface ShellAnalysisResult {
-  /** Simple, fully parsed POSIX syntax before wrappers are discarded. */
+  /** Simple, fully parsed syntax of the original command before normalization. */
   readonly simpleSyntax: boolean;
   /** Initial working directory for resolving command-relative cwd values. */
   readonly workdir?: string;

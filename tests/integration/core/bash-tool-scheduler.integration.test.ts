@@ -480,6 +480,7 @@ function joint(
       },
     });
   return {
+    scheduler,
     run,
     review,
     spawn,
@@ -493,6 +494,95 @@ function joint(
     },
   };
 }
+it.each(["default", "auto-review"] as const)(
+  "P07 allows only bare PowerShell identity queries without known overrides in %s",
+  async (level) => {
+    const { scheduler, spawn, ask, review } = joint(level);
+    const host = createHostLocalEnvironment(workspace);
+    const shellPath =
+      "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+    const win = createTestEnvironment({
+      workdir: "C:\\project",
+      fs: {
+        ...host.fs,
+        id: "ssh-win",
+        paths: { platform: "win32", home: "C:\\account", caseSensitive: false },
+        sensitiveLocations: () => ({}),
+        targetPath: (file) => Promise.resolve(file),
+        stat: vi.fn().mockResolvedValue({
+          isFile: () => true,
+          isDirectory: () => false,
+          version: ["1", "2", "0", "0", "0"],
+        }),
+      },
+    });
+    let id = 0;
+    const run = (
+      command: string,
+      path?: string,
+      env?: Record<string, string>,
+    ): ReturnType<typeof scheduler.execute> =>
+      scheduler.execute({
+        ...request(String(++id), command),
+        environment: {
+          ...win,
+          process: {
+            ...win.process,
+            shellPath,
+            searchPath: () => Promise.resolve(path),
+          },
+          commandEnv: { FIXTURE: "kept", ...env },
+        },
+      });
+    for (const [command, search] of [
+      ["hostname", undefined],
+      ["whoami", undefined],
+      [" \twhoami ", "C:\\Windows\\System32"],
+    ] as const) {
+      const result = await run(command, search);
+      expect(result.status, result.error?.message).toBe("success");
+      expect(spawn).toHaveBeenLastCalledWith(
+        shellPath,
+        ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command],
+        expect.objectContaining({ env: { FIXTURE: "kept" } }),
+      );
+    }
+    expect(ask).not.toHaveBeenCalled();
+    expect(review).not.toHaveBeenCalled();
+    for (const command of [
+      "hostname changed",
+      "hostname -F file",
+      "whoami /all",
+      "hostname > report",
+      "hostname | whoami",
+      "hostname; whoami",
+      "hostname\nwhoami",
+      "& $name",
+      "& hostname",
+      "$env:Path = '.'; hostname",
+      "Set-Alias hostname other; hostname",
+      "function hostname { whoami }; hostname",
+      ".\\hostname.exe",
+      ".\\whoami.ps1",
+      "Get-ChildItem",
+    ]) {
+      expect((await run(command)).status, command).toBe("rejected");
+    }
+    for (const path of [
+      "C:\\project\\bin;C:\\Windows\\System32",
+      ".;C:\\Windows\\System32",
+    ]) {
+      expect((await run("hostname", path)).status).toBe("rejected");
+    }
+    for (const key of ["PATH", "Path", "pAtH"]) {
+      expect(
+        (await run("whoami", undefined, { [key]: "C:\\other" })).status,
+      ).toBe("rejected");
+    }
+    expect(spawn).toHaveBeenCalledTimes(3);
+    expect(ask.mock.calls.length + review.mock.calls.length).toBe(id - 3);
+  },
+);
 it("requires approval for both parent and workspace package scripts", async () => {
   const f = joint("default");
   const manifest = JSON.stringify({ scripts: { test: "echo test" } });

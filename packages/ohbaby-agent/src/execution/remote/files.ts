@@ -27,6 +27,7 @@ import type {
   FileType,
   FileVersion,
   PageRequest,
+  ReadTarget,
   WorkspaceFiles,
   WriteResult,
   WriteTarget,
@@ -204,6 +205,19 @@ function page(
   };
 }
 
+// Only the host knows whether both spellings fit the same original root.
+// Keep the request rooted at the approved object, even on a volume without
+// stable file IDs. An external read must never opt into those legacy semantics.
+export function directoryReadIdentity(
+  access: ReadTarget,
+  windows: boolean,
+): Fields {
+  const { dev, ino } = access.identity;
+  return windows && !access.external
+    ? { dev, ino, withinRoot: true }
+    : { dev, ino };
+}
+
 export function remoteFiles(
   client: Client,
   {
@@ -310,7 +324,13 @@ export function remoteFiles(
         selected = path;
         if (op === "fs.readdir" && access.kind === "directory") {
           if (client.info.capabilities?.includes("fs.readIdentity"))
-            params = { ...params, expectedDeviceInode: access.identity };
+            params = {
+              ...params,
+              expectedDeviceInode: directoryReadIdentity(
+                access,
+                platform === "win32",
+              ),
+            };
           else if (access.external)
             throw new ExecError(
               "READ_IDENTITY_UNSUPPORTED",

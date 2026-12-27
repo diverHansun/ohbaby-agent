@@ -777,6 +777,11 @@ export async function analyzeShellCommand(
           walkNestedCommands(child, context);
       }
       walk(tree.rootNode, { cwd: ".", conditional: false });
+      // PowerShell wrappers and redirections may disappear from normalized argv.
+      if (powershell)
+        simpleSyntax =
+          commands.length === 1 &&
+          /^[ \t]*(?:hostname|whoami)[ \t]*$/u.test(command);
       if (!commands.length && command.trim())
         reasons.add("No reliable command facts were extracted.");
       return {
