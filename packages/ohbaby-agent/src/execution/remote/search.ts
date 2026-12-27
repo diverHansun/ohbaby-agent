@@ -1,4 +1,5 @@
 import { excludedFileNames } from "../../sandbox/denylist.js";
+import { directoryReadIdentity } from "./files.js";
 import type { RemoteBinding } from "./environment.js";
 import { posix, win32 } from "node:path";
 import { z } from "zod";
@@ -162,7 +163,10 @@ export function remoteSearch(
         grep ? "search.grep" : "search.glob",
         {
           root: access?.path ?? binding.rootFor?.(target) ?? binding.root,
-          ...(identity && access && { expectedDeviceInode: access.identity }),
+          ...(identity &&
+            access && {
+              expectedDeviceInode: directoryReadIdentity(access, windows),
+            }),
           ...(allowPartial && { allowPartial: true }),
           target,
           filter:

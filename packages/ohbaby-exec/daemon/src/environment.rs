@@ -54,9 +54,9 @@ pub fn hello(ohbaby_home: Option<&std::path::Path>) -> Value {
         "fs.parentIdentity",
         "search.grep",
         "search.glob",
+        "fs.readIdentity",
+        "search.partial",
     ];
-    #[cfg(unix)]
-    caps.extend(["fs.readIdentity", "search.partial"]);
     #[cfg(target_os = "linux")]
     caps.push("fs.readSnapshot");
     if shell.is_some() {

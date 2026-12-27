@@ -268,7 +268,11 @@ fn invalid_name_does_not_replace_or_hide_its_neighbors() {
     assert_eq!(skipped, 1);
 }
 
-fn list(ctx: &Request, dir: &Path, expected: Option<&Identity>) -> Result<Value> {
+fn list(
+    ctx: &Request,
+    dir: &Path,
+    expected: Option<&crate::directory::ReadIdentity>,
+) -> Result<Value> {
     let mut count = 0u64;
     let mut skipped = 0u64;
     let mut batch = Vec::new();
@@ -290,47 +294,31 @@ fn list(ctx: &Request, dir: &Path, expected: Option<&Identity>) -> Result<Value>
         count += 1;
         Ok(())
     };
-    #[cfg(unix)]
-    {
-        use rustix::fs::FileType;
-        let file = crate::directory::open(dir, expected)?;
-        crate::directory::entries(ctx, &file, |name, kind| {
-            // Listing requires read permission on the directory, but need
-            // not require search permission on every entry.
-            let kind = if kind == FileType::Unknown {
-                match crate::directory::Entry::at(&file, name) {
-                    Ok(entry) => entry.kind,
-                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-                    Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
-                        FileType::Unknown
-                    }
-                    Err(err) => return Err(err.into()),
-                }
-            } else {
-                kind
-            };
-            send(
-                name,
-                match kind {
-                    FileType::RegularFile => "file",
-                    FileType::Directory => "directory",
-                    FileType::Symlink => "symlink",
-                    _ => "other",
-                },
-            )
-        })?;
-    }
-    #[cfg(windows)]
-    {
-        if expected.is_some() {
-            return Err(Error::new("UNSUPPORTED", "Directory identity unavailable"));
-        }
-        for entry in fs::read_dir(dir)? {
-            ctx.check()?;
-            let entry = entry?;
-            send(&entry.file_name(), kind(entry.file_type()?))?;
-        }
-    }
+    use crate::directory::FileType;
+    let (file, listing) = crate::directory::open(dir, expected)?;
+    crate::directory::entries(ctx, &file, listing, |name, kind, _| {
+        // Listing requires read permission on the directory, but need
+        // not require search permission on every entry.
+        let kind = if kind == FileType::Unknown {
+            match crate::directory::Entry::at(&file, name) {
+                Ok(entry) => entry.kind,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => FileType::Unknown,
+                Err(err) => return Err(err.into()),
+            }
+        } else {
+            kind
+        };
+        send(
+            name,
+            match kind {
+                FileType::RegularFile => "file",
+                FileType::Directory => "directory",
+                FileType::Symlink => "symlink",
+                _ => "other",
+            },
+        )
+    })?;
     if !batch.is_empty() {
         ctx.blocking_event("entries", json!({"entries":batch}))?;
     }

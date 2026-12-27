@@ -1,7 +1,8 @@
 //! Traverse relative to an already verified directory. A pathname may be moved
 //! and put back while a request is in flight, including during ignore loading.
 use crate::{Request, Result, fs::Identity};
-use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, openat, statat};
+pub use rustix::fs::FileType;
+use rustix::fs::{AtFlags, Dir, Mode, OFlags, openat, statat};
 use std::{
     ffi::{OsStr, OsString},
     fs::File,
@@ -13,7 +14,11 @@ use std::{
     path::Path,
 };
 
-pub fn open(path: &Path, expected: Option<&Identity>) -> Result<File> {
+pub type ReadIdentity = Identity;
+#[derive(Clone, Copy)]
+pub struct Listing;
+
+pub fn open(path: &Path, expected: Option<&Identity>) -> Result<(File, Listing)> {
     let dir = File::options()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -21,7 +26,7 @@ pub fn open(path: &Path, expected: Option<&Identity>) -> Result<File> {
     if let Some(id) = expected {
         id.check(&dir)?;
     }
-    Ok(dir)
+    Ok((dir, Listing))
 }
 
 pub struct Entry {
@@ -62,7 +67,8 @@ impl Entry {
 pub fn entries(
     ctx: &Request,
     dir: &File,
-    mut visit: impl FnMut(&OsStr, FileType) -> Result<()>,
+    _listing: Listing,
+    mut visit: impl FnMut(&OsStr, FileType, Option<Entry>) -> Result<()>,
 ) -> Result<()> {
     // Each opened directory is enumerated once. A dup also works when the
     // account can read names but cannot reopen "." inside this directory.
@@ -73,7 +79,7 @@ pub fn entries(
         if name == "." || name == ".." {
             continue;
         }
-        visit(name, entry.file_type())?;
+        visit(name, entry.file_type(), None)?;
     }
     Ok(())
 }
@@ -86,7 +92,7 @@ fn keeps_the_open_directory_during_a_swap_and_never_follows_children() {
     let old = temp.path().join("old");
     fs::create_dir(&path).unwrap();
     fs::write(path.join("item"), "approved").unwrap();
-    let dir = open(&path, None).unwrap();
+    let (dir, listing) = open(&path, None).unwrap();
     let version = crate::fs::opened_version(&dir).unwrap();
     let id = Identity {
         dev: version[0].clone(),
@@ -98,7 +104,7 @@ fn keeps_the_open_directory_during_a_swap_and_never_follows_children() {
     assert!(open(&path, Some(&id)).is_err());
     let (ctx, _rx) = Request::test_channel();
     let mut seen = vec![];
-    entries(&ctx, &dir, |name, _| {
+    entries(&ctx, &dir, listing, |name, _, _| {
         let entry = Entry::at(&dir, name)?;
         seen.push(io::read_to_string(entry.open(&dir)?)?);
         fs::remove_file(old.join("item"))?;
