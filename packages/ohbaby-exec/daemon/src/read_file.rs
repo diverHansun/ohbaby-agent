@@ -1,6 +1,6 @@
 use crate::{
     Error, Request, Result,
-    fs::{Version, opened_version, version},
+    fs::{Identity, Version, opened_version, version},
     paths,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -32,12 +32,6 @@ struct Input {
     line_limit: Option<u64>,
     byte_limit: Option<u64>,
     partial: Option<bool>,
-}
-
-#[derive(Deserialize)]
-struct Identity {
-    dev: String,
-    ino: String,
 }
 
 fn conflict() -> Error {

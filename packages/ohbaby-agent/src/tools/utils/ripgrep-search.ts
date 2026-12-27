@@ -51,6 +51,7 @@ interface SearchOptions {
 
 export interface SearchCompletion {
   readonly restricted?: boolean;
+  readonly partial?: boolean;
   readonly stopReason?: SearchStopReason;
   readonly binaryFileCount: number;
   readonly processExited: true;

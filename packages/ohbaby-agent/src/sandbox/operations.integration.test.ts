@@ -541,3 +541,26 @@ it("S2 classifies Linux process credentials by both spellings, without reading a
     ),
   ).resolves.toBe(true);
 });
+
+it("S2 keeps a known inaccessible exclusion but stops on an unresolved credential redirect", async () => {
+  const denied = Object.assign(new Error("unavailable"), { code: "EACCES" });
+  const files = {
+    ...localFiles,
+    id: "ssh",
+    paths: { home: "/home", platform: "posix" as const, caseSensitive: true },
+    sensitiveLocations: (): { data: string } => ({ data: "/x/exclude" }),
+    targetPath: (value: string): Promise<string> => Promise.resolve(value),
+    stat: vi.fn().mockRejectedValue(denied),
+  };
+  const env = createTestEnvironment({ workdir: "/x", fs: files });
+  const filter = await searchFilter(env, "/x", "content");
+  expect(filter.restricted).toBe(true);
+  expect(filter.excludeTrees).toContain("/x/exclude");
+  files.targetPath = (path: string): Promise<string> =>
+    path === "/home/.ssh" ? Promise.reject(denied) : Promise.resolve(path);
+  files.stat.mockResolvedValue({ isSymbolicLink: () => true });
+  await expect(searchFilter(env, "/x", "content")).rejects.toBe(denied);
+  await expect(
+    inspectBoundary(env, [{ operation: "read", original: "file" }]),
+  ).rejects.toBe(denied);
+});

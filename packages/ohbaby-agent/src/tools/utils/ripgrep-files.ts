@@ -55,6 +55,8 @@ interface GlobProcessOptions {
   readonly reportCleanupError?: (error: unknown) => void;
 }
 export interface GlobProcessCompletion {
+  readonly partial?: boolean;
+  readonly restricted?: boolean;
   readonly stopReason?: SearchStopReason;
   readonly processExited: true;
 }

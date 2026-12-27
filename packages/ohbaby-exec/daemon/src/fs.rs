@@ -5,6 +5,22 @@ use std::path::Path;
 
 pub type Version = [String; 5];
 
+#[derive(serde::Deserialize)]
+pub struct Identity {
+    pub dev: String,
+    pub ino: String,
+}
+
+impl Identity {
+    pub fn check(&self, file: &File) -> Result<()> {
+        let actual = opened_version(file)?;
+        if self.dev != actual[0] || self.ino != actual[1] {
+            return Err(Error::new("VERSION_CONFLICT", "Read target changed"));
+        }
+        Ok(())
+    }
+}
+
 pub fn opened_version(file: &File) -> Result<Version> {
     #[cfg(unix)]
     {
@@ -126,20 +142,17 @@ fn invalid_name_does_not_replace_or_hide_its_neighbors() {
     assert_eq!(skipped, 1);
 }
 
-fn list(ctx: &Request, dir: &Path) -> Result<Value> {
+fn list(ctx: &Request, dir: &Path, expected: Option<&Identity>) -> Result<Value> {
     let mut count = 0u64;
     let mut skipped = 0u64;
     let mut batch = Vec::new();
     let mut bytes = 0;
-    for entry in fs::read_dir(dir)? {
-        ctx.check()?;
-        let entry = entry?;
-        let name = entry.file_name();
+    let mut send = |name: &std::ffi::OsStr, kind: &str| -> Result<()> {
         // Never invent a lossy path that could select a different file.
-        let Some(name) = entry_name(&name, &mut skipped) else {
-            continue;
+        let Some(name) = entry_name(name, &mut skipped) else {
+            return Ok(());
         };
-        let record = json!({"name":name,"kind":kind(entry.file_type()?)});
+        let record = json!({"name":name,"kind":kind});
         let len = record.to_string().len() + 1;
         if bytes + len > crate::protocol::SEND_LIMIT - 128 && !batch.is_empty() {
             ctx.blocking_event("entries", json!({"entries":batch}))?;
@@ -149,6 +162,34 @@ fn list(ctx: &Request, dir: &Path) -> Result<Value> {
         batch.push(record);
         bytes += len;
         count += 1;
+        Ok(())
+    };
+    #[cfg(unix)]
+    {
+        use rustix::fs::FileType;
+        let file = crate::directory::open(dir, expected)?;
+        crate::directory::entries(ctx, &file, |entry| {
+            send(
+                &entry.name,
+                match entry.kind {
+                    FileType::RegularFile => "file",
+                    FileType::Directory => "directory",
+                    FileType::Symlink => "symlink",
+                    _ => "other",
+                },
+            )
+        })?;
+    }
+    #[cfg(windows)]
+    {
+        if expected.is_some() {
+            return Err(Error::new("UNSUPPORTED", "Directory identity unavailable"));
+        }
+        for entry in fs::read_dir(dir)? {
+            ctx.check()?;
+            let entry = entry?;
+            send(&entry.file_name(), kind(entry.file_type()?))?;
+        }
     }
     if !batch.is_empty() {
         ctx.blocking_event("entries", json!({"entries":batch}))?;
@@ -214,7 +255,19 @@ pub fn run(ctx: &Request, op: &str, params: Value) -> Result<Value> {
             }
             Ok(json!({}))
         }
-        "fs.readdir" => list(ctx, &paths::existing(root, path)?),
+        "fs.readdir" => {
+            let expected = params
+                .get("expectedDeviceInode")
+                .map(|value| serde_json::from_value(value.clone()).map_err(|_| Error::invalid()))
+                .transpose()?;
+            let dir = paths::existing(root, path)?;
+            if expected.is_some()
+                && (path != root || paths::normalized(&dir) != paths::normalized(path))
+            {
+                return Err(Error::constraint("Directory changed"));
+            }
+            list(ctx, &dir, expected.as_ref())
+        }
         "fs.read" => crate::read_file::run(ctx, params),
         _ => Err(Error::invalid()),
     }

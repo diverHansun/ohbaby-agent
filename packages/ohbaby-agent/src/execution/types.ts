@@ -66,7 +66,16 @@ export type {
   SearchStopReason,
 } from "../tools/utils/ripgrep-search.js";
 
+export interface ReadTarget {
+  readonly path: string;
+  readonly kind: "file" | "directory";
+  readonly identity: { readonly dev: string; readonly ino: string };
+  readonly external: boolean;
+}
+
 export interface ToolExecutionEnvironment extends ExecutionBoundary {
+  readonly approvedRead?: ReadTarget;
+  bindRead?(target: ReadTarget): Pick<ExecutionCapabilities, "fs" | "search">;
   readonly targets?: ExecutionTargets;
   readonly workspace?: string;
   /** Human-readable approval text only. Grants remain bound to the filesystem ID. */
@@ -92,7 +101,7 @@ export interface ToolExecutionEnvironment extends ExecutionBoundary {
 
 export type ExecutionCapabilities = Pick<
   ToolExecutionEnvironment,
-  "fs" | "search" | "process" | "retain" | "workspaces"
+  "fs" | "search" | "process" | "retain" | "workspaces" | "bindRead"
 >;
 
 export interface FileType {
@@ -174,7 +183,10 @@ export interface WorkspaceFiles {
       progress?: RemoteWriteProgress;
     },
   ): Promise<void>;
-  readdir(path: string, limit?: number): Promise<DirectoryEntry[]>;
+  readdir(
+    path: string,
+    limit?: number,
+  ): Promise<DirectoryEntry[] & { readonly skipped?: number }>;
   digest?(
     path: string,
     expected: FileVersion,

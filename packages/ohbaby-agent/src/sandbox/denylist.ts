@@ -24,6 +24,15 @@ const templates = new Set([
   ".env.sample",
   ".env.template",
 ]);
+const credentials = [".netrc", ".npmrc", ".git-credentials", "kubeconfig"];
+const keySuffixes = [".pem", ".key"];
+// Flat literal lists only. No caller patterns or permission levels cross the wire.
+export const excludedFileNames = {
+  names: [".env", ...startup, ...credentials],
+  prefix: ".env.",
+  exceptions: [...templates],
+  suffixes: keySuffixes,
+};
 const directories = [
   [".ssh", "ssh-key-dir"],
   [".aws", "aws-credentials"],
@@ -59,12 +68,14 @@ export function classifySensitivePath(
   )
     return "credential";
   const name = pathFor(rules).basename(value).toLowerCase();
-  if ((name === ".env" || name.startsWith(".env.")) && !templates.has(name))
+  if (
+    (name === ".env" || name.startsWith(excludedFileNames.prefix)) &&
+    !templates.has(name)
+  )
     return "env-file";
-  if (name.endsWith(".pem") || name.endsWith(".key")) return "private-key";
+  if (keySuffixes.some((suffix) => name.endsWith(suffix))) return "private-key";
   if (startup.has(name)) return "shell-rc";
-  if ([".netrc", ".npmrc", ".git-credentials", "kubeconfig"].includes(name))
-    return "credential";
+  if (credentials.includes(name)) return "credential";
   return undefined;
 }
 export interface SensitiveResources {
@@ -75,7 +86,15 @@ export interface SensitiveResources {
 }
 /** Resolve configured aliases once per check. Never inspect file contents. */
 export async function sensitiveResources(
-  fs: Pick<PathQueries, "paths" | "targetPath" | "id" | "sensitiveLocations">,
+  fs: Pick<
+    PathQueries,
+    "paths" | "targetPath" | "id" | "sensitiveLocations"
+  > & {
+    stat?(
+      path: string,
+      options: { noFollow: true },
+    ): Promise<{ isDirectory(): boolean; isSymbolicLink?(): boolean }>;
+  },
   roots: readonly TrustedRoot[] = [],
   locations = fs.sensitiveLocations?.() ?? {},
 ): Promise<SensitiveResources> {
@@ -91,8 +110,35 @@ export async function sensitiveResources(
     const names = new Set([value]);
     try {
       names.add(await fs.targetPath(value));
-    } catch {
-      // An inaccessible alias must not block checks on unrelated paths.
+    } catch (error) {
+      // A missing config is harmless. A known redirect whose destination
+      // cannot be resolved must not silently disappear from the filter.
+      if (fs.id !== "local" && fs.sensitiveLocations) {
+        if (!(error instanceof Error && "code" in error)) throw error;
+        if (error.code === "EACCES" || error.code === "EPERM") {
+          if (!fs.stat) throw error;
+          const entry = await fs
+            .stat(value, { noFollow: true })
+            .catch((failure: unknown) => {
+              // An inaccessible parent does not establish a link.
+              if (
+                failure instanceof Error &&
+                "code" in failure &&
+                (failure.code === "EACCES" || failure.code === "EPERM")
+              )
+                return;
+              if (
+                failure instanceof Error &&
+                "code" in failure &&
+                failure.code === "ENOENT"
+              )
+                throw error;
+              throw failure;
+            });
+          if (entry && entry.isSymbolicLink?.() !== false) throw error;
+        } else if (error.code !== "ENOENT" && error.code !== "ENOTDIR")
+          throw error;
+      }
     }
     for (const name of names) {
       if (tree) trees.push([name, reason]);
@@ -122,8 +168,8 @@ export async function sensitiveResources(
   }
   for (const [name, reason] of directories) {
     const dir = p.join(paths.home, name);
-    trees.push([dir, reason]);
     if (fs.sensitiveLocations) await add(dir, reason, true);
+    else trees.push([dir, reason]);
   }
   for (const name of [
     ".config/gh/hosts.yml",

@@ -1,6 +1,7 @@
 import { createEnvironmentReminderProvider } from "../../services/reminder/environment.js";
 import type { ReminderContext } from "../../services/reminder/index.js";
 import {
+  chmod,
   copyFile,
   mkdir,
   readFile,
@@ -307,19 +308,24 @@ it("A2 a later alias read waits for an earlier writer on the same device", async
   expect(a.status, a.error?.message).toBe("success");
   expect(b.output, b.error?.message).toBe("1: pi");
 });
-it("A3 stops outside the workspace after metadata checks without sending a read", async () => {
+it("S2 reads an ordinary sibling but leaves write previews restricted", async () => {
   const { execute, manager } = createToolHost(host, { list: () => selected });
+  const params = { workspace: "pi", file_path: join(host, "note.txt") };
+  expect((await execute("outside", "read", params)).output).toBe("1: host");
+  expect(manager.listPending()).toEqual([]);
+  calls.length = 0;
+  manager.state.setLevel("full-access");
   expect(
     (
-      await execute("escape", "read", {
-        workspace: "pi",
-        file_path: join(host, "note.txt"),
+      await execute("preview", "write", {
+        ...params,
+        content: "test",
+        dry_run: true,
       })
     ).status,
   ).toBe("error");
-  expect(calls).toContain("fs.stat");
   expect(calls).not.toContain("fs.read");
-  expect(manager.listPending()).toEqual([]);
+  expect(calls).not.toContain("fs.writeAtomic");
 });
 
 it("A3 removes an outstanding approval on revocation", async () => {
@@ -2152,9 +2158,15 @@ it("managed SSH tools and Files share only the owning session's scratch", async 
     code: "EACCES",
   });
   selected[1] = { ...selected[1], sessionOwnerId: "other" };
+  manager.state.setLevel("default");
+  const waiting = execute("other", "read", { workspace: "pi", file_path });
+  await expect.poll(() => manager.listPending().length).toBe(1);
+  manager.respond("host", manager.listPending()[0].id, { type: "reject" });
+  expect((await waiting).status).not.toBe("success");
+  manager.state.setLevel("full-access");
   expect(
-    (await execute("denied", "read", { workspace: "pi", file_path })).status,
-  ).toBe("error");
+    (await execute("full", "read", { workspace: "pi", file_path })).output,
+  ).toBe("1: hello");
   const browse = await sshFiles(lease, { workspace: host }, signal);
   expect((await browse.files.readdir(host)).map((item) => item.name)).toContain(
     "note.txt",
@@ -2165,8 +2177,8 @@ it("managed SSH tools and Files share only the owning session's scratch", async 
         workspace: "pi",
         file_path: join(host, "note.txt"),
       })
-    ).status,
-  ).toBe("error");
+    ).output,
+  ).toBe("1: host");
   await symlink(
     join(home, "sessions", "main"),
     join(home, "sessions", "redirect"),
@@ -2176,3 +2188,375 @@ it("managed SSH tools and Files share only the owning session's scratch", async 
     sshFiles(lease, { sessionId: "redirect" }, signal),
   ).rejects.toMatchObject({ code: "EACCES" });
 });
+it.each(process.platform === "win32" ? ["local"] : ["local", "pipe"])(
+  "S2 five ordinary tools stay bound to w1 on %s",
+  async (transport) => {
+    const remote = transport === "pipe";
+    const w1 = remote ? root : host;
+    const x = join(pipes.root, "x");
+    const storage = join(pipes.root, "storage");
+    await mkdir(storage);
+    await mkdir(x);
+    const { default: sharp } = await import("sharp");
+    const bytes = await sharp({
+      create: { width: 2, height: 2, channels: 3, background: "red" },
+    })
+      .png()
+      .toBuffer();
+    for (const dir of [w1, x]) {
+      await writeFile(join(dir, "pic.png"), bytes);
+      await writeFile(
+        join(dir, "marker.txt"),
+        dir === w1 ? "inside" : "outside",
+      );
+    }
+    const only = selected[remote ? 1 : 0];
+    const review = vi.fn(() => Promise.resolve(false));
+    const { scheduler, request, manager } = createToolHost(
+      host,
+      { defaultId: only.id, list: () => [only] },
+      { review },
+    );
+    const ask = vi.spyOn(manager, "ask");
+    const observed = vi.spyOn(client, "request");
+    for (const level of ["default", "auto-review", "full-access"] as const) {
+      manager.state.setLevel(level);
+      for (const dir of [x, w1]) {
+        const marker = dir === w1 ? "inside" : "outside";
+        const tools: [string, Record<string, unknown>, string][] = [
+          [
+            "read",
+            { file_path: dir === w1 ? "marker.txt" : "../x/marker.txt" },
+            marker,
+          ],
+          ["view_image", { file_path: join(dir, "pic.png") }, "pic.png"],
+          ["list", { path: dir }, "marker.txt"],
+          ["glob", { path: dir, pattern: "*.txt" }, "marker.txt"],
+          ["grep", { path: dir, pattern: marker, include: "*.txt" }, marker],
+        ];
+        for (const [name, params, expected] of tools) {
+          const req = request(level + marker + name, name, params);
+          if (!req.environment) throw new Error("Missing environment");
+          const first = calls.length;
+          const result = await scheduler.execute({
+            ...req,
+            environment: {
+              ...req.environment,
+              trustedRoots: () => [{ kind: "session-storage", path: storage }],
+            },
+          });
+          expect(
+            result.status,
+            name + " " + String(result.error?.message),
+          ).toBe("success");
+          expect(result.output).toContain(expected);
+          if (name === "view_image")
+            expect(result.media?.[0]?.path.startsWith(storage)).toBe(true);
+          const bodies = observed.mock.calls
+            .slice(first)
+            .filter(([op]) =>
+              ["fs.read", "fs.readdir", "search.glob", "search.grep"].includes(
+                op,
+              ),
+            );
+          expect(bodies).toHaveLength(remote ? 1 : 0);
+          if (remote) {
+            const target =
+              name === "view_image"
+                ? join(dir, "pic.png")
+                : name === "read"
+                  ? join(dir, "marker.txt")
+                  : dir;
+            const actual = await stat(target, { bigint: true });
+            expect(bodies[0][1]).toMatchObject({
+              root: target,
+              expectedDeviceInode: {
+                dev: String(actual.dev),
+                ino: String(actual.ino),
+              },
+            });
+            expect(bodies[0][1].target ?? bodies[0][1].path).toBe(target);
+          }
+        }
+      }
+    }
+    expect(ask).not.toHaveBeenCalled();
+    expect(review).not.toHaveBeenCalled();
+    expect(calls).not.toContain("fs.mkdir");
+    expect(calls).not.toContain("fs.writeAtomic");
+    expect(only.root).toBe(w1);
+  },
+);
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "S2 distinguishes restricted names, denied descendants and zero matches",
+  async () => {
+    const x = join(pipes.root, "x"),
+      hidden = join(x, "nested", ".ohbaby"),
+      locked = join(x, "locked");
+    await mkdir(hidden, { recursive: true });
+    await mkdir(locked, { mode: 0 });
+    await writeFile(join(x, "ok"), "match");
+    await writeFile(join(hidden, "secret-marker"), "match");
+    await writeFile(join(x, "denied"), "match", { mode: 0 });
+    const { execute } = createToolHost(host, {
+      defaultId: "pi",
+      list: () => [selected[1]],
+    });
+    try {
+      for (const tool of ["glob", "grep"]) {
+        for (const hit of [true, false]) {
+          const r = await execute(tool + String(hit), tool, {
+            path: x,
+            pattern: hit ? (tool === "grep" ? "match" : "**") : "absent",
+          });
+          expect(r.status, r.error?.message).toBe("success");
+          expect(r.metadata).toMatchObject({
+            restricted: true,
+            scanComplete: false,
+            displayLimited: false,
+          });
+          expect(r.output).toContain("Restricted search scope");
+          expect(r.output).toContain("incomplete");
+          expect(r.output).not.toContain("secret-marker");
+          if (hit) expect(r.output).toContain("ok");
+        }
+        const direct = await execute(tool + "direct", tool, {
+          path: locked,
+          pattern: "absent",
+        });
+        expect(direct.status).toBe("error");
+      }
+      expect(
+        (
+          await execute("directfile", "grep", {
+            path: join(x, "denied"),
+            pattern: "match",
+          })
+        ).status,
+      ).toBe("error");
+    } finally {
+      await chmod(locked, 0o700);
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "S2 filters credential aliases before all Grep modes and reviews explicit targets each time",
+  async () => {
+    const x = join(pipes.root, "x"),
+      keys = join(x, "renamed");
+    await mkdir(keys, { recursive: true });
+    await symlink(keys, join(pipes.root, ".ssh"), "dir");
+    await symlink(x, join(root, "link"), "dir");
+    for (const [name, content] of [
+      [".env", "secret"],
+      [".env.example", "example"],
+      ["ordinary", "ordinary"],
+      ["renamed/.env.example", "key-material"],
+    ])
+      await writeFile(join(x, name), "token " + content);
+    const review = vi.fn((_input: { summary: string }) =>
+      Promise.resolve(true),
+    );
+    const { execute, manager } = createToolHost(
+      host,
+      { defaultId: "pi", list: () => [selected[1]] },
+      { review },
+    );
+    for (const level of ["default", "auto-review"] as const) {
+      manager.state.setLevel(level);
+      for (const [tool, params] of [
+        ["list", {}],
+        ["glob", { pattern: "**", include_ignored: true }],
+      ] as const) {
+        const result = await execute(level + tool, tool, {
+          path: "link",
+          ...params,
+        });
+        expect(result.output, result.error?.message).toContain(".env\n");
+        expect(result.output).toContain(".env.example");
+        expect(result.output).toContain("ordinary");
+        expect(result.output).not.toContain("renamed");
+        expect(result.metadata).toMatchObject({
+          restricted: true,
+          scanComplete: true,
+        });
+      }
+      for (const output_mode of ["content", "files", "count"]) {
+        const result = await execute(level + output_mode, "grep", {
+          path: "~/x",
+          pattern: "token",
+          output_mode,
+          include: "**",
+          ...(output_mode === "content" && { before: 1, after: 1 }),
+        });
+        expect(result.output, result.error?.message).toContain("ordinary");
+        expect(result.output).toContain(".env.example");
+        expect(result.output).not.toMatch(
+          /secret|renamed|key-material|\.env(?:\n|:|$)/u,
+        );
+        expect(result.metadata).toMatchObject({
+          count: 2,
+          restricted: true,
+          scanComplete: true,
+        });
+      }
+      for (const num of [1, 2]) {
+        const start = calls.length;
+        const waiting = execute(level + String(num), "read", {
+          file_path: join(x, ".env"),
+        });
+        if (level === "default") {
+          await expect.poll(() => manager.listPending().length).toBe(1);
+          manager.respond("host", manager.listPending()[0].id, {
+            type: "reject",
+          });
+          expect((await waiting).status).not.toBe("success");
+          expect(calls.slice(start)).not.toContain("fs.read");
+        } else expect((await waiting).output).toContain("token secret");
+      }
+    }
+    expect(review).toHaveBeenCalledTimes(2);
+    const explicit = await execute("alias", "grep", {
+      path: keys,
+      pattern: "token",
+    });
+    expect(explicit.output, explicit.error?.message).toContain("key-material");
+    expect(review.mock.calls.at(-1)?.[0].summary).toContain(
+      "search recursively " + keys,
+    );
+    manager.state.setLevel("full-access");
+    const all = await execute("all", "grep", { path: x, pattern: "token" });
+    expect(all.output).toContain("secret");
+    expect(all.output).toContain("key-material");
+    expect(review).toHaveBeenCalledTimes(3);
+    expect(calls).not.toContain("fs.mkdir");
+  },
+);
+
+it
+  .skipIf(process.platform === "win32")
+  .each(["read", "view_image", "list", "glob", "grep", "single"])(
+  "S2 fails closed when %s target changes after host review",
+  async (tool) => {
+    const x = join(pipes.root, "x");
+    await mkdir(x);
+    const target = ["list", "glob", "grep"].includes(tool)
+      ? x
+      : join(x, "file");
+    await writeFile(join(x, "file"), "original");
+    const { execute } = createToolHost(host, {
+      defaultId: "pi",
+      list: () => [selected[1]],
+    });
+    const observed = vi
+      .spyOn(client, "request")
+      .mockImplementation(async (op, args, options) => {
+        if (
+          ["fs.read", "fs.readdir", "search.glob", "search.grep"].includes(op)
+        ) {
+          expect(args.root).toBe(target);
+          await rename(target, target + ".old");
+          if (target === x || tool === "single") {
+            await mkdir(target);
+            await writeFile(join(target, "substitute"), "substitute");
+          } else await writeFile(target, "substitute");
+        }
+        return original(op, args, options);
+      });
+    const result = await execute(
+      "swap",
+      tool === "single" ? "grep" : tool,
+      ["read", "view_image"].includes(tool)
+        ? { file_path: target }
+        : {
+            path: target,
+            ...(tool !== "list" && {
+              pattern: tool === "glob" ? "**" : "substitute",
+            }),
+          },
+    );
+    expect(result.status).toBe("error");
+    expect(JSON.stringify(result.output ?? "")).not.toContain("substitute");
+    expect(
+      observed.mock.calls.filter(([op]) =>
+        ["fs.read", "fs.readdir", "search.glob", "search.grep"].includes(op),
+      ),
+    ).toHaveLength(1);
+  },
+);
+
+it("S2 distinguishes skipped names and an empty directory", async () => {
+  const { execute } = createToolHost(host, {
+    defaultId: "pi",
+    list: () => [selected[1]],
+  });
+  vi.spyOn(client, "request").mockImplementation((op, args, options) =>
+    op === "fs.readdir"
+      ? Promise.resolve({ count: 0, skipped: 1 })
+      : original(op, args, options),
+  );
+  const result = await execute("skipped", "list", { path: "." });
+  expect(result.output).not.toContain("Directory is empty");
+  expect(result.output).toContain("incomplete");
+  expect(result.metadata).toMatchObject({
+    count: 0,
+    scanComplete: false,
+    displayLimited: false,
+  });
+});
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "S2 only returns partial results on an explicit request to a capable executor",
+  async () => {
+    const x = join(pipes.root, "x");
+    await mkdir(x);
+    await writeFile(join(x, "denied"), "hidden", { mode: 0 });
+    const { execute } = createToolHost(host, {
+      defaultId: "pi",
+      list: () => [selected[1]],
+    });
+    const normal = await execute("partial", "grep", {
+      path: x,
+      pattern: "no-hit",
+    });
+    expect(normal.metadata).toMatchObject({
+      restricted: false,
+      scanComplete: false,
+      displayLimited: false,
+    });
+    const index = client.info.capabilities.indexOf("search.partial");
+    expect(index).toBeGreaterThan(-1);
+    client.info.capabilities.splice(index, 1);
+    const older = await execute("legacy", "grep", {
+      path: x,
+      pattern: "no-hit",
+    });
+    expect(older.error?.message).toContain("EACCES");
+    client.info.capabilities.push("search.partial");
+    client.info.capabilities.splice(
+      client.info.capabilities.indexOf("fs.readIdentity"),
+      1,
+    );
+    calls.length = 0;
+    for (const name of ["grep", "glob", "list"]) {
+      const r = await execute("blocked" + name, name, {
+        path: x,
+        ...(name !== "list" && { pattern: "no-hit" }),
+      });
+      expect(r.error?.message).toContain("fs.readIdentity");
+    }
+    expect(
+      calls.filter((op) => op.startsWith("search.") || op === "fs.readdir"),
+    ).toEqual([]);
+    expect((await execute("old-list", "list", { path: "." })).output).toContain(
+      "note.txt",
+    );
+    await writeFile(join(x, "file"), "ok");
+    expect(
+      (await execute("old-file", "read", { file_path: join(x, "file") }))
+        .output,
+    ).toBe("1: ok");
+  },
+);

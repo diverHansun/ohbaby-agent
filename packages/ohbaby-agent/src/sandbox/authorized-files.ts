@@ -1,4 +1,7 @@
-import type { ToolExecutionEnvironment } from "../execution/types.js";
+import type {
+  ReadTarget,
+  ToolExecutionEnvironment,
+} from "../execution/types.js";
 import { pathKey, resolveToolPath } from "../utils/path-canonicalize.js";
 import {
   inspectBoundary,
@@ -116,8 +119,23 @@ export function authorizedFiles(
   };
   const resolve = (p: string): string =>
     resolveToolPath(env.workdir, p, fs.paths);
+  const approvedRead: ReadTarget | undefined =
+    op.operation !== "write" &&
+    op.identity &&
+    (op.type === "file" || op.type === "directory")
+      ? {
+          path: op.realpath,
+          kind: op.type,
+          identity: { dev: op.identity[0], ino: op.identity[1] },
+          external:
+            !env.containsTrustedPath?.(op.lexical) ||
+            !env.containsTrustedPath(op.realpath),
+        }
+      : undefined;
   return {
     ...env,
+    approvedRead,
+    ...(approvedRead && env.bindRead?.(approvedRead)),
     ...(op.operation === "write" && env.workspace && fs.id !== "local"
       ? {
           approvedWrite: {

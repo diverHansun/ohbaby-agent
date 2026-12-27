@@ -27,6 +27,14 @@ const reasons = new Map([
     "VERSION_CONFLICT",
     "The remote file changed. Read it again before editing.",
   ],
+  [
+    "READ_IDENTITY_UNSUPPORTED",
+    "This executor cannot verify the identity of a search or directory outside the workspace (fs.readIdentity).",
+  ],
+  [
+    "SNAPSHOT_UNSUPPORTED",
+    "Reading this Linux system file requires snapshot support.",
+  ],
   ["UNSUPPORTED", "The executor does not support this operation."],
   ["LIMIT_EXCEEDED", "The remote request exceeded an execution limit."],
   ["BUSY", "The remote resource or executor is busy."],

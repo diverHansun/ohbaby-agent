@@ -6,7 +6,9 @@ use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::{
     BinaryDetection, Searcher, SearcherBuilder, Sink, SinkContext, SinkError, SinkFinish, SinkMatch,
 };
-use ignore::{WalkBuilder, overrides::OverrideBuilder};
+#[cfg(windows)]
+use ignore::WalkBuilder;
+use ignore::overrides::OverrideBuilder;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -24,6 +26,9 @@ use std::{
 struct Search {
     root: PathBuf,
     target: PathBuf,
+    expected_device_inode: Option<crate::fs::Identity>,
+    #[serde(default)]
+    allow_partial: bool,
     pattern: String,
     filter: Option<Filter>,
     include: Option<String>,
@@ -49,9 +54,31 @@ struct Filter {
     exclude_trees: Vec<PathBuf>,
     exclude_names: Vec<String>,
     exclude_files: Vec<PathBuf>,
+    excluded_file_names: Option<ExcludedFileNames>,
     case_sensitive: bool,
     allow_sensitive: bool,
     restricted: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExcludedFileNames {
+    names: Vec<String>,
+    prefix: String,
+    exceptions: Vec<String>,
+    suffixes: Vec<String>,
+}
+
+impl ExcludedFileNames {
+    fn matches(&self, path: &Path) -> bool {
+        let Some(file) = path.file_name().and_then(|s| s.to_str()) else {
+            return false;
+        };
+        let file = file.to_lowercase();
+        self.names.contains(&file)
+            || self.suffixes.iter().any(|s| file.ends_with(s))
+            || (file.starts_with(&self.prefix) && !self.exceptions.contains(&file))
+    }
 }
 
 impl Filter {
@@ -78,13 +105,16 @@ impl Filter {
         }
         grep && is_file
             && !self.allow_sensitive
-            && (self.exclude_files.iter().any(|file| actual == key(file)) || sensitive(path))
+            && (self.exclude_files.iter().any(|file| actual == key(file))
+                || self
+                    .excluded_file_names
+                    .as_ref()
+                    .map_or_else(|| legacy_sensitive(path), |names| names.matches(path)))
     }
 }
 
-// Keep in sync with classifySensitivePath in sandbox/denylist.ts. The host
-// supplies device-specific files/trees and may explicitly permit sensitive files.
-fn sensitive(path: &Path) -> bool {
+// Older hosts have no file-name list. Preserve their original exclusions.
+fn legacy_sensitive(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
         return false; // Invalid UTF-8 paths fail when encoded for the host.
     };
@@ -117,12 +147,10 @@ fn recursive_prefix(pattern: &str) -> Option<&str> {
     .then_some(prefix)
 }
 
-fn walker(
+fn overrides(
     search: &Search,
     grep: bool,
-    filter: Filter,
-    restricted: Arc<AtomicBool>,
-) -> std::result::Result<ignore::Walk, ignore::Error> {
+) -> std::result::Result<ignore::overrides::Override, ignore::Error> {
     let mut overrides = OverrideBuilder::new(&search.target);
     if grep {
         if let Some(include) = &search.include {
@@ -137,6 +165,16 @@ fn walker(
         }
     }
     overrides.add("!.git")?;
+    overrides.build()
+}
+
+#[cfg(windows)]
+fn walker(
+    search: &Search,
+    grep: bool,
+    filter: Filter,
+    restricted: Arc<AtomicBool>,
+) -> std::result::Result<ignore::Walk, ignore::Error> {
     let mut builder = WalkBuilder::new(&search.target);
     builder
         .current_dir(&search.target)
@@ -145,7 +183,7 @@ fn walker(
         .parents(false)
         .git_global(false)
         .require_git(false)
-        .overrides(overrides.build()?)
+        .overrides(overrides(search, grep)?)
         .sort_by_file_name(|a, b| a.cmp(b))
         .filter_entry(move |entry| {
             let deny = filter.excluded(
@@ -176,6 +214,7 @@ struct Batch<'a> {
     binary: usize,
     restricted: Arc<AtomicBool>,
     stopped: bool,
+    partial: bool,
 }
 
 impl Batch<'_> {
@@ -216,6 +255,9 @@ impl Batch<'_> {
 
     fn summary(&self) -> Value {
         let mut value = json!({"binaryFileCount":self.binary,"restricted":self.restricted.load(Ordering::Relaxed)});
+        if self.partial {
+            value["partial"] = json!(true);
+        }
         if self.stopped {
             value["stopReason"] = json!("output-limit");
         }
@@ -330,13 +372,7 @@ impl Sink for Scan<'_, '_> {
     }
 }
 
-fn grep_file(
-    search: &Search,
-    path: &Path,
-    matcher: &RegexMatcher,
-    searcher: &mut Searcher,
-    batch: &mut Batch<'_>,
-) -> Result<()> {
+fn open_file(path: &Path) -> Result<File> {
     let mut open = OpenOptions::new();
     open.read(true);
     #[cfg(unix)]
@@ -344,7 +380,17 @@ fn grep_file(
         use std::os::unix::fs::OpenOptionsExt;
         open.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    let mut file = open.open(path)?;
+    Ok(open.open(path)?)
+}
+
+fn grep_file(
+    search: &Search,
+    path: &Path,
+    mut file: File,
+    matcher: &RegexMatcher,
+    searcher: &mut Searcher,
+    batch: &mut Batch<'_>,
+) -> Result<()> {
     let meta = file.metadata()?;
     if !meta.is_file() {
         return Err(Error::invalid());
@@ -396,9 +442,179 @@ fn grep_file(
     Ok(())
 }
 
+// Read ignore files through the same parent handle as search candidates.
+// Respect ripgrep's per-kind precedence, then the nearest matching ancestor.
+#[cfg(unix)]
+mod pinned {
+    use super::*;
+    use crate::directory::{self, Entry};
+    use ignore::{
+        gitignore::{Gitignore, GitignoreBuilder},
+        overrides::Override,
+    };
+    use rustix::fs::FileType;
+    use std::io::{BufRead, BufReader};
+
+    struct Walk<'a> {
+        search: &'a Search,
+        filter: &'a Filter,
+        overrides: Override,
+        ignores: Vec<(usize, Gitignore)>,
+        matcher: Option<&'a RegexMatcher>,
+        searcher: &'a mut Searcher,
+    }
+
+    impl Walk<'_> {
+        fn ignored(&self, path: &Path, is_dir: bool) -> bool {
+            let found = self.overrides.matched(path, is_dir);
+            if !found.is_none() {
+                return found.is_ignore();
+            }
+            for priority in 0..3 {
+                for (kind, rules) in self.ignores.iter().rev() {
+                    if *kind == priority {
+                        let found = rules.matched(path, is_dir);
+                        if !found.is_none() {
+                            return found.is_ignore();
+                        }
+                    }
+                }
+            }
+            false
+        }
+
+        fn child(
+            &self,
+            parent: &File,
+            entry: &Entry,
+            batch: &mut Batch<'_>,
+        ) -> Result<Option<File>> {
+            match entry.open(parent) {
+                Ok(file) => Ok(Some(file)),
+                Err(e)
+                    if self.search.allow_partial && e.kind() == io::ErrorKind::PermissionDenied =>
+                {
+                    batch.partial = true;
+                    Ok(None)
+                }
+                Err(e) => Err(e.into()),
+            }
+        }
+
+        fn visit(&mut self, dir: File, base: &Path, batch: &mut Batch<'_>) -> Result<()> {
+            let mut entries = Vec::new();
+            let listed = directory::entries(batch.ctx, &dir, |entry| {
+                let is_file = entry.kind == FileType::RegularFile;
+                if !is_file && entry.kind != FileType::Directory {
+                    return Ok(());
+                }
+                let path = base.join(&entry.name);
+                if self.filter.excluded(&path, is_file, self.matcher.is_some()) {
+                    batch.restricted.store(true, Ordering::Relaxed);
+                } else {
+                    entries.push(entry);
+                }
+                Ok(())
+            });
+            if let Err(error) = listed {
+                // No match from this directory has been emitted yet.
+                if base != self.search.target && self.search.allow_partial && error.code == "EACCES"
+                {
+                    batch.partial = true;
+                    return Ok(());
+                }
+                return Err(error);
+            }
+            entries.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+            let restore = self.ignores.len();
+            if !self.search.include_ignored {
+                for (priority, name) in [".rgignore", ".ignore", ".gitignore"].iter().enumerate() {
+                    let Some(entry) = entries
+                        .iter()
+                        .find(|e| e.kind == FileType::RegularFile && e.name == *name)
+                    else {
+                        continue;
+                    };
+                    if self.filter.excluded(&base.join(name), true, true) {
+                        batch.restricted.store(true, Ordering::Relaxed);
+                        continue;
+                    }
+                    let Some(mut file) = self.child(&dir, entry, batch)? else {
+                        continue;
+                    };
+                    let mut builder = GitignoreBuilder::new(base);
+                    for line in BufReader::new(Reader(&mut file, batch.ctx)).lines() {
+                        let _ = builder.add_line(None, &line?);
+                    }
+                    self.ignores
+                        .push((priority, builder.build().map_err(|_| Error::invalid())?));
+                }
+            }
+            for entry in entries {
+                batch.ctx.check()?;
+                let path = base.join(&entry.name);
+                let is_dir = entry.kind == FileType::Directory;
+                if self.ignored(&path, is_dir) {
+                    continue;
+                }
+                if is_dir {
+                    if let Some(child) = self.child(&dir, &entry, batch)? {
+                        self.visit(child, &path, batch)?;
+                    }
+                } else if let Some(matcher) = self.matcher {
+                    if let Some(file) = self.child(&dir, &entry, batch)? {
+                        grep_file(self.search, &path, file, matcher, self.searcher, batch)?;
+                    }
+                } else {
+                    let rel = paths::text(
+                        path.strip_prefix(&self.search.target)
+                            .map_err(|_| Error::invalid())?,
+                    )?;
+                    if recursive_prefix(&self.search.pattern).is_none_or(|p| rel.starts_with(p)) {
+                        batch.push(json!(rel))?;
+                    }
+                }
+                if batch.stopped {
+                    break;
+                }
+            }
+            self.ignores.truncate(restore);
+            Ok(())
+        }
+    }
+
+    pub(super) fn run(
+        search: &Search,
+        filter: &Filter,
+        matcher: Option<&RegexMatcher>,
+        searcher: &mut Searcher,
+        batch: &mut Batch<'_>,
+    ) -> Result<()> {
+        let dir = directory::open(&search.target, search.expected_device_inode.as_ref())?;
+        let overrides = overrides(search, matcher.is_some())
+            .map_err(|_| Error::new("EINVAL", "Invalid search glob"))?;
+        Walk {
+            search,
+            filter,
+            matcher,
+            searcher,
+            overrides,
+            ignores: vec![],
+        }
+        .visit(dir, &search.target, batch)
+    }
+}
+
 pub fn run(ctx: &Request, op: &str, params: Value) -> Result<Value> {
     let mut search: Search = serde_json::from_value(params).map_err(|_| Error::invalid())?;
     let grep = op == "search.grep";
+    #[cfg(windows)]
+    if search.expected_device_inode.is_some() || search.allow_partial {
+        return Err(Error::new("UNSUPPORTED", "Unsupported search options"));
+    }
+    if search.expected_device_inode.is_some() && search.root != search.target {
+        return Err(Error::invalid());
+    }
     ctx.check()?;
     let canonical = paths::existing(&search.root, &search.target)?;
     // Filters describe the resolved target. Do not follow a replacement
@@ -453,6 +669,7 @@ pub fn run(ctx: &Request, op: &str, params: Value) -> Result<Value> {
         binary: 0,
         restricted: restricted.clone(),
         stopped: false,
+        partial: false,
     };
     if search.file_only {
         if search
@@ -462,9 +679,14 @@ pub fn run(ctx: &Request, op: &str, params: Value) -> Result<Value> {
         {
             return Err(Error::constraint("Excluded search target"));
         }
+        let file = open_file(&search.target)?;
+        if let Some(id) = &search.expected_device_inode {
+            id.check(&file)?;
+        }
         grep_file(
             &search,
             &search.target,
+            file,
             matcher.as_ref().ok_or_else(Error::invalid)?,
             &mut searcher,
             &mut batch,
@@ -477,42 +699,64 @@ pub fn run(ctx: &Request, op: &str, params: Value) -> Result<Value> {
         if filter.excluded(&search.target, false, grep) {
             return Err(Error::constraint("Excluded search root"));
         }
-        let entries = walker(&search, grep, filter, restricted)
-            .map_err(|_| Error::new("EINVAL", "Invalid search glob"))?;
-        let prefix = recursive_prefix(&search.pattern);
-        for item in entries {
-            ctx.check()?;
-            let entry = item.map_err(|_| Error::new("EIO", "Directory traversal failed"))?;
-            if !entry.file_type().is_some_and(|ft| ft.is_file()) {
-                continue;
-            }
-            let rel = entry
-                .path()
-                .strip_prefix(&search.target)
-                .map_err(|_| Error::invalid())?;
-            if entry.path().canonicalize()? != canonical.join(rel) {
-                return Err(Error::constraint("Search path changed"));
-            }
-            if let Some(matcher) = &matcher {
-                grep_file(&search, entry.path(), matcher, &mut searcher, &mut batch)?;
-            } else {
-                let raw = paths::text(rel)?;
-                #[cfg(windows)]
-                let normalized = raw.replace('\\', "/");
-                #[cfg(windows)]
-                let raw = normalized.as_str();
-                if prefix.is_none_or(|p| raw.starts_with(p)) {
-                    batch.push(json!(raw))?;
+        #[cfg(unix)]
+        pinned::run(
+            &search,
+            &filter,
+            matcher.as_ref(),
+            &mut searcher,
+            &mut batch,
+        )?;
+        #[cfg(windows)]
+        {
+            let entries = walker(&search, grep, filter, restricted)
+                .map_err(|_| Error::new("EINVAL", "Invalid search glob"))?;
+            let prefix = recursive_prefix(&search.pattern);
+            for item in entries {
+                ctx.check()?;
+                let entry = item.map_err(|_| Error::new("EIO", "Directory traversal failed"))?;
+                if !entry.file_type().is_some_and(|ft| ft.is_file()) {
+                    continue;
                 }
-            }
-            if batch.stopped {
-                break;
+                let rel = entry
+                    .path()
+                    .strip_prefix(&search.target)
+                    .map_err(|_| Error::invalid())?;
+                if entry.path().canonicalize()? != canonical.join(rel) {
+                    return Err(Error::constraint("Search path changed"));
+                }
+                if let Some(matcher) = &matcher {
+                    grep_file(
+                        &search,
+                        entry.path(),
+                        open_file(entry.path())?,
+                        matcher,
+                        &mut searcher,
+                        &mut batch,
+                    )?;
+                } else {
+                    let raw = paths::text(rel)?;
+                    #[cfg(windows)]
+                    let normalized = raw.replace('\\', "/");
+                    #[cfg(windows)]
+                    let raw = normalized.as_str();
+                    if prefix.is_none_or(|p| raw.starts_with(p)) {
+                        batch.push(json!(raw))?;
+                    }
+                }
+                if batch.stopped {
+                    break;
+                }
             }
         }
     }
     ctx.check()?;
     batch.flush()?;
-    Ok(batch.summary())
+    let mut summary = batch.summary();
+    if search.allow_partial {
+        summary["partial"] = json!(batch.partial);
+    }
+    Ok(summary)
 }
 
 #[cfg(test)]

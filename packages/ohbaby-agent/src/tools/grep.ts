@@ -256,11 +256,16 @@ export function createGrepTool(options: FileReadOptions = {}): Tool {
               : undefined;
           },
         });
-        const scanComplete = !result.stopReason && result.binaryFileCount === 0;
+        const scanComplete =
+          !result.partial && !result.stopReason && result.binaryFileCount === 0;
         const notices: string[] = [];
         if (result.restricted)
           notices.push(
             "Restricted search scope. Sensitive files or excluded paths were skipped.",
+          );
+        if (result.partial)
+          notices.push(
+            "Search incomplete: some descendants could not be accessed.",
           );
         if (result.stopReason) {
           const reason =
@@ -296,6 +301,7 @@ export function createGrepTool(options: FileReadOptions = {}): Tool {
           metadata: {
             count,
             ...(mode === "files" ? {} : { matchCount }),
+            restricted: !!result.restricted,
             scanComplete,
             displayLimited: display.limited || Boolean(result.stopReason),
             truncated: !scanComplete || display.limited,

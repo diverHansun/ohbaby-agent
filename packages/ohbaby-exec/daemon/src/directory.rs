@@ -1,0 +1,106 @@
+//! Traverse relative to an already verified directory. A pathname may be moved
+//! and put back while a request is in flight, including during ignore loading.
+use crate::{Request, Result, fs::Identity};
+use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, openat, statat};
+use std::{
+    ffi::{OsStr, OsString},
+    fs::File,
+    io,
+    os::unix::{
+        ffi::OsStrExt,
+        fs::{MetadataExt, OpenOptionsExt},
+    },
+    path::Path,
+};
+
+pub fn open(path: &Path, expected: Option<&Identity>) -> Result<File> {
+    let dir = File::options()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    if let Some(id) = expected {
+        id.check(&dir)?;
+    }
+    Ok(dir)
+}
+
+pub struct Entry {
+    pub name: OsString,
+    pub kind: FileType,
+    dev: u64,
+    ino: u64,
+}
+
+impl Entry {
+    pub fn open(&self, parent: &File) -> io::Result<File> {
+        let mut flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC | OFlags::NOFOLLOW;
+        if self.kind == FileType::Directory {
+            flags |= OFlags::DIRECTORY;
+        }
+        let file = File::from(openat(parent, self.name.as_os_str(), flags, Mode::empty())?);
+        let meta = file.metadata()?;
+        if meta.dev() != self.dev || meta.ino() != self.ino || !(meta.is_file() || meta.is_dir()) {
+            return Err(io::Error::other("Search entry changed"));
+        }
+        Ok(file)
+    }
+}
+
+pub fn entries(
+    ctx: &Request,
+    dir: &File,
+    mut visit: impl FnMut(Entry) -> Result<()>,
+) -> Result<()> {
+    for item in Dir::read_from(dir).map_err(io::Error::from)? {
+        ctx.check()?;
+        let entry = item.map_err(io::Error::from)?;
+        let name = OsStr::from_bytes(entry.file_name().to_bytes());
+        if name == "." || name == ".." {
+            continue;
+        }
+        let stat = statat(dir, name, AtFlags::SYMLINK_NOFOLLOW).map_err(io::Error::from)?;
+        visit(Entry {
+            name: name.to_owned(),
+            kind: FileType::from_raw_mode(stat.st_mode),
+            #[cfg(target_os = "macos")]
+            dev: stat.st_dev as u64,
+            #[cfg(not(target_os = "macos"))]
+            dev: stat.st_dev,
+            ino: stat.st_ino,
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn keeps_the_open_directory_during_a_swap_and_never_follows_children() {
+    use std::fs;
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("selected");
+    let old = temp.path().join("old");
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join("item"), "approved").unwrap();
+    let dir = open(&path, None).unwrap();
+    let version = crate::fs::opened_version(&dir).unwrap();
+    let id = Identity {
+        dev: version[0].clone(),
+        ino: version[1].clone(),
+    };
+    fs::rename(&path, &old).unwrap();
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join("item"), "substitute").unwrap();
+    assert!(open(&path, Some(&id)).is_err());
+    let (ctx, _rx) = Request::test_channel();
+    let mut seen = vec![];
+    entries(&ctx, &dir, |entry| {
+        seen.push(io::read_to_string(entry.open(&dir)?)?);
+        fs::remove_file(old.join("item"))?;
+        std::os::unix::fs::symlink(path.join("item"), old.join("item"))?;
+        assert!(entry.open(&dir).is_err());
+        Ok(())
+    })
+    .unwrap();
+    fs::remove_dir_all(&path).unwrap();
+    fs::rename(&old, &path).unwrap();
+    assert_eq!(seen, ["approved"]);
+}

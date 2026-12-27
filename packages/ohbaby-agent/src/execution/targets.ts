@@ -129,7 +129,7 @@ export class TargetBinding {
     }
   }
 
-  async acquire(): Promise<ToolExecutionEnvironment> {
+  async acquire(readOnly = false): Promise<ToolExecutionEnvironment> {
     const {
       host,
       target,
@@ -171,6 +171,8 @@ export class TargetBinding {
           workspaceGrant,
           disconnected: target.disconnected,
           root,
+          scratch,
+          read: readOnly ? "metadata" : undefined,
           rootFor: (path): string =>
             scratch && containsOrEqualPath(scratch, path, fs.paths)
               ? scratch
@@ -229,11 +231,14 @@ export class TargetBinding {
       return path;
     };
     const resolvePath = (path: string): string =>
-      checked(resolveToolPath(root, path, fs.paths));
+      readOnly
+        ? resolveToolPath(root, path, fs.paths)
+        : checked(resolveToolPath(root, path, fs.paths));
     return {
       fs,
       process: capabilities.process,
       search: capabilities.search,
+      bindRead: capabilities.bindRead,
       retain: capabilities.retain?.bind(capabilities),
       workspaces,
       workspace: id,
@@ -252,7 +257,9 @@ export class TargetBinding {
       trustedRoots,
       resolvePath,
       resolvePathForExisting: async (path) =>
-        checked(await fs.realpath(resolvePath(path))),
+        readOnly
+          ? fs.realpath(resolvePath(path))
+          : checked(await fs.realpath(resolvePath(path))),
       resolvePathForWrite: async (path) =>
         checked(await fs.targetPath(resolvePath(path))),
       resolveCommandContext: (options) =>

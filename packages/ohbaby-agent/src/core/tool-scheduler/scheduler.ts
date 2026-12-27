@@ -1790,7 +1790,12 @@ export function createToolScheduler(
           const binding = new TargetBinding(host, workspace, controller);
           target = binding;
           environment = await waitForAbortable(
-            () => binding.acquire(),
+            () =>
+              binding.acquire(
+                !!admission.fileAccess &&
+                  admission.fileAccess !== "write" &&
+                  request.params.verify_write === undefined,
+              ),
             controller.signal,
           );
         } else if (host && admission.pathParam) selected?.(host.fs.id);
