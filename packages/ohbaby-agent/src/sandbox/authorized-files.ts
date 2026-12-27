@@ -109,9 +109,10 @@ function localDirectory(
   async function verify(path: string): Promise<string> {
     env.assertCurrent?.();
     if (path !== target.path) throw new Error("Unapproved directory");
+    if (target.kind !== "directory")
+      throw new Error("The approved path is not a directory.");
     const info = await env.fs.stat(path, { noFollow: true });
     if (
-      target.kind !== "directory" ||
       !info.isDirectory() ||
       info.version[0] !== target.identity.dev ||
       info.version[1] !== target.identity.ino
@@ -125,7 +126,9 @@ function localDirectory(
     const changedAt = await verify(path);
     const value = await action();
     if ((await verify(path)) !== changedAt)
-      throw new Error("Approved directory changed during search");
+      throw new Error(
+        "The directory changed during the scan. Retry the operation.",
+      );
     return value;
   }
   return {

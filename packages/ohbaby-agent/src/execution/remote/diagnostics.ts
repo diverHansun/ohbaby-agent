@@ -59,7 +59,10 @@ export function remoteFailure(
     code === "VERSION_CONFLICT" &&
     ["read", "view_image", "list", "glob", "grep"].includes(tool)
   )
-    reason = "The remote target changed. Retry the operation.";
+    reason =
+      tool === "read"
+        ? "The remote target changed. Read it again without a cursor."
+        : "The remote target changed. Retry the operation.";
   if (!cause && stage === "workspace") reason = "The workspace is unavailable.";
   if (code === "EACCES") {
     const target =

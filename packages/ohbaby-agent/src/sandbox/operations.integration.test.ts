@@ -702,6 +702,8 @@ it.each(["list", "glob"])(
       const file = await inspectFileAccess(env, x, "tree", false);
       if (!file) throw new Error("Missing approval");
       const bound = authorizedFiles(env, file, false);
+      if (name === "list")
+        await expect(bound.fs.readdir(x)).rejects.toThrow(/not a directory/iu);
       await fs.rename(x, x + ".old");
       await fs.mkdir(x);
       await fs.writeFile(path.join(x, "wrong"), "new");
@@ -748,3 +750,32 @@ it.each(["glob", "grep"])(
     }
   },
 );
+
+it("S2 asks for a retry if entries change while listing an approved directory", async () => {
+  const root = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), "s2-retry-")),
+  );
+  try {
+    const env = createTestEnvironment({
+      workdir: root,
+      fs: {
+        ...localFiles,
+        readdir: async (...args) => {
+          const entries = await localFiles.readdir(...args);
+          if (!entries.length)
+            await fs.writeFile(path.join(root, "new"), "visible");
+          return entries;
+        },
+      },
+    });
+    const access = await inspectFileAccess(env, root, "tree", false);
+    if (!access) throw new Error("Missing approval");
+    const bound = authorizedFiles(env, access, false);
+    await expect(bound.fs.readdir(root)).rejects.toThrow(
+      /directory changed.*retry/iu,
+    );
+    await expect(bound.fs.readdir(root)).resolves.toHaveLength(1);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});

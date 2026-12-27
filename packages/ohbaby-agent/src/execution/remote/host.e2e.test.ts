@@ -1037,6 +1037,22 @@ it("C1 keeps cursors tied to the original workspace grant", async () => {
   });
   expect(stale.status).toBe("error");
 });
+it("S2 directs a stale Read cursor to restart without the cursor", async () => {
+  const { execute } = createToolHost(host, {
+    defaultId: "pi",
+    list: () => [selected[1]],
+  });
+  const file = join(root, "note.txt");
+  await writeFile(file, "start\nnext");
+  const page = await execute("start", "read", { ...note, limit: 1 });
+  const cursor = page.metadata?.nextCursor;
+  expect(typeof cursor).toBe("string");
+  await writeFile(file, "new");
+  const stale = await execute("resume", "read", { ...note, cursor });
+  expect(stale.status).toBe("error");
+  expect(stale.error?.message).toMatch(/without.*cursor/iu);
+  expect((await execute("restart", "read", note)).output).toBe("1: new");
+});
 it("C1/C2 commits the approved version with its BOM, never preparing local history", async () => {
   const db = initDatabase({ dbPath: join(host, "host.db") });
   const prepare = vi.fn();
