@@ -1,4 +1,4 @@
-import { encodeFrame } from "./protocol.js";
+import { encodeFrame, FrameDecoder, type Reply } from "./protocol.js";
 import { createHash } from "node:crypto";
 import { open, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
@@ -268,5 +268,98 @@ it.runIf(process.platform === "linux").each(["invalid", "busy"] as const)(
     } finally {
       await held?.close();
     }
+  },
+);
+
+it.runIf(process.platform === "linux")(
+  "S5 cancels a sent snapshot once under pipe backpressure and drops its unsent neighbor",
+  async () => {
+    pipes = await PipeFixture.create();
+    const { client, child, closed } = await pipes.open();
+    const file = join(pipes.root, "plain");
+    const limit = 2 * 1024 * 1024;
+    await writeFile(file, Buffer.alloc(limit, 97));
+    const cpu = await stat(input.filePath, { bigint: true });
+    const params = {
+      root: input.filePath,
+      path: input.filePath,
+      expectedDeviceInode: { dev: String(cpu.dev), ino: String(cpu.ino) },
+      startLine: 1,
+      lineLimit: 1,
+    };
+    // Observe the wire independently of the client's late-event suppression.
+    const decoder = new FrameDecoder();
+    const replies: Reply[] = [];
+    child.stdout.on("data", (chunk: Buffer) => {
+      decoder.push(chunk, (reply) => {
+        if (reply.type !== "ping" && (reply.id === 3 || reply.id === 4))
+          replies.push(reply);
+      });
+    });
+    const plain = { root: file, path: file, mode: "bytes" };
+    const onEvent = vi.fn();
+    // Stop draining a real multi-frame read (ID 2) until the pipe backs up.
+    child.stdout.pause();
+    const busy = client.request("fs.read", { ...plain, limit });
+    try {
+      await expect
+        .poll(() => child.stdout.readableLength)
+        .toBeGreaterThanOrEqual(child.stdout.readableHighWaterMark);
+      const writes = vi.spyOn(child.stdin, "write");
+      const sent = new AbortController();
+      const queued = new AbortController();
+      // The first write occupies the transport until uncork. ID 4 cannot leave.
+      child.stdin.cork();
+      const first = client.request("fs.readSnapshot", params, {
+        signal: sent.signal,
+        onEvent,
+      });
+      const second = client.request("fs.readSnapshot", params, {
+        signal: queued.signal,
+        onEvent,
+      });
+      queued.abort();
+      await expect(second).rejects.toMatchObject({
+        code: "CANCELLED",
+        sent: false,
+      });
+      child.stdin.uncork();
+      await expect.poll(() => child.stdin.writableLength).toBe(0);
+      sent.abort();
+      await expect(first).rejects.toMatchObject({
+        code: "CANCELLED",
+        sent: true,
+      });
+      await expect.poll(() => writes.mock.calls.length).toBe(2);
+      await expect.poll(() => child.stdin.writableLength).toBe(0);
+      expect(writes.mock.calls.map(([frame]): unknown => frame)).toEqual([
+        encodeFrame({ type: "request", id: 3, op: "fs.readSnapshot", params }),
+        encodeFrame({ type: "cancel", id: 3 }),
+      ]);
+      writes.mockRestore();
+    } finally {
+      child.stdin.uncork();
+      child.stdout.resume();
+    }
+    await expect(busy).resolves.toMatchObject({ sizeBytes: limit, eof: true });
+    const chunks: string[] = [];
+    const after = await client.request(
+      "fs.read",
+      { ...plain, limit: 2 },
+      {
+        onEvent(_kind, data) {
+          chunks.push(String(data.base64));
+        },
+      },
+    );
+    expect(after.sizeBytes).toBe(2);
+    expect(chunks).toEqual(["YWE="]);
+    await client.close();
+    await closed;
+    decoder.finish();
+    expect(onEvent).not.toHaveBeenCalled();
+    expect(replies).toEqual([
+      expect.objectContaining({ id: 3, type: "error", code: "CANCELLED" }),
+    ]);
   },
 );
