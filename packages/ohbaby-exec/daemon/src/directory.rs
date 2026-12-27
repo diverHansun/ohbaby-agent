@@ -1,7 +1,8 @@
 //! Traverse relative to an already verified directory. A pathname may be moved
 //! and put back while a request is in flight, including during ignore loading.
 use crate::{Request, Result, fs::Identity};
-use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, openat, statat};
+pub use rustix::fs::FileType;
+use rustix::fs::{AtFlags, Dir, Mode, OFlags, openat, statat};
 use std::{
     ffi::{OsStr, OsString},
     fs::File,
@@ -62,7 +63,7 @@ impl Entry {
 pub fn entries(
     ctx: &Request,
     dir: &File,
-    mut visit: impl FnMut(&OsStr, FileType) -> Result<()>,
+    mut visit: impl FnMut(&OsStr, FileType, Option<Entry>) -> Result<()>,
 ) -> Result<()> {
     // Each opened directory is enumerated once. A dup also works when the
     // account can read names but cannot reopen "." inside this directory.
@@ -73,7 +74,7 @@ pub fn entries(
         if name == "." || name == ".." {
             continue;
         }
-        visit(name, entry.file_type())?;
+        visit(name, entry.file_type(), None)?;
     }
     Ok(())
 }
@@ -98,7 +99,7 @@ fn keeps_the_open_directory_during_a_swap_and_never_follows_children() {
     assert!(open(&path, Some(&id)).is_err());
     let (ctx, _rx) = Request::test_channel();
     let mut seen = vec![];
-    entries(&ctx, &dir, |name, _| {
+    entries(&ctx, &dir, |name, _, _| {
         let entry = Entry::at(&dir, name)?;
         seen.push(io::read_to_string(entry.open(&dir)?)?);
         fs::remove_file(old.join("item"))?;

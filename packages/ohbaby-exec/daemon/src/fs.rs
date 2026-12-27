@@ -164,11 +164,10 @@ fn list(ctx: &Request, dir: &Path, expected: Option<&Identity>) -> Result<Value>
         count += 1;
         Ok(())
     };
-    #[cfg(unix)]
     {
-        use rustix::fs::FileType;
+        use crate::directory::FileType;
         let file = crate::directory::open(dir, expected)?;
-        crate::directory::entries(ctx, &file, |name, kind| {
+        crate::directory::entries(ctx, &file, |name, kind, _| {
             // Listing requires read permission on the directory, but need
             // not require search permission on every entry.
             let kind = if kind == FileType::Unknown {
@@ -193,17 +192,6 @@ fn list(ctx: &Request, dir: &Path, expected: Option<&Identity>) -> Result<Value>
                 },
             )
         })?;
-    }
-    #[cfg(windows)]
-    {
-        if expected.is_some() {
-            return Err(Error::new("UNSUPPORTED", "Directory identity unavailable"));
-        }
-        for entry in fs::read_dir(dir)? {
-            ctx.check()?;
-            let entry = entry?;
-            send(&entry.file_name(), kind(entry.file_type()?))?;
-        }
     }
     if !batch.is_empty() {
         ctx.blocking_event("entries", json!({"entries":batch}))?;

@@ -1,4 +1,4 @@
-#[cfg(unix)]
+#[cfg_attr(windows, path = "directory_windows.rs")]
 mod directory;
 mod dispatch;
 mod environment;

@@ -6,19 +6,13 @@ use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::{
     BinaryDetection, Searcher, SearcherBuilder, Sink, SinkContext, SinkError, SinkFinish, SinkMatch,
 };
-#[cfg(windows)]
-use ignore::WalkBuilder;
 use ignore::overrides::OverrideBuilder;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    fs::{File, OpenOptions},
+    fs::File,
     io::{self, Read, Seek},
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
 };
 
 #[derive(Deserialize)]
@@ -168,40 +162,6 @@ fn overrides(
     overrides.build()
 }
 
-#[cfg(windows)]
-fn walker(
-    search: &Search,
-    grep: bool,
-    filter: Filter,
-    restricted: Arc<AtomicBool>,
-) -> std::result::Result<ignore::Walk, ignore::Error> {
-    let mut builder = WalkBuilder::new(&search.target);
-    builder
-        .current_dir(&search.target)
-        .standard_filters(!search.include_ignored)
-        .hidden(false)
-        .parents(false)
-        .git_global(false)
-        .require_git(false)
-        .overrides(overrides(search, grep)?)
-        .sort_by_file_name(|a, b| a.cmp(b))
-        .filter_entry(move |entry| {
-            let deny = filter.excluded(
-                entry.path(),
-                entry.file_type().is_some_and(|ft| ft.is_file()),
-                grep,
-            );
-            if deny {
-                restricted.store(true, Ordering::Relaxed);
-            }
-            !deny
-        });
-    if !search.include_ignored {
-        builder.add_custom_ignore_filename(".rgignore");
-    }
-    Ok(builder.build())
-}
-
 const BATCH_BYTES: usize = crate::protocol::SEND_LIMIT - 256;
 const TOTAL_BYTES: usize = 16 * 1024 * 1024;
 
@@ -212,7 +172,7 @@ struct Batch<'a> {
     bytes: usize,
     remaining: usize,
     binary: usize,
-    restricted: Arc<AtomicBool>,
+    restricted: bool,
     stopped: bool,
     partial: bool,
 }
@@ -254,7 +214,7 @@ impl Batch<'_> {
     }
 
     fn summary(&self) -> Value {
-        let mut value = json!({"binaryFileCount":self.binary,"restricted":self.restricted.load(Ordering::Relaxed)});
+        let mut value = json!({"binaryFileCount":self.binary,"restricted":self.restricted});
         if self.partial {
             value["partial"] = json!(true);
         }
@@ -372,16 +332,17 @@ impl Sink for Scan<'_, '_> {
     }
 }
 
+#[cfg(unix)]
 fn open_file(path: &Path) -> Result<File> {
-    let mut open = OpenOptions::new();
-    open.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        open.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    Ok(open.open(path)?)
+    use std::os::unix::fs::OpenOptionsExt;
+    Ok(File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?)
 }
+
+#[cfg(windows)]
+use crate::directory::open_file;
 
 fn grep_file(
     search: &Search,
@@ -444,15 +405,13 @@ fn grep_file(
 
 // Read ignore files through the same parent handle as search candidates.
 // Respect ripgrep's per-kind precedence, then the nearest matching ancestor.
-#[cfg(unix)]
 mod pinned {
     use super::*;
-    use crate::directory::{self, Entry};
+    use crate::directory::{self, Entry, FileType};
     use ignore::{
         gitignore::{Gitignore, GitignoreBuilder},
         overrides::Override,
     };
-    use rustix::fs::FileType;
     use std::io::{BufRead, BufReader};
 
     struct Walk<'a> {
@@ -523,7 +482,7 @@ mod pinned {
                     .filter
                     .excluded(&path, kind == FileType::RegularFile, true)
                 {
-                    batch.restricted.store(true, Ordering::Relaxed);
+                    batch.restricted = true;
                     return Ok(None);
                 }
                 let entry = match Entry::at(&parent, name.as_ref()) {
@@ -549,17 +508,19 @@ mod pinned {
 
         fn list(&mut self, dir: &File, base: &Path, batch: &mut Batch<'_>) -> Result<Vec<Entry>> {
             let mut entries = Vec::new();
-            let listed = directory::entries(batch.ctx, dir, |name, kind| {
+            let listed = directory::entries(batch.ctx, dir, |name, kind, listed_entry| {
                 let path = base.join(name);
                 if self.filter.excluded(
                     &path,
                     kind == FileType::RegularFile,
                     self.matcher.is_some(),
                 ) {
-                    batch.restricted.store(true, Ordering::Relaxed);
+                    batch.restricted = true;
                     return Ok(());
                 }
-                let entry = match Entry::at(dir, name) {
+                // Windows provides the file ID in the directory record. Unix
+                // resolves it only after the host filter has accepted the name.
+                let entry = match listed_entry.map_or_else(|| Entry::at(dir, name), Ok) {
                     Ok(entry) => entry,
                     Err(e)
                         if self.search.allow_partial
@@ -578,7 +539,7 @@ mod pinned {
                     && kind != FileType::RegularFile
                     && self.filter.excluded(&path, true, self.matcher.is_some())
                 {
-                    batch.restricted.store(true, Ordering::Relaxed);
+                    batch.restricted = true;
                 } else {
                     entries.push(entry);
                 }
@@ -612,7 +573,7 @@ mod pinned {
                         continue;
                     };
                     if self.filter.excluded(&base.join(name), true, true) {
-                        batch.restricted.store(true, Ordering::Relaxed);
+                        batch.restricted = true;
                         continue;
                     }
                     let file = if git {
@@ -703,6 +664,10 @@ mod pinned {
                         path.strip_prefix(&self.search.target)
                             .map_err(|_| Error::invalid())?,
                     )?;
+                    #[cfg(windows)]
+                    let normalized = rel.replace('\\', "/");
+                    #[cfg(windows)]
+                    let rel = normalized.as_str();
                     if recursive_prefix(&self.search.pattern).is_none_or(|p| rel.starts_with(p)) {
                         batch.push(json!(rel))?;
                     }
@@ -725,6 +690,7 @@ mod pinned {
         let dir = directory::open(&search.target, search.expected_device_inode.as_ref())?;
         // Reading names can succeed without directory search permission.
         // Refusal on the explicit root must never look like a partial scan.
+        #[cfg(unix)]
         rustix::fs::accessat(
             &dir,
             ".",
@@ -749,10 +715,6 @@ mod pinned {
 pub fn run(ctx: &Request, op: &str, params: Value) -> Result<Value> {
     let mut search: Search = serde_json::from_value(params).map_err(|_| Error::invalid())?;
     let grep = op == "search.grep";
-    #[cfg(windows)]
-    if search.expected_device_inode.is_some() || search.allow_partial {
-        return Err(Error::new("UNSUPPORTED", "Unsupported search options"));
-    }
     if search.expected_device_inode.is_some() && search.root != search.target {
         return Err(Error::invalid());
     }
@@ -791,9 +753,6 @@ pub fn run(ctx: &Request, op: &str, params: Value) -> Result<Value> {
         .max_matches((search.file_only && search.first_match_per_file).then_some(1))
         .heap_limit(Some(TOTAL_BYTES))
         .build();
-    let restricted = Arc::new(AtomicBool::new(
-        search.filter.as_ref().is_some_and(|f| f.restricted),
-    ));
     let name = if !grep {
         "paths"
     } else if search.file_counts {
@@ -808,7 +767,7 @@ pub fn run(ctx: &Request, op: &str, params: Value) -> Result<Value> {
         bytes: 0,
         remaining: TOTAL_BYTES,
         binary: 0,
-        restricted: restricted.clone(),
+        restricted: search.filter.as_ref().is_some_and(|f| f.restricted),
         stopped: false,
         partial: false,
     };
@@ -840,7 +799,6 @@ pub fn run(ctx: &Request, op: &str, params: Value) -> Result<Value> {
         if filter.excluded(&search.target, false, grep) {
             return Err(Error::constraint("Excluded search root"));
         }
-        #[cfg(unix)]
         pinned::run(
             &search,
             &filter,
@@ -848,48 +806,6 @@ pub fn run(ctx: &Request, op: &str, params: Value) -> Result<Value> {
             &mut searcher,
             &mut batch,
         )?;
-        #[cfg(windows)]
-        {
-            let entries = walker(&search, grep, filter, restricted)
-                .map_err(|_| Error::new("EINVAL", "Invalid search glob"))?;
-            let prefix = recursive_prefix(&search.pattern);
-            for item in entries {
-                ctx.check()?;
-                let entry = item.map_err(|_| Error::new("EIO", "Directory traversal failed"))?;
-                if !entry.file_type().is_some_and(|ft| ft.is_file()) {
-                    continue;
-                }
-                let rel = entry
-                    .path()
-                    .strip_prefix(&search.target)
-                    .map_err(|_| Error::invalid())?;
-                if entry.path().canonicalize()? != canonical.join(rel) {
-                    return Err(Error::constraint("Search path changed"));
-                }
-                if let Some(matcher) = &matcher {
-                    grep_file(
-                        &search,
-                        entry.path(),
-                        open_file(entry.path())?,
-                        matcher,
-                        &mut searcher,
-                        &mut batch,
-                    )?;
-                } else {
-                    let raw = paths::text(rel)?;
-                    #[cfg(windows)]
-                    let normalized = raw.replace('\\', "/");
-                    #[cfg(windows)]
-                    let raw = normalized.as_str();
-                    if prefix.is_none_or(|p| raw.starts_with(p)) {
-                        batch.push(json!(raw))?;
-                    }
-                }
-                if batch.stopped {
-                    break;
-                }
-            }
-        }
     }
     ctx.check()?;
     batch.flush()?;
@@ -927,6 +843,74 @@ mod tests {
             Ok((job.join().unwrap()?, records))
         })
     }
+    fn read_id(path: &Path) -> Value {
+        let version = crate::fs::version(path, &path.metadata().unwrap()).unwrap();
+        json!({ "dev": version[0], "ino": version[1] })
+    }
+
+    #[test]
+    fn s2_verified_directory_and_single_file_reads() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        let root = paths::normalized(&base);
+        let child = root.join("sub");
+        let file = child.join("可见.txt");
+        fs::create_dir(&child).unwrap();
+        fs::write(&file, "match visible").unwrap();
+        fs::write(child.join(".env"), "match secret").unwrap();
+        fs::write(child.join(".ignore"), "ignored.txt\n").unwrap();
+        fs::write(child.join("ignored.txt"), "match ignored").unwrap();
+        let hello = crate::environment::hello(None);
+        let caps = hello["capabilities"].as_array().unwrap();
+        for cap in ["fs.readIdentity", "search.partial"] {
+            assert!(caps.contains(&json!(cap)));
+        }
+        let mut list = json!({"root":root,"path":root,"expectedDeviceInode":read_id(root)});
+        let (ctx, mut rx) = Request::test_channel();
+        let result = crate::fs::run(&ctx, "fs.readdir", list.clone()).unwrap();
+        assert_eq!(result["count"], 1);
+        let frame = rx.try_recv().unwrap();
+        let event: Value = serde_json::from_slice(&frame[4..]).unwrap();
+        assert_eq!(
+            event["data"]["entries"][0],
+            json!({"name":"sub","kind":"directory"})
+        );
+
+        let mut glob = params(root, "sub/**");
+        glob["expectedDeviceInode"] = read_id(root);
+        glob["allowPartial"] = json!(true);
+        let (result, paths) = search("search.glob", glob.clone()).unwrap();
+        assert_eq!(result["partial"], false);
+        assert!(paths.contains(&json!("sub/可见.txt")));
+        assert!(!paths.contains(&json!("sub/ignored.txt")));
+        let mut grep = glob.clone();
+        grep["pattern"] = json!("match");
+        let (result, rows) = search("search.grep", grep.clone()).unwrap();
+        assert_eq!(result["restricted"], true);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["text"], "match visible");
+        let mut single = params(&file, "match");
+        single["expectedDeviceInode"] = read_id(&file);
+        single["fileOnly"] = json!(true);
+        assert_eq!(search("search.grep", single.clone()).unwrap().1.len(), 1);
+
+        for (op, request) in [
+            ("fs.readdir", &mut list),
+            ("search.glob", &mut glob),
+            ("search.grep", &mut grep),
+            ("search.grep", &mut single),
+        ] {
+            request["expectedDeviceInode"]["ino"] = json!("0");
+            let result = if op == "fs.readdir" {
+                crate::fs::run(&ctx, op, request.clone())
+            } else {
+                run(&ctx, op, request.clone())
+            };
+            assert_eq!(result.unwrap_err().code, "VERSION_CONFLICT");
+            assert!(rx.try_recv().is_err());
+        }
+    }
+
     #[test]
     fn grep_prunes_sensitive_files_before_reading_and_keeps_context() {
         let dir = tempfile::tempdir().unwrap();
