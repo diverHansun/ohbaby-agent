@@ -2,6 +2,8 @@ import type {
   ToolExecutionEnvironment,
   FileInfo,
   FileVersion,
+  PathStat,
+  WorkspaceFiles,
 } from "../execution/types.js";
 import {
   pathFor,
@@ -153,12 +155,25 @@ export function grantsCurrent(
   );
 }
 
+/** Compare the path before its state, so a redirect keeps its own diagnosis. */
+export async function isCanonicalDirectory(
+  fs: WorkspaceFiles,
+  path: string,
+): Promise<boolean> {
+  const found = await fs.pathStat?.(path, "realpath");
+  if ((found?.path ?? (await fs.realpath(path))) !== path) return false;
+  if (found?.error) throw found.error;
+  return (found?.info ?? (await fs.stat(path))).isDirectory();
+}
+
 async function stat(
   env: ToolExecutionEnvironment,
   path: string,
+  found?: PathStat,
 ): Promise<FileInfo | undefined> {
   try {
-    return await env.fs.stat(path, { noFollow: true });
+    if (found?.error) throw found.error;
+    return found?.info ?? (await env.fs.stat(path, { noFollow: true }));
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT")
       return undefined;
@@ -176,11 +191,7 @@ export async function inspectBoundary(
   env.assertCurrent?.();
   const { fs, workdir, scopeKey } = env;
   if (!fs.id || !workdir) throw new Error("Missing execution target");
-  if (
-    env.assertCurrent &&
-    ((await fs.realpath(workdir)) !== workdir ||
-      !(await fs.stat(workdir)).isDirectory())
-  )
+  if (env.assertCurrent && !(await isCanonicalDirectory(fs, workdir)))
     throw new Error("Working directory changed");
   const p = pathFor(fs.paths);
   const resources = await sensitiveResources(fs, currentRoots(env));
@@ -206,9 +217,14 @@ export async function inspectBoundary(
       (input.literal
         ? p.resolve(cwd, input.original)
         : resolveToolPath(cwd, input.original, fs.paths));
-    const realpath = await fs.targetPath(lexical);
-    if (shell && input.operation === "write") env.watchWrite?.(realpath);
-    const info = await stat(env, realpath);
+    // A shell write is watched after it resolves and before its state is read.
+    const watched = shell && input.operation === "write";
+    const found = watched
+      ? undefined
+      : await fs.pathStat?.(lexical, "targetPath");
+    const realpath = found?.path ?? (await fs.targetPath(lexical));
+    if (watched) env.watchWrite?.(realpath);
+    const info = await stat(env, realpath, found);
     const type =
       info === undefined
         ? "missing"

@@ -264,6 +264,38 @@ it("S2 describes changed read targets without suggesting an edit", () => {
   );
 });
 
+it("P3 accepts either the state of a resolved path or one failure", () => {
+  const version = ["1", "2", "3", "4", "5"];
+  const error = { code: "ENOENT", message: "gone", origin: "future" };
+  const parse = (value: Record<string, unknown>): Record<string, unknown> => {
+    new ResponseState("fs.pathStat", "targetPath").result(value);
+    return value;
+  };
+  expect(parse({ path: "/a", kind: "file", version }).error).toBeUndefined();
+  // An unknown origin is dropped instead of being trusted.
+  expect(parse({ path: "/a", error }).error).toEqual({
+    code: "ENOENT",
+    message: "gone",
+  });
+  for (const value of [
+    {},
+    { path: "/a" },
+    { path: "/a", kind: "file" },
+    { path: "/a", version },
+    { path: "/a", kind: "missing", version },
+    { path: "/a", kind: "file", version: ["1"] },
+    { path: "/a", kind: "file", version, error },
+    { path: "/a", error: null },
+    { path: "/a", error: { message: "no code" } },
+    { error },
+    { kind: "file", version },
+  ])
+    expect(() => parse(value)).toThrow();
+  expect(() => {
+    new ResponseState("fs.pathStat", "targetPath").event("fileChunk", {});
+  }).toThrow();
+});
+
 it("P2 accepts one unambiguous result for every requested target", () => {
   const state = (): ResponseState =>
     new ResponseState("fs.targetPaths", undefined, 2);

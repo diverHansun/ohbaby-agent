@@ -303,6 +303,25 @@ export function authorizedFiles(
   };
   const resolve = (p: string): string =>
     resolveToolPath(env.workdir, p, fs.paths);
+  // Declaring locks and running after the locked review need no second lookup
+  // of a plain remote target. The review itself always queries the request.
+  // Links, other spellings, missing parents and system files do not qualify.
+  const settled =
+    fs.id !== "local" &&
+    (!(access.directory || access.singleFileSearch) ||
+      fs.verifiesSearchIdentity) &&
+    op.lexical === op.realpath &&
+    !op.missingParents.length &&
+    (op.type === "file" ||
+      (op.type === "directory" && access.directory) ||
+      (op.type === "missing" && op.operation === "write")) &&
+    !isLinuxSystemPath(env.platform ?? "", op.realpath);
+  const known = (p: string): string | undefined => {
+    if (!settled || resolve(p) !== op.realpath) return undefined;
+    if (access.write) access.write.scope.assertCurrent();
+    else env.assertCurrent?.();
+    return check(op.realpath);
+  };
   const approvedRead: ReadTarget | undefined =
     op.operation !== "write" &&
     op.identity &&
@@ -314,6 +333,7 @@ export function authorizedFiles(
           external:
             !env.containsTrustedPath?.(op.lexical) ||
             !env.containsTrustedPath(op.realpath, op.lexical),
+          settled,
         }
       : undefined;
   return {
@@ -351,8 +371,10 @@ export function authorizedFiles(
         }
       : {}),
     resolvePath: (p) => check(resolve(p)),
-    resolvePathForExisting: async (p): Promise<string> => {
-      const path = check(await fs.realpath(resolve(p)));
+    resolvePathForExisting: async (p, options): Promise<string> => {
+      const path =
+        (options?.fresh || op.type === "missing" ? undefined : known(p)) ??
+        check(await fs.realpath(resolve(p)));
       if (
         op.type === "missing" &&
         (op.operation === "read" || op.operation === "write")
@@ -364,7 +386,7 @@ export function authorizedFiles(
     },
     async resolvePathForWrite(p): Promise<string> {
       if (op.operation !== "write") throw new Error("Read-only authorization");
-      return check(await fs.targetPath(resolve(p)));
+      return known(p) ?? check(await fs.targetPath(resolve(p)));
     },
   };
 }

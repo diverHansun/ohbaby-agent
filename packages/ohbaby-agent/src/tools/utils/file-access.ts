@@ -42,6 +42,17 @@ export async function readTarget(
   }
 }
 
+/** Only the kind. Callers that need a version or size still query the file. */
+export async function targetKind(
+  environment: ToolExecutionEnvironment,
+  path: string,
+): Promise<"file" | "directory" | "other"> {
+  const approved = environment.approvedRead;
+  if (approved?.settled && approved.path === path) return approved.kind;
+  const stats = await environment.fs.stat(path);
+  return stats.isDirectory() ? "directory" : stats.isFile() ? "file" : "other";
+}
+
 export function isFilePreview(
   admission: Pick<ToolAdmission, "preview"> | undefined,
   params: Record<string, unknown>,
@@ -123,8 +134,8 @@ export function withFileAccess(
       const tree =
         kind === "tree" ||
         (kind === "search" &&
-          (await environment.fs.stat(target).then(
-            (stats) => stats.isDirectory(),
+          (await targetKind(environment, target).then(
+            (type) => type === "directory",
             (error: unknown) => {
               if (isMissing(error)) return true;
               throw error;

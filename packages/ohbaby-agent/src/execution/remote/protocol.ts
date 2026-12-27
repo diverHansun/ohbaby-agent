@@ -218,6 +218,17 @@ const targetPathResults = z
 export type TargetPathReplies = z.infer<typeof targetPathResults>;
 const version = z.array(z.string().regex(/^-?\d+$/)).length(5);
 const kind = z.enum(["file", "directory", "symlink", "other"]);
+/** The path resolved, with either its state or why that state is unknown. */
+const pathStat = z.union([
+  z.object({ path: z.string(), kind, version, error: z.undefined() }),
+  z.object({
+    path: z.string(),
+    kind: z.undefined(),
+    version: z.undefined(),
+    error: z.object(failure),
+  }),
+]);
+export type PathStatReply = z.infer<typeof pathStat>;
 const exit = z.object({
   exitCode: z.number().int().nullable(),
   signal: z.string().nullable(),
@@ -339,6 +350,9 @@ export class ResponseState {
         value.results = results;
         break;
       }
+      case "fs.pathStat":
+        value.error = pathStat.parse(value).error;
+        break;
       case "fs.stat":
         kind.parse(value.kind);
         version.parse(value.version);

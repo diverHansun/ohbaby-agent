@@ -232,6 +232,91 @@ fn bound_mkdir_creates_one_level_and_returns_its_identity() {
     assert!(nested.is_dir());
 }
 
+// The value, or the failure as it appears inside a combined reply.
+fn outcome(mut reply: Value) -> Value {
+    if reply["type"] == "result" {
+        return reply["value"].take();
+    }
+    let error = reply.as_object_mut().unwrap();
+    error.remove("type");
+    error.remove("id");
+    json!({"error":error})
+}
+
+#[test]
+fn path_stat_matches_separate_queries_and_never_hides_a_failed_resolution() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    #[cfg(windows)]
+    let root = dunce::simplified(&root).to_owned();
+    let inner = root.join("inner");
+    std::fs::create_dir(&inner).unwrap();
+    std::fs::write(root.join("file"), b"text").unwrap();
+    let mut peer = Peer::open();
+    assert!(
+        peer.hello(1)["value"]["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("fs.pathStat"))
+    );
+    let mut id = 1;
+    let mut request = |op: &str, params: Value| {
+        id += 1;
+        peer.send(json!({"type":"request","id":id,"op":op,"params":params}));
+        peer.receive()
+    };
+    let missing = root.join("missing");
+    let items = vec![
+        (&root, root.join("file")),
+        (&root, inner.clone()),
+        (&root, root.clone()),
+        (&root, missing.clone()),
+        (&root, missing.join("tail")),
+        (&root, root.join("file").join("child")),
+        (&root, "relative".into()),
+        (&inner, root.join("file")),
+    ];
+    // A separate binding avoids an unused mut on Windows.
+    #[cfg(unix)]
+    let items = {
+        let mut items = items;
+        for (name, target) in [("link", "file"), ("dangling", "gone"), ("loop", "loop")] {
+            std::os::unix::fs::symlink(target, root.join(name)).unwrap();
+            items.push((&root, root.join(name)));
+        }
+        items
+    };
+    for mode in ["realpath", "targetPath"] {
+        for (root, path) in &items {
+            let params = json!({"root":root,"path":path,"mode":mode});
+            let combined = request("fs.pathStat", params.clone());
+            let resolved = request("fs.path", params);
+            assert_eq!(combined["type"], resolved["type"], "{mode} {path:?}");
+            let mut expected = outcome(resolved);
+            if let Some(target) = expected.get("path").cloned() {
+                let no_follow = mode == "targetPath";
+                let params = json!({"root":root,"path":target,"noFollow":no_follow});
+                expected = outcome(request("fs.stat", params));
+                expected["path"] = target;
+            }
+            assert_eq!(outcome(combined), expected, "{mode} {path:?}");
+        }
+    }
+    let mut query = |path: &Path, mode: &str| {
+        request("fs.pathStat", json!({"root":root,"path":path,"mode":mode}))
+    };
+    let absent = query(&missing, "targetPath");
+    assert_eq!(absent["value"]["path"], json!(missing));
+    assert_eq!(absent["value"]["error"]["code"], "ENOENT");
+    #[cfg(unix)]
+    {
+        let dangling = query(&root.join("dangling"), "targetPath");
+        assert_eq!(dangling["type"], "error");
+        assert_eq!(dangling["code"], "ENOENT");
+    }
+    assert_eq!(query(&root, "resourcePath")["code"], "EINVAL");
+}
+
 #[test]
 fn target_batch_matches_single_queries_and_fails_whole_only_on_shape_or_size() {
     let dir = tempfile::tempdir().unwrap();
@@ -279,14 +364,7 @@ fn target_batch_matches_single_queries_and_fails_whole_only_on_shape_or_size() {
         .map(|item| {
             let mut params = item.clone();
             params["mode"] = json!("targetPath");
-            let mut reply = request("fs.path", params);
-            if reply["type"] == "result" {
-                return reply["value"].take();
-            }
-            let error = reply.as_object_mut().unwrap();
-            error.remove("type");
-            error.remove("id");
-            json!({"error":error})
+            outcome(request("fs.path", params))
         })
         .collect();
     assert_eq!(single[0]["path"], file["path"]);

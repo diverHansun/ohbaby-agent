@@ -136,6 +136,7 @@ afterEach(async () => {
   expect(leases).toBe(0);
 });
 const note = { file_path: "note.txt" };
+const metadataOps = ["fs.path", "fs.targetPaths", "fs.stat", "fs.pathStat"];
 
 // A junction redirects a directory without the Windows file-symlink privilege.
 // Keep the same file behind the alias and only fall back on that specific denial.
@@ -406,7 +407,7 @@ it.each(denials)(
         calls.push(op);
         if (
           stage === "workspace"
-            ? op === "fs.stat"
+            ? op === "fs.pathStat"
             : stage === "preflight"
               ? op === "fs.path" && params.path !== root
               : op === "fs.read"
@@ -2833,8 +2834,9 @@ function linuxSnapshots(
       const path = aliases.get(args.path) ?? args.path;
       if (/^\/(?:proc|sys)\//u.test(path)) {
         if (op === "fs.path") return Promise.resolve({ path });
-        if (op === "fs.stat")
+        if (op === "fs.stat" || op === "fs.pathStat")
           return Promise.resolve({
+            ...(op === "fs.pathStat" && { path }),
             kind:
               path === "/sys/firmware/devicetree/base" ? "directory" : "file",
             version: [
@@ -2950,9 +2952,7 @@ it.skipIf(process.platform === "win32").each([false, true])(
     expect(review).toHaveBeenCalledTimes(3);
     expect(
       intercepted.mock.calls
-        .filter(
-          ([op]) => !["fs.path", "fs.targetPaths", "fs.stat"].includes(op),
-        )
+        .filter(([op]) => !metadataOps.includes(op))
         .map(([op, args]) => [
           op,
           args.root,
@@ -2998,9 +2998,7 @@ it.skipIf(process.platform === "win32")(
     expect(result.status).toBe("error");
     expect(result.error?.message).toMatch(/snapshot/i);
     expect(
-      intercepted.mock.calls.every(([op]) =>
-        ["fs.path", "fs.targetPaths", "fs.stat"].includes(op),
-      ),
+      intercepted.mock.calls.every(([op]) => metadataOps.includes(op)),
     ).toBe(true);
   },
 );
@@ -3670,7 +3668,7 @@ it
     for (const [op, args] of observed.mock.calls) {
       if (op === "exec")
         expect(["/usr/bin/printenv", "/bin/test"]).toContain(args.file);
-      else expect(["fs.path", "fs.targetPaths", "fs.stat"]).toContain(op);
+      else expect(metadataOps).toContain(op);
     }
     await expect(stat(join(x, "count"))).rejects.toMatchObject({
       code: "ENOENT",
@@ -4284,7 +4282,7 @@ it("S4 recalculates the covering grant before sending when the nested root goes 
   let lookups = 0;
   vi.spyOn(client, "request").mockImplementation((op, args, options) => {
     if (
-      op === "fs.path" &&
+      (op === "fs.path" || op === "fs.pathStat") &&
       args.path === file &&
       args.mode === "targetPath" &&
       ++lookups === 3

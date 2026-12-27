@@ -5,6 +5,7 @@ import {
   type TrustedRoot,
 } from "../sandbox/trusted-roots.js";
 import { containsOrEqualPath } from "../sandbox/boundary.js";
+import { isCanonicalDirectory } from "../sandbox/facts.js";
 import { remoteScratchPath, ensureRemoteScratch } from "./remote/scratch.js";
 import { remoteExecution } from "./remote/environment.js";
 import type {
@@ -222,8 +223,7 @@ export class TargetBinding {
     if (
       !pathFor(fs.paths).isAbsolute(root) ||
       pathFor(fs.paths).normalize(root) !== root ||
-      (await fs.realpath(root)) !== root ||
-      !(await fs.stat(root)).isDirectory()
+      !(await isCanonicalDirectory(fs, root))
     )
       throw new Error("Expected a canonical workspace directory");
     check();

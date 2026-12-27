@@ -583,3 +583,103 @@ describe("P2 batched target paths", () => {
     expect(f.request).toHaveBeenCalledOnce();
   });
 });
+
+describe("P3 combined path and state", () => {
+  function combined(
+    info: Partial<ExecClient["info"]> = {},
+    extra: Partial<Parameters<typeof remoteFiles>[1]> = {},
+  ): { request: Fixture["request"]; files: ReturnType<typeof remoteFiles> } {
+    const f = new Fixture();
+    const client = {
+      ...f.client,
+      info: { ...f.client.info, capabilities: ["fs.pathStat"], ...info },
+    };
+    return {
+      request: f.request,
+      files: remoteFiles(client, { ...binding, read: "metadata", ...extra }),
+    };
+  }
+
+  it("is offered only with the capability and metadata access", () => {
+    expect(combined().files).toHaveProperty("pathStat");
+    for (const { files } of [
+      combined({ capabilities: [] }),
+      combined({}, { read: undefined }),
+    ])
+      expect(files).not.toHaveProperty("pathStat");
+  });
+
+  it("returns the same state as a separate query, or the reported failure", async () => {
+    const { request, files } = combined();
+    const state = { kind: "file", version: version(5) };
+    request.mockResolvedValueOnce({ path: "/real", ...state });
+    const found = await files.pathStat?.("/alias", "targetPath");
+    request.mockResolvedValueOnce(state);
+    const separate = await files.stat("/real", { noFollow: true });
+    expect(found?.path).toBe("/real");
+    expect(found?.info?.isFile()).toBe(true);
+    expect(JSON.stringify(found?.info)).toBe(JSON.stringify(separate));
+    request.mockResolvedValueOnce({
+      path: "/real",
+      error: { code: "EACCES", message: "denied", origin: "os" },
+    });
+    expect(await files.pathStat?.("/alias", "realpath")).toEqual({
+      path: "/real",
+      error: expect.objectContaining({
+        code: "EACCES",
+        origin: "os",
+        sent: true,
+      }) as unknown,
+    });
+    expect(request.mock.calls.map(([op, params]) => [op, params])).toEqual([
+      ["fs.pathStat", { mode: "targetPath", root: "/", path: "/alias" }],
+      ["fs.stat", { noFollow: true, root: "/", path: "/real" }],
+      ["fs.pathStat", { mode: "realpath", root: "/", path: "/alias" }],
+    ]);
+  });
+
+  it("keeps the Windows drive checks before and after the request", async () => {
+    const { request, files } = combined({
+      platform: "win32",
+      home: "C:\\Users\\test",
+      caseSensitive: false,
+    });
+    await expect(
+      files.pathStat?.("\\\\host\\share", "targetPath"),
+    ).rejects.toMatchObject({ code: "EINVAL" });
+    expect(request).not.toHaveBeenCalled();
+    // Even a failed state must not reveal a path on another drive.
+    request.mockResolvedValue({
+      path: "D:\\moved",
+      error: { code: "ENOENT", message: "gone" },
+    });
+    await expect(files.pathStat?.("C:\\a", "targetPath")).rejects.toMatchObject(
+      { code: "EINVAL" },
+    );
+    expect(request).toHaveBeenCalledOnce();
+    expect(request.mock.calls[0][1]).toMatchObject({ root: "C:\\" });
+  });
+
+  it.each(["ENOENT", "EACCES", "CANCELLED", "DISCONNECTED", "PROTOCOL_ERROR"])(
+    "never replaces a failed request with separate queries (%s)",
+    async (code) => {
+      const { request, files } = combined();
+      const failure = new ExecError(code, "failed", true);
+      request.mockRejectedValue(failure);
+      await expect(files.pathStat?.("/a", "targetPath")).rejects.toBe(failure);
+      expect(request).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("withholds the state if the grant ended before delivery", async () => {
+    const revoked = new AbortController();
+    const { request, files } = combined({}, { revoked: revoked.signal });
+    request.mockImplementation(() => {
+      revoked.abort(new Error("revoked"));
+      return Promise.resolve({ path: "/a", kind: "file", version: version(1) });
+    });
+    await expect(files.pathStat?.("/a", "targetPath")).rejects.toThrow(
+      "revoked",
+    );
+  });
+});
