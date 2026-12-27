@@ -465,6 +465,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
             disconnected: environment?.disconnected,
             background: runInBackground,
             signal: context.signal,
+            onForeground: context.onForeground,
             beforeSpawn: async () => {
               if (binding.review && !(await binding.review()).valid)
                 throw new AdmissionChangedError(

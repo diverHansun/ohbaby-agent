@@ -547,6 +547,107 @@ it("B1 keeps file tools usable when the target has no interpreter", async () => 
   expect((await execute("read", "read", note)).output).toBe("1: pi");
 });
 
+it.each([
+  ["before registration completes", 1, false],
+  ["before registration completes", 0, true],
+  ["during the foreground wait", 1, false],
+  ["after output closed", 0, true],
+  ["before exit", null, false],
+] as const)(
+  "S1 keeps foreground facts on cancellation %s (exit %s, EOF %s)",
+  async (phase, exitCode, eof) => {
+    const { scheduler, request, manager, registry, store } = createToolHost(
+      host,
+      {
+        defaultId: "pi",
+        list: () => selected,
+      },
+    );
+    manager.state.setLevel("full-access");
+    const wait = vi.spyOn(registry, "waitForForeground");
+    const stop = new AbortController();
+    const receipt = deferred();
+    const settled = vi.fn().mockResolvedValue(undefined);
+    const output = eof
+      ? "begin" + "界".repeat(85000) + "known output"
+      : "known output";
+    fault = async (_op, _params, options): Promise<never> => {
+      options?.onEvent?.("stdout", {
+        base64: Buffer.from(output).toString("base64"),
+      });
+      if (exitCode !== null)
+        options?.onEvent?.("exit", { exitCode, signal: null });
+      if (eof) options?.onEvent?.("outputClosed", { outputComplete: true });
+      if (phase === "before registration completes") stop.abort();
+      await receipt.promise;
+      throw new ExecError("DISCONNECTED", "SECRET", true, true);
+    };
+    const input = { command: "pwd", auto_background: false };
+    const pending = scheduler.executeBatch({
+      calls: [{ ...request("stop-bash", "bash", input), signal: stop.signal }],
+      observer: {
+        onCallState: vi.fn().mockResolvedValue(undefined),
+        onCallSettled: settled,
+      },
+    });
+    if (phase !== "before registration completes") {
+      await expect.poll(() => wait.mock.calls.length).toBe(1);
+      stop.abort();
+    }
+    const [result] = await pending;
+    const delivered = JSON.stringify(result);
+    receipt.resolve();
+    await expect.poll(() => leases).toBe(0);
+    expect(result.status).toBe("cancelled");
+    expect(result.output).toContain("known output");
+    expect(result.output).not.toContain("already returned");
+    expect(result.metadata?.exitCode ?? null).toBe(exitCode);
+    const complete = eof
+      ? true
+      : phase === "before registration completes"
+        ? false
+        : null;
+    expect(result.metadata?.outputComplete).toBe(complete);
+    expect(result.output).toContain(
+      complete === null
+        ? "output completeness unconfirmed"
+        : complete
+          ? "output complete"
+          : "output incomplete",
+    );
+    expect(result.metadata?.command).toBeUndefined();
+    expect(result.metadata?.cwd).toBeUndefined();
+    expect(result.output).toContain("cleanup");
+    if (exitCode !== null)
+      expect(result.output).toContain("exit " + String(exitCode));
+    else expect(result.output).toContain("exit unknown");
+    const state = resultToToolState(result, input);
+    const model = toolResultContent({
+      id: "part",
+      sessionId: "host",
+      messageId: "msg",
+      orderIndex: 0,
+      type: "tool",
+      tool: "bash",
+      callId: result.callId,
+      state,
+    });
+    expect(model).toContain("known output");
+    expect(model).toContain("Tool execution aborted by user");
+    if (exitCode === 1) expect(model).toContain("Exit code: 1");
+    if (eof) {
+      expect(model).toContain("begin");
+      expect(result.metadata?.truncated).toBe(true);
+    }
+    expect(JSON.stringify(result)).toBe(delivered);
+    expect(settled).toHaveBeenCalledOnce();
+    expect(store.get(String(result.metadata?.jobId))).toMatchObject({
+      exitCode,
+    });
+    expect(calls.filter((op) => op === "exec")).toHaveLength(1);
+  },
+);
+
 it.each(["unsent", "unknown", "exited", "failed"])(
   "B2 projects one original tool message after %s",
   async (phase) => {

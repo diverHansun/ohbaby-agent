@@ -29,6 +29,7 @@ import {
 } from "../../sandbox/authorized-files.js";
 import { pathKey, resolveToolPath } from "../../utils/path-canonicalize.js";
 import { cancelledAfterToolReturn, guardToolOutput } from "./output-guard.js";
+import { projectToolMetadataForModel } from "../context/tool-metadata-projection.js";
 import { CallDelivery, ToolDeliveryError } from "./delivery.js";
 import { RunCleanupTracker, type ToolCleanupState } from "./run-cleanup.js";
 import {
@@ -122,6 +123,9 @@ interface PreparedCall extends ScheduledCall {
   // Owned by the original call, including any admission restarts.
   approvedReview?: { key: string; round: number; policy: PolicyResult };
   shellPreparation?: BashPreparation;
+  foreground?: () =>
+    | Pick<ToolExecutionResult, "output" | "metadata">
+    | undefined;
 }
 
 interface ToolPermissionContext {
@@ -711,7 +715,7 @@ export function createToolScheduler(
     call: ToolCall,
     message = "Tool call was cancelled",
     knownResult?: ToolCallResult,
-    write?: ReturnType<typeof writeFacts>,
+    facts?: Pick<ToolCallResult, "output" | "metadata">,
   ): ToolCallResult {
     const reason: unknown = controllers.get(identity(call))?.signal.reason;
     if (reason instanceof TargetRevoked) {
@@ -733,7 +737,7 @@ export function createToolScheduler(
     }
     transition(call, "cancelled");
     return makeResult(call, "cancelled", {
-      ...(write ?? (knownResult && cancelledAfterToolReturn(knownResult))),
+      ...(facts ?? (knownResult && cancelledAfterToolReturn(knownResult))),
       error: createError("CancelledError", message),
     });
   }
@@ -920,6 +924,14 @@ export function createToolScheduler(
           fileHistory:
             environment?.fs.id === "local" ? options.fileHistory : undefined,
           canManageBackgroundShellJobs: prepared.canManageBackgroundShellJobs,
+          onForeground:
+            admission?.bashBackground &&
+            environment?.workspace &&
+            environment.fs.id !== "local"
+              ? (read): void => {
+                  prepared.foreground = read;
+                }
+              : undefined,
           detachCleanupOwnership:
             toolOwnsCleanup && admission.bashBackground
               ? (): void => {
@@ -1278,13 +1290,20 @@ export function createToolScheduler(
     let resourceLease: ResourceLease | undefined;
     let invoked = false;
     let environment: ToolExecutionEnvironment | undefined;
-    const cancelExecution = (known?: ToolCallResult): ToolCallResult =>
-      makeCancelledResult(
-        call,
-        undefined,
-        known,
-        writeFacts(prepared, environment),
-      );
+    const cancelExecution = (known?: ToolCallResult): ToolCallResult => {
+      const foreground = !known && prepared.foreground?.();
+      const facts = foreground
+        ? {
+            output: foreground.output,
+            metadata: hostResultMetadata(
+              prepared,
+              projectToolMetadataForModel("bash", foreground.metadata),
+              false,
+            ),
+          }
+        : writeFacts(prepared, environment);
+      return makeCancelledResult(call, undefined, known, facts);
+    };
     try {
       environment = executionEnvironmentFor(prepared);
       let params = executionParamsFor(prepared);

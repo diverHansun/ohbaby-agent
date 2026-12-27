@@ -237,6 +237,8 @@ export interface ProcessEvents {
 }
 export interface ProcessHandle {
   readonly local?: LocalProcessIdentity;
+  /** The remote output pipes can close before the final cleanup receipt. */
+  readonly outputComplete?: boolean;
   observe(events: ProcessEvents): void;
   /** Request output shutdown. The observer must still receive close eventually. */
   closeOutput(): void;

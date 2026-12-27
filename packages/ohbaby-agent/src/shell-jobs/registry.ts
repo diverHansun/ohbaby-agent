@@ -84,6 +84,7 @@ export interface ShellJobStartInput {
   readonly signal?: AbortSignal;
   /** Called once the reservation is committed and registry owns the release. */
   readonly onReserved?: () => void;
+  readonly onForeground?: (read: () => ShellJobSnapshot | undefined) => void;
   /** Revalidate after the asynchronous reservation, before synchronously spawning. */
   readonly beforeSpawn?: () => Promise<void>;
   readonly spawn: () => ProcessHandle;
@@ -357,6 +358,12 @@ export class ShellJobRegistry {
     // buffered events before checking again, while the registry owns cleanup.
     let observing = false;
     try {
+      // Bind the actual job before observe() can synchronously report exit.
+      // A promotion transfers ownership and stops the turn from reading it.
+      if (!job.background)
+        input.onForeground?.(() =>
+          job.background ? undefined : this.snapshot(job, true),
+        );
       this.attach(job);
       const disconnected = input.disconnected;
       if (disconnected && !job.closed) {
@@ -723,7 +730,7 @@ export class ShellJobRegistry {
     if (job.closed || job.outputCloseRequested) return false;
     job.outputCloseRequested = true;
     job.outputFile.finish(false);
-    job.outputComplete = false;
+    job.outputComplete ??= job.handle.outputComplete ?? false;
     try {
       job.handle.closeOutput();
       return true;
@@ -1855,7 +1862,10 @@ export class ShellJobRegistry {
     return job;
   }
 
-  private snapshot(job: ShellJob): ShellJobSnapshot {
+  private snapshot(job: ShellJob, interrupted = false): ShellJobSnapshot {
+    const includeOutcome = interrupted || isTerminal(job.status);
+    const outputComplete =
+      job.outputComplete ?? job.handle.outputComplete ?? null;
     const outputFile = job.outputFile.snapshot(
       job.terminationReason !== undefined,
     );
@@ -1871,7 +1881,7 @@ export class ShellJobRegistry {
       outputBytes: job.outputBytes,
       startedAt: job.startedAt,
       endedAt: job.endedAt ?? null,
-      outputComplete: job.outputComplete,
+      outputComplete,
       stopReason: job.stopReason,
       jobId: job.jobId,
       status: job.status,
@@ -1881,7 +1891,7 @@ export class ShellJobRegistry {
       ...(job.terminatedChildren ? { terminatedChildren: true } : {}),
       ...(job.cleanupReason ? { cleanupReason: job.cleanupReason } : {}),
       ...(job.error ? { error: job.error } : {}),
-      ...(isTerminal(job.status)
+      ...(includeOutcome
         ? { exitCode: job.exitCode ?? null, signal: job.signal ?? null }
         : {}),
     };
@@ -1904,7 +1914,7 @@ export class ShellJobRegistry {
       const preview = prepareForegroundBashOutput({
         text:
           text ||
-          (stopped || (job.error && job.remoteDelivery)
+          (interrupted || stopped || (job.error && job.remoteDelivery)
             ? ""
             : emptyOutputMessage(job)),
         omittedUnits,
@@ -1914,8 +1924,7 @@ export class ShellJobRegistry {
             : job.remoteDelivery === "unknown"
               ? "The remote command may have run. Its outcome is unknown."
               : "",
-          typeof job.metadata.remoteWorkspace === "string" &&
-          isTerminal(job.status)
+          typeof job.metadata.remoteWorkspace === "string" && includeOutcome
             ? [
                 "Workspace " + job.metadata.remoteWorkspace,
                 job.stopReason === "user" &&
@@ -1933,7 +1942,11 @@ export class ShellJobRegistry {
                         : job.exitCode === null || job.exitCode === undefined
                           ? "exit unknown"
                           : "exit " + String(job.exitCode),
-                job.outputComplete ? "output complete" : "output incomplete",
+                outputComplete === null
+                  ? "output completeness unconfirmed"
+                  : outputComplete
+                    ? "output complete"
+                    : "output incomplete",
                 "cleanup " + (job.cleanup ?? "unconfirmed"),
               ]
                 .filter(Boolean)
@@ -1964,7 +1977,7 @@ export class ShellJobRegistry {
       output,
       status: job.status,
       truncated: metadata.truncated,
-      ...(isTerminal(job.status)
+      ...(includeOutcome
         ? { exitCode: job.exitCode ?? null, signal: job.signal ?? null }
         : {}),
     };
