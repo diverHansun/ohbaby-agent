@@ -4324,7 +4324,7 @@ it("only accepts a boolean preview on the registered built-in writer", async () 
     scheduler.register(createWriteTool());
     await fs.mkdir(path.join(root, "workspace"));
     let id = 0;
-    const run = (dry_run: unknown) =>
+    const run = (dry_run: unknown): Promise<ToolCallResult> =>
       scheduler.execute({
         sessionId: "owner",
         runId: "run",

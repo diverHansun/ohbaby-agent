@@ -182,7 +182,23 @@ describe("builtin shared resource admission", () => {
         .toBe(true);
       gate.resolve();
       expect((await write).status).toBe("success");
-      expect((await edit).status).toBe("success");
+      const stale = await edit;
+      expect(stale.status).toBe("error");
+      expect(stale.error?.message).toContain("approved version changed");
+      expect(await fs.readFile(target, "utf8")).toBe("new\n");
+      const fresh = await second.scheduler.execute(
+        request(
+          "retry",
+          "edit",
+          {
+            file_path: "alias/shared.txt",
+            old_string: "new",
+            new_string: "final",
+          },
+          "second",
+        ),
+      );
+      expect(fresh.status).toBe("success");
       expect(await fs.readFile(target, "utf8")).toBe("final\n");
     } finally {
       gate.resolve();

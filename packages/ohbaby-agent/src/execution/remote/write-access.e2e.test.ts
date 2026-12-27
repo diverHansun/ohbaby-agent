@@ -1,6 +1,20 @@
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { renameSync, writeFileSync } from "node:fs";
+import {
+  mkdir,
+  readFile,
+  readdir,
+  rename,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ToolSchedulerEvent } from "../../core/tool-scheduler/events.js";
+import { createBus } from "../../bus/index.js";
+import {
+  PermissionEvent,
+  type PermissionInfo,
+} from "../../permission/index.js";
 import { closeDatabase, initDatabase } from "../../services/database/index.js";
 import { remoteWriteSummary } from "../../services/remote-writes.js";
 import { localFiles } from "../local.js";
@@ -137,6 +151,414 @@ describe.each(["local", "pipe"])("S4 file access via %s", (transport) => {
       for (const dir of [w1, w2, x]) {
         expect(await readdir(dir)).toEqual(["note"]);
         expect(await readFile(join(dir, "note"), "utf8")).toBe("original");
+      }
+    },
+  );
+
+  it.each(levels)(
+    "keeps the caller and its grant separate from the write target in %s",
+    async (policyLevel) => {
+      const db = initDatabase({ dbPath: join(pipes.root, "journal.db") });
+      const bus = createBus();
+      const manual: PermissionInfo[] = [];
+      const automatic: string[] = [];
+      const { request, scheduler, manager, execute } = createToolHost(
+        w1,
+        targets,
+        {
+          bus,
+          policyLevel,
+          resolveOwner: (input) => ({
+            ...input,
+            rootSessionId: "host",
+            rootRunId: "run",
+          }),
+          review: ({ summary }) => {
+            automatic.push(summary);
+            return Promise.resolve(true);
+          },
+        },
+      );
+      bus.subscribe(PermissionEvent.Updated, ({ info }) => {
+        manual.push(info);
+        manager.respond(info.sessionId, info.id, { type: "once" });
+      });
+
+      const file = join(w2, "note");
+      const edited = await execute("edit", "edit", {
+        file_path: file,
+        ...edit,
+      });
+      expect(edited.status, edited.error?.message).toBe("success");
+      expect(await readFile(file, "utf8")).toBe("edited");
+      for (const [id, params] of [
+        ["relative", { file_path: "../w2/note" }],
+        ["direct", { file_path: "note", workspace: "w2" }],
+        ["child", { file_path: "../w2/sub" }],
+      ] as const) {
+        const child = id === "child";
+        const result = await scheduler.execute({
+          ...request(
+            id,
+            "write",
+            { ...params, content: id },
+            child ? "delegate" : "host",
+          ),
+          runId: child ? "child-run" : "run",
+          isSubagent: child,
+        });
+        expect(result.status, result.error?.message).toBe("success");
+        expect(result.metadata?.workspace).toBe(id === "direct" ? "w2" : "w1");
+        expect(await readFile(child ? join(w2, "sub") : file, "utf8")).toBe(id);
+      }
+      expect((await execute("cwd", "read", { file_path: "note" })).output).toBe(
+        "1: original",
+      );
+      if (transport === "pipe") {
+        expect(
+          db
+            .prepare(
+              "SELECT session_id,run_id,workspace FROM remote_write WHERE call_id='child'",
+            )
+            .get(),
+        ).toMatchObject({
+          session_id: "host",
+          run_id: "run",
+          workspace: "w1",
+        });
+      }
+
+      const outside = { file_path: "../x/new/deep/file", ...write };
+      expect(
+        (await execute("preview", "write", { ...outside, dry_run: true }))
+          .status,
+      ).toBe("success");
+      expect(manual).toEqual([]);
+      expect(automatic).toEqual([]);
+      for (const id of ["create", "replace"]) {
+        const result = await execute(id, "write", { ...outside, content: id });
+        expect(result.status, result.error?.message).toBe("success");
+        expect(await readFile(join(x, "new/deep/file"), "utf8")).toBe(id);
+      }
+      const externalEdit = await execute("external-edit", "edit", {
+        file_path: "../x/note",
+        ...edit,
+      });
+      expect(externalEdit.status, externalEdit.error?.message).toBe("success");
+      expect(await readFile(join(x, "note"), "utf8")).toBe("edited");
+      expect(manual).toHaveLength(policyLevel === "default" ? 3 : 0);
+      expect(automatic).toHaveLength(policyLevel === "auto-review" ? 3 : 0);
+      if (policyLevel === "full-access") return;
+      const [create, replace] =
+        policyLevel === "default"
+          ? manual.map((info) => info.metadata.summary)
+          : automatic;
+      expect(create).toContain("Workspace w1");
+      expect(create).toContain("create");
+      expect(replace).toContain("replace");
+      expect(create).toContain(join(x, "new/deep/file"));
+      for (const dir of [join(x, "new"), join(x, "new/deep")])
+        expect(create).toContain("mkdir " + dir);
+      expect(replace).not.toContain("mkdir");
+    },
+  );
+
+  it.each(levels)(
+    "stops a stale replacement after execution starts in %s",
+    async (policyLevel) => {
+      initDatabase({ dbPath: join(pipes.root, "journal.db") });
+      const bus = createBus();
+      const { execute, manager } = createToolHost(w1, targets, {
+        bus,
+        policyLevel,
+        review: () => Promise.resolve(true),
+      });
+      bus.subscribe(PermissionEvent.Updated, ({ info }) => {
+        manager.respond(info.sessionId, info.id, { type: "once" });
+      });
+      const file = join(x, "note");
+      bus.subscribe(ToolSchedulerEvent.ExecutionStarted, () => {
+        writeFileSync(file, "concurrent edit");
+      });
+      const result = await execute("stale", "write", {
+        file_path: file,
+        ...write,
+      });
+      expect(result.status).toBe("error");
+      expect(await readFile(file, "utf8")).toBe("concurrent edit");
+      expect(requests).not.toContain("fs.writeAtomic");
+    },
+  );
+
+  it("does not read a new occupant when preview was approved for an absent file", async () => {
+    const file_path = join(x, "absent");
+    const bus = createBus();
+    const { execute } = createToolHost(w1, targets, { bus });
+    const body = vi.spyOn(localFiles, "readWriteTarget");
+    bus.subscribe(ToolSchedulerEvent.ExecutionStarted, () => {
+      writeFileSync(file_path, "unexpected");
+    });
+    const preview = await execute("appeared", "write", {
+      file_path,
+      dry_run: true,
+      ...write,
+    });
+    expect(preview.status).toBe("error");
+    expect(JSON.stringify(preview)).not.toContain("unexpected");
+    expect(requests).not.toContain("fs.read");
+    expect(body).not.toHaveBeenCalled();
+  });
+
+  it("remembers only this file, tool, session and starting grant, never mkdir", async () => {
+    initDatabase({ dbPath: join(pipes.root, "journal.db") });
+    const bus = createBus();
+    const { execute, manager } = createToolHost(w1, targets, { bus });
+    const pending: PermissionInfo[] = [];
+    bus.subscribe(PermissionEvent.Updated, ({ info }) => {
+      pending.push(info);
+      manager.respond(info.sessionId, info.id, {
+        type:
+          info.callId === "save" && info.metadata.rememberable
+            ? "always"
+            : "reject",
+      });
+    });
+    const file = { file_path: "../x/note", ...write };
+    const grant = await execute("save", "write", file);
+    expect(grant.status, grant.error?.message).toBe("success");
+    expect(pending[0].metadata.rememberable).toBe(true);
+    selected.reverse();
+    expect(
+      (await execute("same", "write", { ...file, file_path: join(x, "note") }))
+        .status,
+    ).toBe("success");
+    expect(pending).toHaveLength(1);
+    expect(
+      (
+        await execute("edit", "edit", {
+          file_path: file.file_path,
+          old_string: write.content,
+          new_string: "blocked",
+        })
+      ).status,
+    ).toBe("rejected");
+    expect(
+      (await execute("nearby", "write", { ...file, file_path: "../x/nearby" }))
+        .status,
+    ).toBe("rejected");
+    expect((await execute("other", "write", file, "other")).status).toBe(
+      "rejected",
+    );
+    expect(
+      (await execute("start", "write", { ...file, workspace: "w2" })).status,
+    ).toBe("rejected");
+
+    const moved = join(pipes.root, "moved");
+    await rename(x, moved);
+    const missing = await execute("missing", "write", file);
+    expect(missing.status, missing.error?.message).toBe("rejected");
+    expect(pending.at(-1)?.metadata).toMatchObject({ rememberable: false });
+    expect(pending.at(-1)?.metadata.summary).toContain("mkdir " + x);
+    expect(await readdir(pipes.root)).not.toContain("x");
+    await rename(moved, x);
+    selected = selected.map((t) =>
+      t.id === "w1" ? { ...t, revoked: new AbortController().signal } : t,
+    );
+    expect((await execute("re-added", "write", file)).status).toBe("rejected");
+    expect(await readdir(x)).toEqual(["note"]);
+  });
+
+  if (transport === "local") {
+    it.each([
+      "origin",
+      "target",
+      "remove",
+      "unrelated",
+      "batch plan",
+      "nested origin",
+      "nested target",
+      "fallback",
+    ])(
+      "checks the original local grants through the first lookup (%s)",
+      async (change) => {
+        const ask = vi.fn(() => Promise.resolve("reject" as const));
+        const { request, scheduler } = createToolHost(w1, targets, {
+          permission: { ask },
+        });
+        const file = join(w2, "note");
+        const call = request("lookup", "write", { file_path: file, ...write });
+        if (!call.environment) throw new Error("Missing local environment");
+        const dirs = [w1, w2, x].map((path) => ({
+          path,
+          fsId: "local",
+          grant: path,
+        }));
+        if (change.startsWith("nested") || change === "fallback")
+          dirs.push({ path: pipes.root, fsId: "local", grant: "ancestor" });
+        const { fs } = call.environment;
+        const lookup = change === "batch plan" ? "resourcePath" : "targetPath";
+        let changed = false;
+        const environment = {
+          ...call.environment,
+          targets: undefined,
+          workspaces: (): typeof dirs => dirs,
+          fs: {
+            ...fs,
+            async [lookup](path: string): Promise<string> {
+              const actual = await fs[lookup](path);
+              if (!changed && path === file) {
+                changed = true;
+                if (change === "remove" || change === "fallback")
+                  dirs.splice(1, 1);
+                else if (change === "nested origin") dirs.splice(0, 1);
+                else if (change === "origin") dirs[0].grant = "replacement";
+                else if (change === "unrelated") dirs[2].grant = "replacement";
+                else dirs[1].grant = "replacement";
+              }
+              return actual;
+            },
+          },
+        };
+        const input = { ...call, environment };
+        const result =
+          change === "batch plan"
+            ? (await scheduler.executeBatch({ calls: [input] }))[0]
+            : await scheduler.execute(input);
+        expect(changed).toBe(true);
+        expect(ask).not.toHaveBeenCalled();
+        const allowed = change === "unrelated" || change === "fallback";
+        expect(result.status === "success", result.error?.message).toBe(
+          allowed,
+        );
+        expect(await readFile(file, "utf8")).toBe(allowed ? "new" : "original");
+      },
+    );
+
+    it("tracks local workspace grants without explicit execution targets", async () => {
+      const bus = createBus();
+      const { request, scheduler, manager } = createToolHost(w1, targets, {
+        bus,
+      });
+      const prompts: string[] = [];
+      bus.subscribe(PermissionEvent.Updated, ({ info }) => {
+        prompts.push(info.callId);
+        manager.respond(info.sessionId, info.id, {
+          type:
+            info.callId === "first" && info.metadata.rememberable
+              ? "always"
+              : "reject",
+        });
+      });
+      const input = request("first", "write", {
+        file_path: "../x/note",
+        ...write,
+      });
+      if (!input.environment) throw new Error("Missing local environment");
+      const workspaces = selected.map(({ fsId, root, id }) => ({
+        fsId,
+        path: root,
+        grant: id,
+      }));
+      const environment = {
+        ...input.environment,
+        targets: undefined,
+        workspaces: (): typeof workspaces => workspaces,
+      };
+      const run = (callId: string): ReturnType<typeof scheduler.execute> =>
+        scheduler.execute({ ...input, callId, environment });
+      expect((await run("first")).status).toBe("success");
+      workspaces[1].grant = "replacement-w2";
+      expect((await run("unrelated")).status).toBe("success");
+      workspaces[0].grant = "replacement-w1";
+      expect((await run("re-added")).status).toBe("rejected");
+      expect(prompts).toEqual(["first", "re-added"]);
+    });
+  }
+
+  it("rejects grants on an identically named path for another owner or filesystem", async () => {
+    const ask = vi.fn(() => Promise.resolve("reject" as const));
+    const { execute } = createToolHost(w1, targets, { permission: { ask } });
+    const [first, second] = selected;
+    for (const target of [
+      { ...second, sessionOwnerId: "foreign" },
+      { ...second, fsId: "other-account" },
+    ]) {
+      selected = [first, target];
+      const result = await execute(target.fsId, "write", {
+        file_path: "../w2/note",
+        ...write,
+      });
+      expect(result.status, result.error?.message).toBe("rejected");
+    }
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(await readFile(join(w2, "note"), "utf8")).toBe("original");
+    expect(requests).not.toContain("fs.writeAtomic");
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "discards the preview if the requested alias changes during execution",
+    async () => {
+      const alias = join(w1, "alias");
+      const next = join(w1, "next");
+      await symlink(join(x, "note"), alias);
+      await writeFile(join(w1, ".env"), "fixture-private");
+      await symlink(join(w1, ".env"), next);
+      const bus = createBus();
+      const { execute } = createToolHost(w1, targets, { bus });
+      bus.subscribe(ToolSchedulerEvent.ExecutionStarted, () => {
+        renameSync(next, alias);
+      });
+      const result = await execute("changed", "write", {
+        file_path: "alias",
+        dry_run: true,
+        ...write,
+      });
+      expect(await readFile(alias, "utf8")).toBe("fixture-private");
+      expect(result.status).not.toBe("success");
+      expect(result.metadata?.diff).toBeUndefined();
+      expect(result.output ?? "").not.toMatch(/original|fixture-private/);
+    },
+  );
+
+  it.skipIf(process.platform === "win32").each(levels)(
+    "checks both ends of a sensitive alias before reading any body in %s",
+    async (policyLevel) => {
+      initDatabase({ dbPath: join(pipes.root, "journal.db") });
+      await writeFile(join(w1, ".env"), "fixture-private");
+      await writeFile(join(w1, "note"), "fixture-private");
+      await symlink(join(w1, ".env"), join(w1, "alias"));
+      await symlink(join(w1, "note"), join(w2, ".env"));
+      const ask = vi.fn(() => Promise.resolve("reject" as const));
+      const review = vi.fn(() => Promise.resolve(false));
+      const { execute } = createToolHost(w1, targets, {
+        permission: { ask },
+        review,
+        policyLevel,
+      });
+      const read = vi.spyOn(localFiles, "readWriteTarget");
+      let call = 0;
+      for (const file_path of ["alias", "../w2/.env"]) {
+        for (const dry_run of [true, true, false]) {
+          const result = await execute(String(++call), "write", {
+            file_path,
+            dry_run,
+            ...write,
+          });
+          expect(result.status, result.error?.message).toBe(
+            policyLevel === "full-access" ? "success" : "rejected",
+          );
+          if (policyLevel !== "full-access")
+            expect(JSON.stringify(result)).not.toContain("fixture-private");
+        }
+      }
+      expect(ask).toHaveBeenCalledTimes(policyLevel === "default" ? 6 : 0);
+      expect(review).toHaveBeenCalledTimes(
+        policyLevel === "auto-review" ? 6 : 0,
+      );
+      if (policyLevel !== "full-access") {
+        expect(read).not.toHaveBeenCalled();
+        expect(requests).not.toContain("fs.read");
+        expect(requests).not.toContain("fs.writeAtomic");
       }
     },
   );

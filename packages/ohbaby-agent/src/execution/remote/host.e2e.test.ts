@@ -1366,6 +1366,7 @@ it.each([
   "timeout",
   "revoked",
   "late-success",
+  "late-failure",
   "before-send",
   "confirmed",
 ] as const)(
@@ -1408,6 +1409,10 @@ it.each([
       await late.promise;
       if (phase === "late-success")
         return original(op, params, { ...options, signal: undefined });
+      if (phase === "late-failure") {
+        progress.status = "rejected";
+        throw new ExecError("VERSION_CONFLICT", "SECRET", true, false);
+      }
       throw new ExecError(
         "DISCONNECTED",
         "SECRET",
@@ -1468,9 +1473,12 @@ it.each([
       expect(model).toContain("Do not replay");
       expect(model.includes("verify_write=")).toBe(phase !== "revoked");
       if (phase === "revoked") expect(model).toContain("cannot be verified");
-      expect(remoteWriteSummary(db, "host")?.pending).toBe(
-        phase === "late-success" ? 0 : 1,
-      );
+      if (phase === "late-failure")
+        expect(remoteWriteSummary(db, "host")).toBeUndefined();
+      else
+        expect(remoteWriteSummary(db, "host")?.pending).toBe(
+          phase === "late-success" ? 0 : 1,
+        );
       const reminder = await createEnvironmentReminderProvider().collect({
         sessionId: "host",
         targets,
@@ -1571,6 +1579,10 @@ it.each([
           /SECRET|confirmed committed/,
         );
         expect(calls).not.toContain("fs.read");
+      } else if (phase === "late-failure") {
+        expect(reminder?.text).not.toContain(row.id);
+        expect(pendingRemoteWrites("host")).toEqual([]);
+        expect(await readdir(join(root, "parent"))).toEqual([]);
       } else {
         expect(reminder?.text).toContain("Unconfirmed remote write " + row.id);
         expect(reminder?.text.includes("verify_write=")).toBe(
@@ -3822,4 +3834,294 @@ it.skipIf(process.platform === "win32").each(["cwd", "output"])(
     );
   },
   20000,
+);
+
+// A sibling on the same account supplies a grant, never a replacement cwd.
+function siblingWrite(): ReturnType<typeof createToolHost> & {
+  db: ReturnType<typeof initDatabase>;
+  sibling: AbortController;
+  path: string;
+} {
+  const db = initDatabase({ dbPath: join(host, "host.db") });
+  const sibling = new AbortController();
+  const path = selected[2].root;
+  selected[2] = {
+    ...selected[2],
+    fsId: selected[1].fsId,
+    revoked: sibling.signal,
+  };
+  const h = createToolHost(host, { defaultId: "pi", list: () => selected });
+  return { ...h, db, sibling, path };
+}
+
+it("S4 keeps the old one-root protocol for direct and nested writes only", async () => {
+  const { execute, manager, path } = siblingWrite();
+  const info = client.info;
+  expect(info.capabilities).toContain("fs.parentIdentity");
+  vi.spyOn(client, "info", "get").mockReturnValue({
+    ...info,
+    capabilities: info.capabilities.filter((c) => c !== "fs.parentIdentity"),
+  });
+  const nested = join(root, "child");
+  await mkdir(nested);
+  selected.push({
+    ...selected[2],
+    id: "inside",
+    root: nested,
+    revoked: new AbortController().signal,
+  });
+  manager.state.setLevel("full-access");
+  const observed = vi.spyOn(client, "request");
+  for (const dir of [path, host]) {
+    const args = { file_path: join(dir, "missing/file"), content: "hello" };
+    const result = await execute(dir, "write", args);
+    expect(result.error?.message).toContain("fs.parentIdentity");
+    expect(
+      (await execute("preview" + dir, "write", { ...args, dry_run: true }))
+        .status,
+    ).toBe("success");
+  }
+  expect(calls).not.toContain("fs.mkdir");
+  expect(calls).not.toContain("fs.writeAtomic");
+  for (const [workspace, file_path] of [
+    ["pi", "child/note"],
+    ["test", "direct/file"],
+  ]) {
+    const result = await execute(workspace, "write", {
+      workspace,
+      file_path,
+      content: "ok",
+    });
+    expect(result.status, result.error?.message).toBe("success");
+  }
+  expect(await readFile(join(nested, "note"), "utf8")).toBe("ok");
+  expect(await readFile(join(path, "direct/file"), "utf8")).toBe("ok");
+  for (const [op, args] of observed.mock.calls)
+    if (op === "fs.writeAtomic" || op === "fs.mkdir")
+      expect(args).not.toHaveProperty("parentIdentity");
+});
+
+it.each([
+  "success",
+  "lost",
+  "swap",
+  "cancel",
+  "revoke",
+  "ancestor",
+  "exists",
+] as const)(
+  "S4 verifies each directory receipt before advancing (%s)",
+  async (phase) => {
+    const { path, sibling, scheduler, request, db } = siblingWrite();
+    const stop = new AbortController();
+    if (phase === "ancestor")
+      selected.push({
+        ...selected[2],
+        id: "ancestor",
+        root: join(path, ".."),
+        revoked: new AbortController().signal,
+      });
+    const a = join(path, "a"),
+      b = join(a, "b"),
+      file = join(b, "note");
+    const identity = async (
+      dir: string,
+    ): Promise<{ dev: string; ino: string }> => {
+      const st = await stat(dir, { bigint: true });
+      return { dev: String(st.dev), ino: String(st.ino) };
+    };
+    let parent = path;
+    let expected = await identity(path);
+    const sent: string[] = [];
+    vi.spyOn(client, "request").mockImplementation(
+      async (op, args, options) => {
+        if (op !== "fs.mkdir" && op !== "fs.writeAtomic")
+          return original(op, args, options);
+        const child = [a, b, file][sent.length];
+        expect(args).toMatchObject({
+          path: child,
+          root: parent,
+          parentIdentity: expected,
+        });
+        sent.push(child);
+        if (op === "fs.writeAtomic") return original(op, args, options);
+        expect(args.recursive).toBe(false);
+        if (phase === "exists" && child === b) await mkdir(b);
+        if (phase === "lost" && child === b) {
+          if (!options?.writeProgress) throw new Error("No directory progress");
+          options.writeProgress.parents = "creating";
+          throw new ExecError("DISCONNECTED", "lost mkdir", true, true);
+        }
+        const receipt = await original(op, args, options);
+        parent = child;
+        expected = await identity(child);
+        expect(receipt).toEqual({ path: child, identity: expected });
+        if (phase === "swap") {
+          await rename(a, join(path, "moved"));
+          await mkdir(a);
+        }
+        if (phase === "cancel") stop.abort();
+        if (phase === "revoke" || phase === "ancestor") sibling.abort();
+        return receipt;
+      },
+    );
+    const result = await scheduler.execute({
+      ...request("dirs", "write", { file_path: file, content: "new" }),
+      signal: stop.signal,
+    });
+    expect(await readdir(path)).toContain("a");
+    if (phase === "success") {
+      expect(result.status, result.error?.message).toBe("success");
+      expect(sent).toEqual([a, b, file]);
+      expect(await readFile(file, "utf8")).toBe("new");
+    } else {
+      expect(result.status).not.toBe("success");
+      expect(sent).toEqual(
+        phase === "lost" || phase === "exists" ? [a, b] : [a],
+      );
+      expect(result.metadata).toMatchObject({
+        directoriesCreated: true,
+        directoriesCreatedCount: 1,
+      });
+      expect(result.metadata?.remoteWriteId).toBeUndefined();
+      expect([result.error?.message, result.output].join(" ")).toContain(
+        "not committed",
+      );
+      if (phase === "lost")
+        expect(result.error?.message).toContain("unconfirmed");
+      expect(remoteWriteSummary(db, "host")).toBeUndefined();
+      expect(await readdir(a)).toEqual(phase === "exists" ? ["b"] : []);
+    }
+  },
+);
+
+it("S4 invalidates an outstanding sensitive target approval on removal", async () => {
+  const { execute, manager, path, sibling } = siblingWrite();
+  const waiting = execute("wait", "write", {
+    file_path: join(path, ".env"),
+    content: "no",
+  });
+  await expect.poll(() => manager.listPending().length).toBe(1);
+  sibling.abort();
+  await expect.poll(() => manager.listPending().length).toBe(0);
+  expect((await waiting).status).toBe("error");
+  expect(calls).not.toContain("fs.writeAtomic");
+  expect((await execute("unaffected", "read", note)).output).toBe("1: pi");
+});
+
+it.each(["target", "origin", "unrelated"] as const)(
+  "S4 rechecks the selected grants after upload credit (%s)",
+  async (phase) => {
+    const { execute, path, sibling, db } = siblingWrite();
+    const extra = new AbortController();
+    selected.push({
+      ...selected[2],
+      root: host,
+      id: "extra",
+      revoked: extra.signal,
+    });
+    const content = "v".repeat(
+      2 * (client.info.writeWindowBytes ?? 0) + 1024 * 1024,
+    );
+    let changed = false;
+    writeFault = (op, params, options): ReturnType<ExecClient["request"]> =>
+      original(op, params, {
+        ...options,
+        onEvent(kind) {
+          if (kind !== "writeProgress" || changed) return;
+          changed = true;
+          if (phase === "origin") grant.abort();
+          if (phase === "unrelated") {
+            extra.abort();
+            selected.reverse();
+          }
+          if (phase === "target") {
+            sibling.abort();
+            selected[2] = {
+              ...selected[2],
+              revoked: new AbortController().signal,
+            };
+          }
+        },
+      });
+    const target = join(path, "note.txt");
+    const result = await execute("upload", "write", {
+      file_path: target,
+      content,
+    });
+    expect(changed).toBe(true);
+    expect(calls.filter((op) => op === "fs.writeAtomic")).toHaveLength(1);
+    if (phase === "unrelated") {
+      expect(result.status, result.error?.message).toBe("success");
+      expect(await readFile(target, "utf8")).toBe(content);
+    } else {
+      expect(result.status).toBe("error");
+      expect(result.error?.message).toContain("not committed");
+      expect(await readFile(target, "utf8")).toBe("test");
+      expect(remoteWriteSummary(db, "host")).toBeUndefined();
+    }
+    expect(
+      (
+        await execute("other", "read", {
+          workspace: "test",
+          file_path: "note.txt",
+          limit: 1,
+        })
+      ).status,
+    ).toBe("success");
+  },
+);
+
+it.each(["target", "origin"] as const)(
+  "S4 retains the original receipt after losing the %s grant",
+  async (removed) => {
+    const { path, sibling, execute } = siblingWrite();
+    const file_path = join(path, "empty");
+    writeFault = async (
+      op,
+      args,
+      options,
+    ): ReturnType<ExecClient["request"]> => {
+      // The peer really commits. Only the reply to the host is dropped.
+      await original(op, args, { ...options, writeProgress: undefined });
+      if (removed === "origin") grant.abort();
+      else sibling.abort();
+      throw new ExecError("DISCONNECTED", "lost", true, true);
+    };
+    const result = await execute("empty", "write", { file_path, content: "" });
+    const [row] = pendingRemoteWrites("host");
+    expect(row).toMatchObject({
+      workspace: "pi",
+      fsId: "device-pi",
+      path: file_path,
+    });
+    expect(result.output).toContain(row.id);
+    expect(result.output).toContain("Do not replay");
+    expect(result.output?.includes("verify_write=")).toBe(removed === "target");
+    expect(result.metadata?.diff).toBeUndefined();
+    expect((await stat(file_path)).size).toBe(0);
+    closeDatabase();
+    initDatabase({ dbPath: join(host, "host.db") });
+    const h = createToolHost(host, {
+      defaultId: removed === "target" ? "pi" : "test",
+      list: () => selected.filter((t) => !t.revoked.aborted),
+    });
+    calls.length = 0;
+    const verified = await h.execute("check", "read", {
+      file_path,
+      verify_write: row.id,
+    });
+    if (removed === "target") {
+      expect(verified.output, verified.error?.message).toContain(
+        "Verified current contents match exactly",
+      );
+      expect(verified.output).toContain("outcome remains unknown");
+      expect(pendingRemoteWrites("host")).toEqual([]);
+    } else {
+      expect(verified.error?.message).toContain("Cannot verify");
+      expect(calls).not.toContain("fs.read");
+      expect(pendingRemoteWrites("host")).toEqual([row]);
+    }
+    expect(calls).not.toContain("fs.writeAtomic");
+  },
 );

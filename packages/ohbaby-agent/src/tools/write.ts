@@ -65,12 +65,12 @@ export function createWriteTool(versions = new FileVersions()): Tool {
         const dryRun = getDryRunParam(params);
         const missing = environment.approvedWrite?.missingParents;
         let directoriesCreated = false;
-        if (!dryRun && (!missing || missing.length)) {
-          await ensureWritableParent(environment, inputPath, context.signal);
-          directoriesCreated = !!missing?.length;
-          context.signal.throwIfAborted();
-        }
         try {
+          if (!dryRun && (!missing || missing.length)) {
+            await ensureWritableParent(environment, inputPath, context.signal);
+            directoriesCreated = !!missing?.length;
+            context.signal.throwIfAborted();
+          }
           if (directoriesCreated) await environment.approvedWrite?.check();
           const resolvedPath = dryRun
             ? await readTarget(environment, inputPath)
@@ -212,7 +212,11 @@ export function createWriteTool(versions = new FileVersions()): Tool {
             },
           );
         } catch (error) {
-          if (!directoriesCreated) throw error;
+          if (
+            !directoriesCreated &&
+            !environment.approvedWrite?.progress.createdCount
+          )
+            throw error;
           const detail = error instanceof Error ? error.message : String(error);
           const metadata =
             error &&

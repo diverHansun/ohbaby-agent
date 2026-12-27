@@ -604,8 +604,8 @@ export async function writeWithFileHistory(
 ): ReturnType<WorkspaceFiles["writeAtomic"]> {
   const environment = requireEnvironment(context);
   const files = environment.fs;
-  if (environment.workspace && files.id !== "local") {
-    const approved = environment.approvedWrite;
+  const approved = environment.approvedWrite;
+  if (approved || (environment.workspace && files.id !== "local")) {
     if (
       !approved ||
       JSON.stringify(approved.version) !== JSON.stringify(previous)
@@ -614,10 +614,12 @@ export async function writeWithFileHistory(
         "Approved version changed. Read the original file again.",
       );
     await approved.check();
+  }
+  if (environment.workspace && files.id !== "local") {
     return submitRemoteWrite(context, environment, {
       filePath,
       content,
-      previous: approved.version,
+      previous,
       signal: context.signal,
     });
   }
@@ -634,6 +636,7 @@ export async function writeWithFileHistory(
       : undefined;
   let written;
   try {
+    environment.assertCurrent?.();
     written = await files.writeAtomic({
       filePath,
       content,

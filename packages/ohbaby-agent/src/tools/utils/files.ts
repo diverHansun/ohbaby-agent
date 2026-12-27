@@ -20,9 +20,24 @@ export async function ensureWritableParent(
   signal: AbortSignal,
 ): Promise<void> {
   const path = pathFor(environment.fs.paths);
+  const approved = environment.approvedWrite;
+  if (approved?.scopedParents) {
+    for (const dir of approved.missingParents) {
+      signal.throwIfAborted();
+      await approved.check();
+      signal.throwIfAborted();
+      await environment.fs.mkdir(dir, {
+        recursive: false,
+        signal,
+        progress: approved.progress,
+      });
+    }
+    return;
+  }
   try {
     const resolvedTarget = await environment.resolvePathForWrite(inputPath);
     signal.throwIfAborted();
+    environment.assertCurrent?.();
     await environment.fs.mkdir(path.dirname(resolvedTarget), {
       recursive: true,
       signal,

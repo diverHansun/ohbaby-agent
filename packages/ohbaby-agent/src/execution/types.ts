@@ -73,7 +73,21 @@ export interface ReadTarget {
   readonly external: boolean;
 }
 
+/** The single target given to a remote file mutation. A parent is required
+ * only when the original one-root protocol cannot reach that target. */
+export interface FileWriteScope {
+  sent: boolean;
+  readonly targetRevoked?: AbortSignal;
+  readonly path: string;
+  readonly version?: FileVersion;
+  readonly missingParents: readonly string[];
+  parent?: { path: string; identity: ReadTarget["identity"] };
+  readonly assertCurrent: () => void;
+}
+
 export interface ToolExecutionEnvironment extends ExecutionBoundary {
+  bindWrite?(scope: FileWriteScope): WorkspaceFiles;
+  watchWrite?(path: string): void;
   readonly approvedRead?: ReadTarget;
   bindRead?(target: ReadTarget): Pick<ExecutionCapabilities, "fs" | "search">;
   readonly targets?: ExecutionTargets;
@@ -83,6 +97,7 @@ export interface ToolExecutionEnvironment extends ExecutionBoundary {
   readonly workspaceGrant?: string;
   readonly approvedWrite?: {
     readonly progress: RemoteWriteProgress;
+    readonly scopedParents?: boolean;
     readonly version?: FileVersion;
     readonly missingParents: readonly string[];
     check(): Promise<void>;
@@ -96,7 +111,11 @@ export interface ToolExecutionEnvironment extends ExecutionBoundary {
   retain?(): () => void | Promise<void>;
   workspaces?(): readonly { fsId: string; path: string; grant?: string }[];
   /** Identity only. Does not grant additional filesystem access. */
-  directoryGrants?(): readonly { path: string; grant: string }[];
+  directoryGrants?(): readonly {
+    path: string;
+    grant: string;
+    revoked?: AbortSignal;
+  }[];
   readonly searchScope?: import("../sandbox/search.js").SearchScope;
   readonly fs: WorkspaceFiles;
   readonly search: WorkspaceSearch;
@@ -105,7 +124,13 @@ export interface ToolExecutionEnvironment extends ExecutionBoundary {
 
 export type ExecutionCapabilities = Pick<
   ToolExecutionEnvironment,
-  "fs" | "search" | "process" | "retain" | "workspaces" | "bindRead"
+  | "fs"
+  | "search"
+  | "process"
+  | "retain"
+  | "workspaces"
+  | "bindRead"
+  | "bindWrite"
 >;
 
 export interface FileType {
@@ -156,6 +181,7 @@ export interface RemoteWriteProgress {
   id?: string;
   metadataWarning?: string;
   parents?: "creating" | "created";
+  createdCount?: number;
   status?: "submitted" | "committed" | "rejected";
 }
 export interface AtomicWrite {

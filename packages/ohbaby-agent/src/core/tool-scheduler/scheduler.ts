@@ -26,6 +26,7 @@ import {
 } from "../../permission/evaluator.js";
 import {
   authorizedFiles,
+  captureWriteGrants,
   inspectFileAccess,
   isToolResultsRead,
   reviewFileAccess,
@@ -119,6 +120,7 @@ interface PreparedCall extends ScheduledCall {
   readonly cleanup: () => Promise<void>;
   readonly source: ToolCallRequest;
   readonly target?: TargetBinding;
+  readonly startingGrants?: ReadonlyMap<string, string>;
   readonly canManageBackgroundShellJobs?: boolean;
   permissionContext: ToolPermissionContext;
   owner: ToolExecutionOwner;
@@ -220,13 +222,26 @@ function writeFacts(
   )
     return;
   const { id, status, parents } = progress;
-  const directoriesCreated = parents === "created";
+  const directoriesCreated = parents === "created" || !!progress.createdCount;
   const metadata = hostResultMetadata(
     prepared,
-    directoriesCreated ? { directoriesCreated } : undefined,
+    directoriesCreated
+      ? {
+          directoriesCreated,
+          ...(progress.createdCount && {
+            directoriesCreatedCount: progress.createdCount,
+          }),
+        }
+      : undefined,
     false,
   );
-  const notes = directoriesCreated ? ["Parent directories created."] : [];
+  const notes = directoriesCreated
+    ? [
+        progress.createdCount
+          ? "Parent directories created: " + String(progress.createdCount) + "."
+          : "Parent directories created.",
+      ]
+    : [];
   if (parents === "creating")
     notes.push(
       "Parent directory creation is unconfirmed. Check the directory.",
@@ -247,6 +262,8 @@ function writeFacts(
       prepared.target.hasAccess()
         ? "Check the original path with read workspace=" +
             env.workspace +
+            " file_path=" +
+            (prepared.permissionContext.file?.accessIdentity ?? "") +
             " verify_write=" +
             id +
             "."
@@ -313,6 +330,12 @@ function executionFailure(
       return { ...result, output: write.output };
     return result;
   }
+  if (write && remote)
+    return {
+      error: createError("ExecutionError", errorMessage(error)),
+      output: write.output,
+      metadata: write.metadata,
+    };
   const metadata =
     isRecord(error) && isRecord(error.metadata)
       ? hostResultMetadata(prepared, error.metadata, false)
@@ -1227,9 +1250,10 @@ export function createToolScheduler(
             shellAnalysis: context.shellAnalysis,
             explicitApproval: context.requireExplicitApproval,
             fsId: context.environment?.fs.id,
-            assertTarget: prepared.target
-              ? (): void => context.environment?.assertCurrent?.()
-              : undefined,
+            assertTarget:
+              prepared.target || context.file?.write
+                ? (): void => context.environment?.assertCurrent?.()
+                : undefined,
             revalidate: async () =>
               (await reviewPreparedAccess(prepared, policy)) &&
               policy.current(),
@@ -1408,7 +1432,7 @@ export function createToolScheduler(
         )
           throw new Error("Permission source changed before execution");
       }
-      environment?.assertCurrent?.();
+      prepared.request.environment?.assertCurrent?.();
       if (!(await reviewPreparedAccess(prepared, prepared.policy)))
         throw new AdmissionChangedError();
       const output = await executeToolWithTimeout(
@@ -1663,6 +1687,7 @@ export function createToolScheduler(
         tool.source === "builtin" &&
         registry.get(tool.name) === tool,
       prepared.permissionContext.file,
+      prepared.startingGrants,
     );
     if (!file) throw new AdmissionChangedError();
     const permissionParams = { ...params };
@@ -1817,8 +1842,9 @@ export function createToolScheduler(
                       (admission.fileAccess === "read" &&
                         request.params.verify_write !== undefined)
                     ? "inspect"
-                    : !!admission.fileAccess &&
-                      admission.fileAccess !== "write",
+                    : admission.fileAccess === "write"
+                      ? "write"
+                      : !!admission.fileAccess,
               ),
             controller.signal,
           );
@@ -1840,6 +1866,12 @@ export function createToolScheduler(
           cleanup,
           index,
           source: request,
+          startingGrants:
+            environment &&
+            admission?.fileAccess === "write" &&
+            !isFilePreview(admission, request.params)
+              ? captureWriteGrants(environment)
+              : undefined,
           target,
           request: environment === host ? request : { ...request, environment },
           tool,

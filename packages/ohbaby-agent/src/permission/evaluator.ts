@@ -1,6 +1,10 @@
 import { projectTask } from "../shell/interpreters.js";
 import { resolveAnalyzedPath } from "../shell/preflight.js";
-import { coveringRoots, type BoundaryFacts } from "../sandbox/facts.js";
+import {
+  authorizationDependencies,
+  coveringRoots,
+  type BoundaryFacts,
+} from "../sandbox/facts.js";
 import { redactGit } from "../sandbox/git.js";
 import { deniesDirectoryRead, exactGrantKey, fileGrantKey } from "./matcher.js";
 import type { ToolExecutionEnvironment } from "../execution/types.js";
@@ -427,9 +431,18 @@ export function decideTool(
         o.type === "directory" &&
         (toolName === "grep" || toolName === "glob")
           ? "search recursively"
-          : o.operation,
+          : !shellAnalysis && o.operation === "write"
+            ? o.type === "missing"
+              ? "create"
+              : "replace"
+            : o.operation,
         redactGit(o.realpath),
         ...(o.lexical !== o.realpath ? ["via", redactGit(o.lexical)] : []),
+        ...(!shellAnalysis &&
+        o.operation === "write" &&
+        o.original !== o.lexical
+          ? ["from", redactGit(o.original)]
+          : []),
         ...o.sensitive.map((hit) => "(" + hit.reason + ")"),
         ...o.missingParents.map((p) => "mkdir " + redactGit(p)),
       ].join(" "),
@@ -610,7 +623,10 @@ export function decideTool(
     }
     return commandApproval
       ? base
-      : ask("Confirm " + (parts[1 + missing[0]] ?? toolName));
+      : ask(
+          "Confirm " + (parts[1 + missing[0]] ?? toolName),
+          key ? {} : { rememberable: false },
+        );
   };
   const decision = decide();
   const summary =
@@ -699,6 +715,7 @@ export function restoreAccess(
   sessionId: string,
   file: string,
   outside: boolean,
+  environment: ToolExecutionEnvironment,
 ): "inside" | "outside" | "denied" {
   const state = store.getState(sessionId);
   const location = outside ? "outside" : "inside";
@@ -738,7 +755,10 @@ export function restoreAccess(
     ["write", "edit"].some((tool) =>
       store.hasGrant(
         sessionId,
-        fileGrantKey(tool, "local", "write", file, localPaths),
+        fileGrantKey(tool, "local", "write", file, localPaths, {
+          cwd: environment.workdir,
+          grants: authorizationDependencies(environment, [file]),
+        }),
       ),
     )
   )

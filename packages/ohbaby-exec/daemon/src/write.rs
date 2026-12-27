@@ -1,4 +1,4 @@
-use crate::fs::{Version, opened_version, version};
+use crate::fs::{Identity, Version, opened_version, version};
 use crate::{Error, Request, Result, paths};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -16,33 +16,36 @@ struct Upload {
     root: PathBuf,
     path: PathBuf,
     previous: Option<Version>,
+    parent_identity: Option<Identity>,
     size_bytes: u64,
     mode: Option<u32>,
 }
 
-pub fn run(ctx: &Request, params: Value, mut chunks: mpsc::Receiver<Vec<u8>>) -> Result<Value> {
+pub fn run(ctx: &Request, params: Value, chunks: mpsc::Receiver<Vec<u8>>) -> Result<Value> {
+    // An explicit malformed identity must not select the legacy write path.
+    if params.get("parentIdentity").is_some_and(Value::is_null) {
+        return Err(Error::invalid());
+    }
     let upload: Upload = serde_json::from_value(params).map_err(|_| Error::invalid())?;
     ctx.check()?;
     let target = paths::target(&upload.root, &upload.path)?;
     let mut temp = upload.stage(&target)?;
-    let mut written = 0;
-    while written < upload.size_bytes {
-        ctx.check()?;
-        let block = chunks.blocking_recv().ok_or_else(Error::cancelled)?;
-        ctx.check()?;
-        let n = block.len() as u64;
-        if n == 0 || n > upload.size_bytes - written {
-            return Err(Error::invalid());
-        }
-        temp.write_all(&block)?;
-        written += n;
-        if written < upload.size_bytes {
-            ctx.progress(written)?;
-        }
+    let Some(parent) = &upload.parent_identity else {
+        return upload.receive(ctx, &target, temp, chunks);
+    };
+    // NamedTempFile normally unlinks by name on drop. After a parent swap
+    // that name may belong to a different directory and a different file.
+    temp.disable_cleanup(true);
+    let path = temp.path().to_owned();
+    let id = opened_version(temp.as_file())?;
+    let result = upload.receive(ctx, &target, temp, chunks);
+    if result.is_err()
+        && Identity::directory(&upload.root).is_ok_and(|dir| &dir == parent)
+        && inspect(&path).is_ok_and(|v| v[..2] == id[..2])
+    {
+        let _ = fs::remove_file(&path);
     }
-    ctx.check()?;
-    let dir = account_home()?.join(".ohbaby/execute/commit-locks");
-    upload.publish(&target, temp, &dir, || ctx.check())
+    result
 }
 
 fn conflict() -> Error {
@@ -54,6 +57,16 @@ impl Upload {
         // mkdir is a separate authorized request. Never recreate a missing root.
         let parent = target.parent().ok_or_else(Error::invalid)?;
         let parent = paths::existing(&self.root, parent)?;
+        if let Some(expected) = &self.parent_identity {
+            expected.check_child(&self.root, &self.path, target)?;
+            if let Some(previous) = &self.previous {
+                if &inspect(target)? != previous {
+                    return Err(conflict());
+                }
+            } else if target.try_exists()? {
+                return Err(conflict());
+            }
+        }
         let mut builder = Builder::new();
         builder.prefix(".ohbaby-tmp-");
         #[cfg(unix)]
@@ -63,6 +76,33 @@ impl Upload {
             builder.permissions(fs::Permissions::from_mode(0o666));
         }
         Ok(builder.tempfile_in(parent)?)
+    }
+
+    fn receive(
+        &self,
+        ctx: &Request,
+        target: &Path,
+        mut temp: NamedTempFile,
+        mut chunks: mpsc::Receiver<Vec<u8>>,
+    ) -> Result<Value> {
+        let mut written = 0;
+        while written < self.size_bytes {
+            ctx.check()?;
+            let block = chunks.blocking_recv().ok_or_else(Error::cancelled)?;
+            ctx.check()?;
+            let n = block.len() as u64;
+            if n == 0 || n > self.size_bytes - written {
+                return Err(Error::invalid());
+            }
+            temp.write_all(&block)?;
+            written += n;
+            if written < self.size_bytes {
+                ctx.progress(written)?;
+            }
+        }
+        ctx.check()?;
+        let dir = account_home()?.join(".ohbaby/execute/commit-locks");
+        self.publish(target, temp, &dir, || ctx.check())
     }
 
     fn publish(
@@ -110,7 +150,11 @@ impl Upload {
         let temp = temp.into_temp_path();
         let lock = commit_lock(lock_dir, target, &check)?;
         check()?;
-        if paths::target(&self.root, &self.path)? != target {
+        let resolved = paths::target(&self.root, &self.path)?;
+        if let Some(expected) = &self.parent_identity {
+            expected.check_child(&self.root, &self.path, &resolved)?;
+        }
+        if resolved != target {
             return Err(conflict());
         }
         let staged = inspect(&temp)?;
@@ -267,6 +311,7 @@ mod tests {
             size_bytes: 3,
             mode: Some(0o640),
             previous: None,
+            parent_identity: None,
         }
     }
 
@@ -303,6 +348,112 @@ mod tests {
         fs::remove_file(&target).unwrap();
         assert_eq!(write(&input, &locks).unwrap_err().code, "VERSION_CONFLICT");
         assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn bound_upload_checks_parent_target_and_previous_before_staging() {
+        let dir = tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let root = base.join("parent");
+        let target = root.join("file");
+        let locks = base.join("locks");
+        fs::create_dir(&root).unwrap();
+        let mut input = upload(&root, &target);
+        input.parent_identity = Some(Identity::directory(&root).unwrap());
+        write(&input, &locks).unwrap();
+        assert_eq!(input.stage(&target).unwrap_err().code, "VERSION_CONFLICT");
+        input.previous = Some(inspect(&target).unwrap());
+        write(&input, &locks).unwrap();
+        assert_eq!(input.stage(&target).unwrap_err().code, "VERSION_CONFLICT");
+        let nested = root.join("nested");
+        fs::create_dir(&nested).unwrap();
+        input.path = nested.join("file");
+        assert_eq!(input.stage(&input.path).unwrap_err().code, "EINVAL");
+        #[cfg(unix)]
+        {
+            input.path = root.join("alias");
+            std::os::unix::fs::symlink(&target, &input.path).unwrap();
+            input.previous = Some(inspect(&target).unwrap());
+            assert_eq!(input.stage(&target).unwrap_err().code, "VERSION_CONFLICT");
+        }
+
+        // Keep the same file inode under a new directory of the same name.
+        let old = base.join("old");
+        fs::rename(&root, &old).unwrap();
+        fs::create_dir(&root).unwrap();
+        fs::rename(old.join("file"), &target).unwrap();
+        let mut params = json!({"root":root,"path":target,"previous":inspect(&target).unwrap(),
+            "parentIdentity":input.parent_identity,"sizeBytes":3});
+        let rejected = |params| {
+            let (ctx, _out) = Request::test_channel();
+            let (_, rx) = mpsc::channel(1);
+            run(&ctx, params, rx).unwrap_err().code
+        };
+        assert_eq!(rejected(params.clone()), "VERSION_CONFLICT");
+        params["parentIdentity"] = Value::Null;
+        assert_eq!(rejected(params), "EINVAL");
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+    }
+
+    #[test]
+    fn bound_publish_checks_parent_under_lock_even_if_stage_moves_with_it() {
+        let dir = tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let root = base.join("parent");
+        let old = base.join("old");
+        let target = root.join("file");
+        fs::create_dir(&root).unwrap();
+        let mut input = upload(&root, &target);
+        input.parent_identity = Some(Identity::directory(&root).unwrap());
+        let mut tmp = input.stage(&target).unwrap();
+        tmp.write_all(b"new").unwrap();
+        let name = tmp.path().file_name().unwrap().to_owned();
+        let once = Cell::new(false);
+        let result = input.publish(&target, tmp, &base.join("locks"), || {
+            // First check precedes try_lock, second is inside the lock.
+            if once.replace(true) && !old.exists() {
+                fs::rename(&root, &old)?;
+                fs::create_dir(&root)?;
+                fs::rename(old.join(&name), root.join(&name))?;
+            }
+            Ok(())
+        });
+        assert_eq!(result.unwrap_err().code, "VERSION_CONFLICT");
+        assert!(!target.exists());
+        assert!(!old.join("file").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancelled_bound_upload_does_not_unlink_a_substitute_on_cleanup() {
+        let dir = tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let root = base.join("parent");
+        let old = base.join("old");
+        fs::create_dir(&root).unwrap();
+        let params = json!({"root":root,"path":root.join("file"), "sizeBytes":3,
+            "parentIdentity":Identity::directory(&root).unwrap()});
+        let (ctx, mut out) = Request::test_channel();
+        let (tx, rx) = mpsc::channel(1);
+        tx.blocking_send(vec![1]).unwrap();
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(move || run(&ctx, params, rx));
+            out.blocking_recv().unwrap();
+            let name = root
+                .read_dir()
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .file_name();
+            fs::rename(&root, &old).unwrap();
+            fs::create_dir(&root).unwrap();
+            let substitute = root.join(name);
+            fs::write(&substitute, b"unrelated").unwrap();
+            drop(tx);
+            assert_eq!(worker.join().unwrap().unwrap_err().code, "CANCELLED");
+            assert_eq!(fs::read(&substitute).unwrap(), b"unrelated");
+        });
     }
 
     #[cfg(unix)]
@@ -377,17 +528,22 @@ mod tests {
         let dir = tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         let path = root.join("file");
-        let (ctx, mut output) = Request::test_channel();
-        let (tx, rx) = mpsc::channel(1);
-        tx.blocking_send(b"ab".to_vec()).unwrap();
-        drop(tx);
-        let params = json!({"root":root, "path":path, "sizeBytes":3});
-        assert_eq!(run(&ctx, params, rx).unwrap_err().code, "CANCELLED");
-        let frame = output.try_recv().unwrap();
-        let message: Value = serde_json::from_slice(&frame[4..]).unwrap();
-        assert_eq!(message["kind"], "writeProgress");
-        assert_eq!(message["data"]["writtenBytes"], 2);
-        assert_eq!(fs::read_dir(root).unwrap().count(), 0);
+        for bound in [false, true] {
+            let (ctx, mut output) = Request::test_channel();
+            let (tx, rx) = mpsc::channel(1);
+            tx.blocking_send(b"ab".to_vec()).unwrap();
+            drop(tx);
+            let mut params = json!({"root":root, "path":path, "sizeBytes":3});
+            if bound {
+                params["parentIdentity"] = json!(Identity::directory(&root).unwrap());
+            }
+            assert_eq!(run(&ctx, params, rx).unwrap_err().code, "CANCELLED");
+            let frame = output.try_recv().unwrap();
+            let message: Value = serde_json::from_slice(&frame[4..]).unwrap();
+            assert_eq!(message["kind"], "writeProgress");
+            assert_eq!(message["data"]["writtenBytes"], 2);
+            assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+        }
     }
 
     #[cfg(unix)]

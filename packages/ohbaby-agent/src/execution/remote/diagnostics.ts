@@ -50,6 +50,10 @@ const reasons = new Map([
     "READ_IDENTITY_UNSUPPORTED",
     "This executor cannot verify the identity of a search or directory outside the workspace (fs.readIdentity).",
   ],
+  [
+    "PARENT_IDENTITY_UNSUPPORTED",
+    "Upgrade the executor to write across workspaces (fs.parentIdentity).",
+  ],
   ["UNSUPPORTED", "The executor does not support this operation."],
   ["LIMIT_EXCEEDED", "The remote request exceeded an execution limit."],
   ["BUSY", "The remote resource or executor is busy."],

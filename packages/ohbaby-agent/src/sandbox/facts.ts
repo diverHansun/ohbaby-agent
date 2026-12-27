@@ -32,6 +32,7 @@ export interface OperationFact extends OperationInput {
   readonly type: "file" | "directory" | "missing" | "other";
   readonly version?: FileVersion;
   readonly identity?: readonly [string, string];
+  readonly crossRoot?: boolean;
   readonly parent?: { path: string; identity: readonly [string, string] };
   readonly missingParents: readonly string[];
   readonly roots: readonly TrustedRoot[];
@@ -93,14 +94,18 @@ export function coveringRoots(
 ): TrustedRoot[] {
   const roots = currentRoots(env);
   if (isSessionSystemPath(roots, path)) return [];
-  return roots.filter(
-    (root) =>
-      root.kind !== "sessions" &&
-      root.kind !== "session-storage" &&
-      (!(operation === "write" || operation === "delete") ||
-        root.kind !== "active-skill") &&
-      containsOrEqualPath(root.path, path, env.fs.paths),
-  );
+  return roots
+    .filter(
+      (root) =>
+        root.kind !== "sessions" &&
+        root.kind !== "session-storage" &&
+        (!(operation === "write" || operation === "delete") ||
+          root.kind !== "active-skill") &&
+        containsOrEqualPath(root.path, path, env.fs.paths),
+    )
+    .sort(
+      (a, b) => b.path.length - a.path.length || a.path.localeCompare(b.path),
+    );
 }
 /** Only the starting workspace and the most specific grant per actual target. */
 export function authorizationDependencies(
@@ -212,9 +217,15 @@ export async function inspectBoundary(
             : "other";
     const missingParents: string[] = [];
     let parent: OperationFact["parent"];
+    const crossRoot =
+      !shell &&
+      input.operation === "write" &&
+      !!env.bindWrite &&
+      (!env.containsTrustedPath?.(lexical) ||
+        !env.containsTrustedPath(realpath, lexical));
     if (
-      !info &&
-      (input.operation === "write" || input.operation === "delete")
+      crossRoot ||
+      (!info && (input.operation === "write" || input.operation === "delete"))
     ) {
       let dir = p.dirname(realpath);
       for (;;) {
@@ -251,6 +262,7 @@ export async function inspectBoundary(
       identity: info && identity(info),
       version: type === "file" ? info?.version : undefined,
       parent,
+      ...(crossRoot && { crossRoot }),
       missingParents,
       roots: coveringRoots(env, realpath, input.operation),
       sensitive: classifyResources(resources, lexical, realpath),

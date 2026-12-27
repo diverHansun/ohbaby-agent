@@ -5,13 +5,40 @@ use std::path::Path;
 
 pub type Version = [String; 5];
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, serde::Serialize, PartialEq)]
 pub struct Identity {
     pub dev: String,
     pub ino: String,
 }
 
 impl Identity {
+    // Directory timestamps change when we add a child or stage a file.
+    pub fn directory(path: &Path) -> Result<Self> {
+        let meta = path.symlink_metadata()?;
+        if !meta.is_dir() {
+            return Err(Error::new("VERSION_CONFLICT", "Write directory changed"));
+        }
+        let [dev, ino, ..] = version(path, &meta)?;
+        if ino == "0" {
+            return Err(Error::new("UNSUPPORTED", "Directory identity unavailable"));
+        }
+        Ok(Self { dev, ino })
+    }
+
+    pub fn check_child(&self, root: &Path, path: &Path, resolved: &Path) -> Result<()> {
+        let path = paths::normalized(path);
+        if path.parent() != Some(paths::normalized(root)) {
+            return Err(Error::invalid());
+        }
+        if path != paths::normalized(resolved) || *self != Self::directory(root)? {
+            return Err(Error::new(
+                "VERSION_CONFLICT",
+                "Write directory or target changed",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn check(&self, file: &File) -> Result<()> {
         let actual = opened_version(file)?;
         if self.dev != actual[0] || self.ino != actual[1] {
@@ -246,7 +273,21 @@ pub fn run(ctx: &Request, op: &str, params: Value) -> Result<Value> {
         }
         "fs.mkdir" => {
             let target = paths::target(root, path)?;
-            if flag("recursive")? {
+            let recursive = flag("recursive")?;
+            if let Some(value) = params.get("parentIdentity") {
+                if recursive {
+                    return Err(Error::invalid());
+                }
+                let parent: Identity =
+                    serde_json::from_value(value.clone()).map_err(|_| Error::invalid())?;
+                parent.check_child(root, path, &target)?;
+                ctx.check()?;
+                fs::create_dir(&target)?;
+                let child = Identity::directory(&target)?;
+                parent.check_child(root, path, &paths::existing(root, path)?)?;
+                return Ok(json!({"path":paths::text(&target)?, "identity":child}));
+            }
+            if recursive {
                 let base = paths::canonical_root(root)?;
                 let mut current = base.clone();
                 for name in target.strip_prefix(&base).map_err(|_| Error::invalid())? {
