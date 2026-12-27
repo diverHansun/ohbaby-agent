@@ -203,7 +203,11 @@ export async function preflightSandboxShellAnalysis(
         (!builtin(token) &&
           !command.executedScript &&
           (combined ||
-            (command.danger === "readonly" && !token.includes("/")))))
+            // Without a remote PATH, simple queries trust the login shell.
+            // Once a candidate is visible, a failed check stays inconclusive.
+            (command.danger === "readonly" &&
+              !token.includes("/") &&
+              (files.id === "local" || search !== undefined)))))
     ) {
       const program = await resolveProgram(
         files,

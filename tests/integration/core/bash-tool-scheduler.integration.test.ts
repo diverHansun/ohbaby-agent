@@ -494,6 +494,67 @@ function joint(
     },
   };
 }
+it
+  .skipIf(process.platform === "win32")
+  .each(["default", "auto-review", "full-access"] as const)(
+  "P07 checks recursive copy scope before launching in %s",
+  async (level) => {
+    const { run, ask, review, spawn } = joint(level);
+    await fs.mkdir(path.join(workspace, "tree"));
+    await fs.writeFile(path.join(workspace, "file"), "fixture");
+    expect((await run("cp file dst")).status).toBe("success");
+    expect((await run("cp -a file dst")).status).toBe("success");
+    const direct = level === "full-access";
+    for (const command of [
+      "cp -r tree dst",
+      "cp --archive tree dst",
+      "cp -R file tree dst",
+    ]) {
+      expect((await run(command)).status, command).toBe(
+        direct ? "success" : "rejected",
+      );
+    }
+    expect(spawn).toHaveBeenCalledTimes(direct ? 5 : 2);
+    expect(ask).toHaveBeenCalledTimes(level === "default" ? 3 : 0);
+    for (const [input] of ask.mock.calls)
+      expect(input.rememberable).toBe(false);
+    expect(review).toHaveBeenCalledTimes(level === "auto-review" ? 3 : 0);
+  },
+);
+
+it
+  .skipIf(process.platform === "win32")
+  .each(["default", "auto-review"] as const)(
+  "P07 trusts ordinary SSH queries without a PATH probe in %s",
+  async (level) => {
+    const { scheduler, spawn, ask, review } = joint(level);
+    const host = createHostLocalEnvironment(workspace);
+    const run = (command: string, search?: string) =>
+      scheduler.execute({
+        ...request(crypto.randomUUID(), command),
+        environment: createTestEnvironment({
+          workdir: workspace,
+          fs: { ...host.fs, id: "ssh-posix" },
+          process: {
+            ...host.process,
+            shellPath: "/bin/bash",
+            searchPath: () => Promise.resolve(search),
+            executable: () => Promise.reject(new Error("unverified candidate")),
+          },
+        }),
+      });
+    for (const command of ["ls -l", "df -h /"])
+      expect((await run(command)).status, command).toBe("success");
+    expect(ask).not.toHaveBeenCalled();
+    expect(review).not.toHaveBeenCalled();
+    expect((await run("ls -l", "")).status).toBe("rejected");
+    expect((await run("ls -l", ".:/bin")).status).toBe("rejected");
+    expect((await run("ls -l", "/bin")).status).toBe("rejected");
+    expect((await run("pnpm test")).status).toBe("rejected");
+    expect(spawn).toHaveBeenCalledTimes(2);
+  },
+);
+
 it.each(["default", "auto-review"] as const)(
   "P07 allows only bare PowerShell identity queries without known overrides in %s",
   async (level) => {

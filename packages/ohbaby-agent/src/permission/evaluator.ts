@@ -314,6 +314,31 @@ function commandPolicy(
       )
     )
       continue;
+    const verifiedReadFile = (path: string): boolean =>
+      facts.operations.some(
+        (o) =>
+          o.operation === "read" &&
+          o.original === path &&
+          o.lexical ===
+            resolveAnalyzedPath(
+              command,
+              path,
+              analysis.workdir ?? environment.workdir,
+              analysis.shellKind,
+              environment.fs.paths,
+            ) &&
+          o.type === "file",
+      );
+    // Archive flags are also common for copying a single ordinary file.
+    if (
+      root === "cp" &&
+      command.operations?.some(
+        ({ copy }) => copy?.recursive && !copy.sources.every(verifiedReadFile),
+      )
+    )
+      return ask("Recursive copy may include unverified files", {
+        rememberable: false,
+      });
     if (root === "git") {
       const git = facts.git.at(gitIndex++);
       const [op, ...args] = normalizeGitArgs(tokens.slice(1));
@@ -347,22 +372,7 @@ function commandPolicy(
         if (
           tokens.includes("-C") ||
           !paths.length ||
-          !paths.every((path) =>
-            facts.operations.some(
-              (o) =>
-                o.operation === "read" &&
-                o.original === path &&
-                o.lexical ===
-                  resolveAnalyzedPath(
-                    command,
-                    path,
-                    analysis.workdir ?? environment.workdir,
-                    analysis.shellKind,
-                    environment.fs.paths,
-                  ) &&
-                o.type === "file",
-            ),
-          )
+          !paths.every(verifiedReadFile)
         )
           return ask("Git may show file contents beyond the verified paths", {
             rememberable: false,

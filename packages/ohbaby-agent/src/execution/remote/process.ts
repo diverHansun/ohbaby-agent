@@ -58,7 +58,7 @@ export function remoteProcess(
           args: ["PATH"],
           env: {},
         });
-        if (code === 0 && !stderr && /^[^\r\n\0\uFFFD]+\n$/u.test(stdout))
+        if (code === 0 && !stderr && /^[^\r\n\0\uFFFD]*\n$/u.test(stdout))
           return stdout.slice(0, -1);
       } catch {
         /* Unknown program resolution is never reusable. */
