@@ -1,3 +1,6 @@
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { analyzeShellCommand } from "../shell/analysis/index.js";
 import { assert, describe, expect, it, vi } from "vitest";
 import { createBuiltinTools } from "../tools/builtin.js";
@@ -372,12 +375,14 @@ async function bashPolicy(
   command: string,
   deletion = false,
   kind: "bash" | "zsh" = "bash",
+  trustedRoots?: readonly string[],
 ): Promise<PolicyResult> {
   const store = createPermissionState({ bus: createBus() });
   const environment = createHostLocalEnvironment();
   const shellAnalysis = await analyzeShellCommand(command, kind);
   const shell = await preflightSandboxShellAnalysis({
     shellAnalysis,
+    trustedRoots,
     workdir: environment.workdir,
   });
   const facts = await inspectBoundary(
@@ -661,3 +666,28 @@ it("S3 considers only relevant inherited program overrides for simple queries", 
     vi.unstubAllEnvs();
   }
 });
+
+it.skipIf(process.platform === "win32")(
+  "S3 does not mistake system queries under a broad workspace for project programs",
+  async () => {
+    const bin = await mkdtemp(join(tmpdir(), "query-bin-"));
+    try {
+      const check = (command: string): Promise<PolicyResult> =>
+        bashPolicy(command, false, "bash", ["/"]);
+      vi.stubEnv("PATH", "/usr/bin:/bin");
+      for (const command of ["ls -la", "df -h /"])
+        expect((await check(command)).decision, command).toEqual({
+          type: "allow",
+        });
+      await writeFile(join(bin, "ls"), "# fixture", { mode: 0o755 });
+      vi.stubEnv("PATH", bin + ":/usr/bin:/bin");
+      expect((await check("ls -la")).decision).toMatchObject({
+        type: "ask",
+        rememberable: false,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(bin, { recursive: true, force: true });
+    }
+  },
+);
