@@ -24,17 +24,18 @@ use windows_sys::{
     },
     Win32::{
         Foundation::{
-            ERROR_NO_MORE_FILES, OBJ_DONT_REPARSE, RtlNtStatusToDosError,
+            ERROR_NO_MORE_FILES, OBJ_DONT_REPARSE, RtlNtStatusToDosError, STATUS_ACCESS_DENIED,
             STATUS_FILE_IS_A_DIRECTORY, STATUS_NOT_A_DIRECTORY, STATUS_REPARSE,
             STATUS_REPARSE_POINT_ENCOUNTERED, UNICODE_STRING,
         },
         Storage::FileSystem::{
             BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
-            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_BOTH_DIR_INFO,
-            FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_DELETE,
-            FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FileIdBothDirectoryInfo,
-            GetFileInformationByHandle, GetFileInformationByHandleEx, GetFinalPathNameByHandleW,
-            GetVolumeInformationByHandleW, SYNCHRONIZE, VOLUME_NAME_NT,
+            FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+            FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_READ_DATA,
+            FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE,
+            FileAttributeTagInfo, FileIdBothDirectoryInfo, GetFileInformationByHandle,
+            GetFileInformationByHandleEx, GetFinalPathNameByHandleW, GetVolumeInformationByHandleW,
+            SYNCHRONIZE, VOLUME_NAME_NT,
         },
         System::IO::IO_STATUS_BLOCK,
     },
@@ -48,8 +49,10 @@ pub enum FileType {
     Unknown,
 }
 
-fn kind(attrs: u32) -> FileType {
-    if attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+// IsReparseTagNameSurrogate: only these tags redirect a name. A cloud
+// placeholder or deduplicated file still has an ordinary directory entry.
+fn kind(attrs: u32, tag: u32) -> FileType {
+    if attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0 && tag & 0x2000_0000 != 0 {
         FileType::Symlink
     } else if attrs & FILE_ATTRIBUTE_DIRECTORY != 0 {
         FileType::Directory
@@ -62,6 +65,13 @@ fn changed() -> io::Error {
     io::Error::other("Search entry changed or redirected")
 }
 
+fn unsupported_reparse() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        "Cannot safely open a non-link reparse point",
+    )
+}
+
 fn identity(file: &File) -> io::Result<(FileType, u64)> {
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: the handle is borrowed for the call and info is a fixed-size output.
@@ -72,7 +82,26 @@ fn identity(file: &File) -> io::Result<(FileType, u64)> {
     if id == 0 {
         return Err(changed());
     }
-    Ok((kind(info.dwFileAttributes), id))
+    if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        let mut tag = FILE_ATTRIBUTE_TAG_INFO::default();
+        // SAFETY: a fixed-size output and the same live, no-follow handle.
+        if unsafe {
+            GetFileInformationByHandleEx(
+                file.as_raw_handle(),
+                FileAttributeTagInfo,
+                (&raw mut tag).cast(),
+                size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        if kind(tag.FileAttributes, tag.ReparseTag) != FileType::Symlink {
+            return Err(unsupported_reparse());
+        }
+        return Ok((FileType::Symlink, id));
+    }
+    Ok((kind(info.dwFileAttributes, 0), id))
 }
 
 // This handle anchors drive-letter resolution. It has no list permission
@@ -134,6 +163,25 @@ fn volume(letter: u8, list: bool) -> io::Result<File> {
     Ok(root)
 }
 
+fn open_error(status: i32) -> io::Error {
+    // Several NT errors, including DELETE_PENDING and FILE_IS_A_DIRECTORY,
+    // map to access denied. Only a confirmed ACL refusal can be skipped.
+    if matches!(
+        status,
+        STATUS_REPARSE
+            | STATUS_REPARSE_POINT_ENCOUNTERED
+            | STATUS_FILE_IS_A_DIRECTORY
+            | STATUS_NOT_A_DIRECTORY
+    ) {
+        return changed();
+    }
+    let error = io::Error::from_raw_os_error(unsafe { RtlNtStatusToDosError(status) } as i32);
+    if status != STATUS_ACCESS_DENIED && error.kind() == io::ErrorKind::PermissionDenied {
+        return changed();
+    }
+    error
+}
+
 fn relative(parent: &File, name: &OsStr, access: u32, options: u32) -> io::Result<File> {
     if name.is_empty()
         || name == "."
@@ -172,21 +220,8 @@ fn relative(parent: &File, name: &OsStr, access: u32, options: u32) -> io::Resul
             options | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
         )
     };
-    // FILE_IS_A_DIRECTORY can map to Win32 access denied. A type change
-    // must fail the scan rather than looking like a skippable ACL refusal.
-    if matches!(
-        status,
-        STATUS_REPARSE
-            | STATUS_REPARSE_POINT_ENCOUNTERED
-            | STATUS_FILE_IS_A_DIRECTORY
-            | STATUS_NOT_A_DIRECTORY
-    ) {
-        return Err(changed());
-    }
-    if status < 0 {
-        return Err(io::Error::from_raw_os_error(
-            unsafe { RtlNtStatusToDosError(status) } as i32,
-        ));
+    if status < 0 || status == STATUS_REPARSE {
+        return Err(open_error(status));
     }
     // SAFETY: the successful NtOpenFile returned an owned file handle.
     Ok(unsafe { File::from_raw_handle(handle) })
@@ -245,9 +280,21 @@ pub struct Entry {
     pub name: OsString,
     pub kind: FileType,
     id: u64,
+    reparse: bool,
 }
 
 impl Entry {
+    fn listed(name: OsString, item: &FILE_ID_BOTH_DIR_INFO) -> Self {
+        // MS-FSCC FileIdBothDirectoryInformation uses EaSize as the tag
+        // when FILE_ATTRIBUTE_REPARSE_POINT is set.
+        Self {
+            name,
+            kind: kind(item.FileAttributes, item.EaSize),
+            id: item.FileId as u64,
+            reparse: item.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0,
+        }
+    }
+
     // Only used for known ignore-file components absent from the listing.
     pub fn at(parent: &File, name: &OsStr) -> io::Result<Self> {
         let (kind, id) = identity(&relative(parent, name, 0, 0)?)?;
@@ -255,10 +302,14 @@ impl Entry {
             name: name.to_owned(),
             kind,
             id,
+            reparse: kind == FileType::Symlink,
         })
     }
 
     pub fn open(&self, parent: &File) -> io::Result<File> {
+        if self.reparse {
+            return Err(unsupported_reparse());
+        }
         let (access, flags) = match self.kind {
             FileType::Directory => (FILE_LIST_DIRECTORY, FILE_DIRECTORY_FILE),
             FileType::RegularFile => (FILE_READ_DATA, FILE_NON_DIRECTORY_FILE),
@@ -326,13 +377,8 @@ pub fn entries(
             };
             let name = OsString::from_wide(words);
             if name != "." && name != ".." {
-                let kind = kind(item.FileAttributes);
-                let entry = Entry {
-                    name: name.clone(),
-                    kind,
-                    id: item.FileId as u64,
-                };
-                visit(&name, kind, Some(entry))?;
+                let entry = Entry::listed(name.clone(), item);
+                visit(&name, entry.kind, Some(entry))?;
             }
             if next == 0 {
                 break;
@@ -426,11 +472,48 @@ mod tests {
     }
 
     #[test]
+    fn windows_only_permission_denials_allow_partial_search() {
+        use windows_sys::Win32::Foundation::{STATUS_DELETE_PENDING, STATUS_SHARING_VIOLATION};
+        assert_eq!(
+            open_error(STATUS_ACCESS_DENIED).kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        for status in [
+            STATUS_DELETE_PENDING,
+            STATUS_SHARING_VIOLATION,
+            STATUS_FILE_IS_A_DIRECTORY,
+            STATUS_REPARSE_POINT_ENCOUNTERED,
+        ] {
+            assert_ne!(open_error(status).kind(), io::ErrorKind::PermissionDenied);
+        }
+    }
+
+    #[test]
     fn windows_rejects_reparse_points_and_non_component_names() {
         let temp = tempfile::tempdir().unwrap();
         let dir = open(&temp.path().canonicalize().unwrap(), None).unwrap();
-        for flags in [0, FILE_ATTRIBUTE_DIRECTORY] {
-            assert!(kind(flags | FILE_ATTRIBUTE_REPARSE_POINT) == FileType::Symlink);
+        for tag in [0xa000_000c, 0xa000_0003] {
+            // symlink and mount point
+            assert!(kind(FILE_ATTRIBUTE_REPARSE_POINT, tag) == FileType::Symlink);
+        }
+        for tag in [0x9000_001a, 0x8000_0013] {
+            // cloud and dedup
+            for flags in [0, FILE_ATTRIBUTE_DIRECTORY] {
+                let entry = Entry::listed(
+                    "placeholder".into(),
+                    &FILE_ID_BOTH_DIR_INFO {
+                        FileAttributes: flags | FILE_ATTRIBUTE_REPARSE_POINT,
+                        EaSize: tag,
+                        FileId: 1,
+                        ..Default::default()
+                    },
+                );
+                assert!(entry.kind == kind(flags, 0));
+                assert_eq!(
+                    entry.open(&dir).unwrap_err().kind(),
+                    io::ErrorKind::Unsupported
+                );
+            }
         }
         for name in ["", ".", "..", r"a\b", "a/b", "file:stream", "a\0b"] {
             assert!(Entry::at(&dir, name.as_ref()).is_err());
