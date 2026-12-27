@@ -8,7 +8,7 @@
 
 | 轮次 | 开始日期 | 起因 | 状态 |
 | --- | --- | --- | --- |
-| improve-1 | 2026-12-27 | 树莓派工作区外读取被拦截，放宽读取后又发现虚拟文件误读 | S1 后端已验收，S2 至 S6 待实施 |
+| improve-1 | 2026-12-27 | 树莓派工作区外读取被拦截，放宽读取后又发现虚拟文件误读 | S1 后端复验部分通过，S2 至 S6 待实施 |
 
 ## 本轮文档
 
@@ -25,11 +25,11 @@
 
 ## 阶段实施说明
 
-S1 至 S6 共 48 项设计已确认并完成补充复审。S3-3 采用 B 方案，仅对明确的简单查询信任账号原有登录环境。[S6-4](improve-1/stages/S6-integration.md#工具卡如何保持一致) 采用 B 方案，仅用一个可选标记说明错误首行能否作为摘要。S1 在开发分支完成后端验收，未改变读取或写入权限。S2 至 S6 尚未实施。
+S1 至 S6 共 48 项设计已确认并完成补充复审。S3-3 采用 B 方案，仅对明确的简单查询信任账号原有登录环境。[S6-4](improve-1/stages/S6-integration.md#工具卡如何保持一致) 采用 B 方案，仅用一个可选标记说明错误首行能否作为摘要。S1 后端已合并，读取和写入授权范围未变。[独立验收](improve-1/05-implementation-acceptance.md#五个需要复测的场景)发现五处偏差，优先处理停止后仍创建目录的问题。S2 至 S6 尚未实施。
 
 | 阶段 | 主要问题 | 交付与依赖 |
 | --- | --- | --- |
-| [S1 · 会话、诊断与错误处理](improve-1/stages/S1-session-diagnostics.md) | P01、P02、P16、P18 | [已验收](improve-1/05-implementation-acceptance.md)，复用同一组错误来源和跨层样例 |
+| [S1 · 会话、诊断与错误处理](improve-1/stages/S1-session-diagnostics.md) | P01、P02、P16、P18 | [部分通过](improve-1/05-implementation-acceptance.md)，错误来源和跨层样例可复用，停止时序等问题待复验 |
 | [S2 · 读取与搜索](improve-1/stages/S2-read-and-search.md) | P03–P05 | 从 S1 接入真实路径与敏感识别，向 S3、S4、S5 提供核准目标 |
 | [S3 · Shell 与 Permission](improve-1/stages/S3-shell-and-permission.md) | P06–P08 | 先做命令用例，等 S2 的路径事实稳定后接入审批和精确授权 |
 | [S4 · 写入与撤权](improve-1/stages/S4-write-and-revocation.md) | P09–P11、P16 | 依赖 S2 和 S3，交付跨目录写入、身份复核和断线核查 |

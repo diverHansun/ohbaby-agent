@@ -4,9 +4,49 @@
 
 ## S1 · 会话、诊断与错误处理
 
-2026-12-27 在 macOS arm64 验收。**S1 后端通过，可以作为后续阶段的开发起点。** 本次没有放宽工作区外的读取或写入权限。原始树莓派问题仍要等 S2、S3、S5 联验。
+2026-12-27 在 macOS arm64 复验。**S1 后端部分通过。** 现有用例通过，补测发现取消或超时后仍可能新建目录，另有四处结果交付或提示偏差。S2、S5 可并行开发。S1 仍需修复和复验，当前不能签收整轮。原始树莓派问题仍要等 S2、S3、S5 联验。
 
-文档基线为 `main` 的 `1bb5b55a`。开发分支为 `temp/remote-workspace-permissions`，S1 分支为 `temp/remote-workspace-permissions-s1`。验收代码截至 `19f49797`。
+### 合并后独立验收
+
+对照 `1bb5b55a..c0f0d363` 的完整差异和合并前的 [S1 约定](stages/S1-session-diagnostics.md)。合并提交的产品代码与 `19f49797` 相同。下方保留实施时的测试记录，本节给出合并后的结论。
+
+| 约定 | 验收结论 | 证据与剩余工作 |
+| --- | --- | --- |
+| S1-1 错误来源 | 通过 | [执行器错误帧](../../../../packages/ohbaby-exec/daemon/src/protocol.rs#L24)与 [FrameDecoder](../../../../packages/ohbaby-agent/src/execution/remote/protocol.ts#L125)兼容。新旧解码器都保留请求编号和 EACCES，仅新端识别两种已知来源 |
+| S1-2 后端归因 | 常规路径通过 | [remoteFailure](../../../../packages/ohbaby-agent/src/execution/remote/diagnostics.ts#L33)统一生成安全原因。准备、预检和执行仍使用原工具结果。未引入新的公共错误类型或审批机制 |
+| S1-3 模型交付 | 部分通过 | 普通拒绝可对照同一 callId。停止时的已知退出和输出见下表第 2 项 |
+| S1-4 用户展示 | 后端部分通过 | 宿主生成并过滤内部首行依据。写入核查信息的输出缺口见第 3 项。SDK 标记、折叠和重开界面归 S6-4 |
+| S1-5 工作区与预检 | 部分通过 | 失效目标不会触发连接或本机执行。显式 ID 失效的文案见第 4 项 |
+| S1-6 命令结果 | 部分通过 | 未启动、非零退出、管道退出和断线有覆盖。收到 exit 后停止仍有遗漏 |
+| S1-7 写入时序 | 部分通过 | 内联或末帧、取消、超时及迟到回执已有覆盖。第 1、3、5 项还需补测 |
+| S1-8 登录与恢复 | 后端通过 | 只有准备阶段的可信信号能触发登录或恢复。实际选择器和 Files 操作继续由 S6 联验 |
+
+### 五个需要复测的场景
+
+沿用 [host.e2e.test.ts](../../../../packages/ohbaby-agent/src/execution/remote/host.e2e.test.ts) 的独立目录、数据库、调度器和本机执行器管道，用临时 Vitest 配置注入时序和断言。以下五项预期在合并版本上均未通过。没有改动仓库测试文件。
+
+| 顺序与归属 | 复现方法和观察结果 | 修复后的通过条件 |
+| --- | --- | --- |
+| 1 · P16，S1-7，优先修 | 写入 `fresh/new.txt`。在 [ensureWritableParent](../../../../packages/ohbaby-agent/src/tools/utils/files.ts#L18) 等待 `targetPath` 时暂停返回，分别取消或让调度器超时，再等原调用交付后放行。交付时只有 `note.txt`，随后发出 `fs.mkdir`，多出空目录 `fresh`。两次均未发出 `fs.writeAtomic` | 在异步解析后、创建下一层前检查本次停止信号，复用现有请求取消机制。停止发生在发出前，不能再创建目录。已发出才按实际回执说明已建或未知。S4 逐层创建时复用此用例 |
+| 2 · P02、P18，S1-6 | 沿用 B2 模拟前台 Bash，交付 12 字节 stdout 和 `exit(1)`，暂缓最终回执，再停止。任务记录保留退出码 1 和字节数，原调用经 [cancelExecution](../../../../packages/ohbaby-agent/src/core/tool-scheduler/scheduler.ts#L1273) 后模型只收到 `Tool execution aborted by user` | 保留取消终态，用原任务中已确认的退出码和限长输出补齐原调用。输出完整性和清理结果单列。未知时不虚构退出码，不无限等待尾部事件 |
+| 3 · P16、P18，S1-7 | 在 [C3](../../../../packages/ohbaby-agent/src/execution/remote/host.e2e.test.ts#L985) 里让执行器真正提交后丢回执，不同时取消。编号和禁止重放说明仍在错误正文，但 [executionFailure](../../../../packages/ohbaby-agent/src/core/tool-scheduler/scheduler.ts#L283) 没有返回独立的安全 `output`，历史的 `state.output` 也为空 | 普通断线与取消、超时共用同一份写入事实。模型、实时及历史均能找到编号和禁止重放说明，避免同一段在卡片中出现两次 |
+| 4 · P01，S1-5 | SSH 仍有有效的 `pi`，显式指定一个已移除的 ID。[prepareCall](../../../../packages/ohbaby-agent/src/core/tool-scheduler/scheduler.ts#L1741) 拒绝且未获取连接，但提示没有有效 SSH 工作区。随即省略 ID 读取成功，返回 `1: pi` | 只说明本次请求的工作区不可用。全部清空时才提示先选择工作区。不要回显未经核实的参数，也不能自动换目录执行 |
+| 5 · P16，S1-7 与 S4-8 联验 | 在 `late-success` 用例中确认原记录已提交，再把目标移到同一夹具内的其他路径。按原编号、原路径核查，[Read](../../../../packages/ohbaby-agent/src/tools/read.ts#L86) 在进入 [verifyRemoteWrite](../../../../packages/ohbaby-agent/src/services/remote-writes.ts#L154) 前返回 ENOENT，缺少核查结论和禁止重放说明 | 先执行当前读权限与原绑定校验。能匹配原记录时分开说明当时的提交和当前路径不存在。证据不足时明确当前无法核查、不要重放。不能按新路径迁移编号 |
+
+**对照结果。** 保持同一执行器和测试输入，将 Agent 改动模块切回 `1bb5b55a` 的内容。第 1 项的手动取消和第 2 项在原版本也能复现。第 4 项原本只报告请求的工作区不可用，本轮提示扩大了结论。第 3 项仍能通过错误正文找到编号，不能据此认定写入记录丢失。第 5 项涉及后续核查，原提交没有被撤销。
+
+**工程取舍。** 继续使用现有的调用、后台任务和写入日志。停止点要分别处理尚未发出的操作和已经取得的结果。相邻项目 Pi 的 `write.ts` 在文件操作前后检查取消，`bash.ts` 在取消时保留已有输出。这里可沿用这两个做法，保留 ohbaby 对远端回执与清理的独立判断。无需新增任务表、前端补偿逻辑或自动重试。
+
+### 独立复验范围
+
+- 合并版本的 Agent 及关联回归通过 1,666 项，跳过 6 项，涉及未指定的执行器发行包和真实 SSH 目标。另用 `vitest.e2e.config.ts` 运行 `execution/remote/`，5 个文件、83 项通过。以上数字不含临时补测。
+- Rust 1.91.1 使用锁文件构建，测试分组为 21、12、4，合计 37 项通过。首次在 `/private/tmp` 测试时，空文件设置 `02755` 后实际为 `0755`，特殊权限位测试失败。改在当前账号的系统临时目录复核，空文件保留 `02755`，原测试全部通过。
+- Agent 的 TypeScript 无输出类型检查、合并差异空白检查通过。分别用两个提交的真实解码器每次送入 3 字节，重放缺省、系统、约束、未知来源四帧，结果符合 S1-1。
+- 本次没有连接真实 SSH 设备，也未重做发布包、Windows、真实审核模型或客户端整机验收。下方实施时的测试与复验有重叠，不能相加。子代理与根会话运行编号不同的提醒问题仍留给 S4、S6。
+
+### 实施时的验证记录
+
+文档基线为 `main` 的 `1bb5b55a`。开发分支为 `temp/remote-workspace-permissions`，S1 分支为 `temp/remote-workspace-permissions-s1`。以下为实施方在 `19f49797` 记录的结果。
 
 | 提交 | 验收内容 |
 | --- | --- |
@@ -16,7 +56,7 @@
 | `14abefb8` | S1-7 依据实际交出的写入帧和回执，在取消与超时时说明后果 |
 | `19f49797` | 按对抗测试结果修复撤权、取消与迟到回执，核对流式事件、历史和模型输入 |
 
-### 复现条件与结果
+#### 复现条件与结果
 
 使用普通账号、临时目录和独立数据库。实际启动 `ohbaby-exec 0.1.26`，握手返回协议 1、`darwin/arm64`、`/bin/bash` 和 `processGroup`。能力有 `fs.path`、`fs.stat`、`fs.mkdir`、`fs.readdir`、`fs.read`、`fs.writeAtomic`、`search.grep`、`search.glob` 和 `exec`。握手版本仅代表本次构建。
 
@@ -29,7 +69,7 @@
 
 [新旧解码器](../../../../packages/ohbaby-agent/src/execution/remote/protocol.ts)分别取自 `1bb5b55a` 和 S1。每次送入 3 字节，连续解析缺省、`os`、`constraint` 和未知来源四帧。两版都保留编号及 EACCES，只有新版识别两种已知来源。另用 [客户端测试](../../../../packages/ohbaby-agent/src/execution/remote/client.test.ts)检查坏帧、普通请求失败和分块写入。
 
-### 对抗测试
+#### 对抗测试
 
 通过 Pi 向 Opus 5.6 High、Gemini 4 Neon High 提供只读源码、差异和测试日志。模型负责提出反例并复核修复，测试由主会话在隔离夹具中执行。两者最后均未报告阻塞项。
 
@@ -39,7 +79,7 @@
 - **重启。** 重开数据库，向历史加入一条残留的 running 记录。原实现会隐藏核查编号。修复后仅过滤当前运行中仍活跃的调用。换设备后提醒不带原文件路径和核查命令。
 - **未复现的判断。** 无解释器的 B1 用例原本就走预检，未发送 exec。补充断言排除误报工作区检查失败，未改动阶段划分。
 
-### 验证范围
+#### 验证范围
 
 | 检查 | 结果 |
 | --- | --- |
@@ -49,6 +89,8 @@
 | TypeScript、ESLint、Prettier、Git 空白检查 | 类型检查通过。全仓 ESLint 零错误，保留 296 条既有警告。改动的 TypeScript 文件单独检查无警告，格式检查通过 |
 
 ### 后续阶段
+
+第 1 项在 S4 接入父目录创建前修复，第 2、3、4 项随 S1 补测。第 5 项可随 S4-8 一起修复。S6 用同一批反例检查实际显示，全部问题关闭后再签收。
 
 S2、S3、S5 可沿用 [remoteFailure](../../../../packages/ohbaby-agent/src/execution/remote/diagnostics.ts) 和主机夹具。S4 继续验证跨目录撤权、并发写入和重连。子代理与根会话的运行编号不同时，根会话可能提前看到一条尚未确认的写入提醒，需在并发用例中复核。
 
