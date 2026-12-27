@@ -461,11 +461,12 @@ export class ExecClient {
       ) {
         this.protocolError("Invalid protocol mismatch");
       }
-      // Only a peer's snapshot timeout is specific to that read. A lost
-      // heartbeat ends the channel and retains its own diagnostic.
+      // Keep snapshot failures distinct from a channel timeout or a
+      // static file's editable version conflict.
       error =
-        p.op === "fs.readSnapshot" && msg.code === "TIMEOUT"
-          ? new SnapshotError("TIMEOUT", true)
+        p.op === "fs.readSnapshot" &&
+        (msg.code === "TIMEOUT" || msg.code === "VERSION_CONFLICT")
+          ? new SnapshotError(msg.code, true)
           : new ExecError(
               msg.code,
               msg.message,

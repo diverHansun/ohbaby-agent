@@ -1,14 +1,15 @@
 import { ExecError } from "./protocol.js";
 
+const snapshotReasons = {
+  TIMEOUT: "The snapshot read timed out.",
+  UNSUPPORTED: "This snapshot requires an upgraded executor.",
+  VERSION_CONFLICT:
+    "The snapshot target changed. Read it again for a new sample.",
+};
+
 export class SnapshotError extends ExecError {
-  constructor(code: "UNSUPPORTED" | "TIMEOUT", sent = false) {
-    super(
-      code,
-      code === "TIMEOUT"
-        ? "The snapshot read timed out."
-        : "This snapshot requires an upgraded executor.",
-      sent,
-    );
+  constructor(code: keyof typeof snapshotReasons, sent = false) {
+    super(code, snapshotReasons[code], sent);
   }
 }
 

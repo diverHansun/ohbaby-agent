@@ -1019,3 +1019,33 @@ it.each(["revoked", "heartbeat", "worker"] as const)(
     );
   },
 );
+
+it.each([
+  [
+    "fs.readSnapshot",
+    "The snapshot target changed. Read it again for a new sample.",
+  ],
+  ["fs.read", "The remote file changed. Read it again before editing."],
+] as const)(
+  "uses the correct VERSION_CONFLICT advice for %s",
+  async (op, advice) => {
+    const peer = fakePeer();
+    const client = await peer.start({
+      capabilities: ["fs.readSnapshot", "fs.read"],
+    });
+    const request = client.request(op, path);
+    peer.send({
+      type: "error",
+      id: 2,
+      code: "VERSION_CONFLICT",
+      message: "untrusted advice to edit",
+    });
+    const error: unknown = await request.catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: "VERSION_CONFLICT", sent: true });
+    expect(remoteFailure(error, "w", "read", "execution")).toBe(
+      advice +
+        "\nWorkspace w · Read · VERSION_CONFLICT. The operation failed during execution.",
+    );
+    await client.close();
+  },
+);

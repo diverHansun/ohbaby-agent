@@ -14,6 +14,7 @@ import {
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ExecutionLease, ExecutionTarget } from "../types.js";
+import { readRemoteSnapshot } from "../snapshot.js";
 import { createToolHost } from "./host.test-utils.js";
 import { binary, PipeFixture } from "./pipe.test-utils.js";
 import { sshFiles } from "../../host/ssh-files.js";
@@ -438,6 +439,57 @@ it.each(denials)(
       );
       expect(manager.listPending()).toEqual([]);
     }
+  },
+);
+
+it.runIf(process.platform === "linux")(
+  "S5 gives the model and user the same snapshot identity warning without edit advice",
+  async () => {
+    const failure: unknown = await readRemoteSnapshot(
+      client,
+      {
+        filePath: "/proc/cpuinfo",
+        offset: 1,
+        limit: 1,
+        signal: new AbortController().signal,
+      },
+      { dev: "0", ino: "0" },
+      {},
+    ).catch((error: unknown) => error);
+    if (!(failure instanceof ExecError))
+      throw new Error("Expected a snapshot failure");
+    expect(failure).toMatchObject({ code: "VERSION_CONFLICT", sent: true });
+    // Inject only the real pipe failure at the host's existing Read boundary.
+    // Snapshot routing and approval are exercised separately after S2 lands.
+    vi.spyOn(client, "request").mockImplementation((op, params, options) =>
+      op === "fs.read"
+        ? Promise.reject(failure)
+        : original(op, params, options),
+    );
+    const { execute } = createToolHost(host, {
+      defaultId: "pi",
+      list: () => selected,
+    });
+    const result = await execute("snapshot-conflict", "read", note);
+    const summary =
+      "The snapshot target changed. Read it again for a new sample.";
+    expect(result.metadata?.__hostErrorSummary).toBe(summary);
+    expect(result.error?.message).toBe(
+      summary +
+        "\nWorkspace pi · Read · VERSION_CONFLICT. The operation failed during execution.",
+    );
+    const model = toolResultContent({
+      id: "part",
+      type: "tool",
+      callId: result.callId,
+      tool: "read",
+      messageId: "msg",
+      sessionId: "host",
+      orderIndex: 0,
+      state: resultToToolState(result, note),
+    });
+    expect(model).toContain(summary);
+    expect(model).not.toMatch(/edit/i);
   },
 );
 

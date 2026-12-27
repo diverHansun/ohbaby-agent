@@ -109,10 +109,11 @@ it.runIf(process.platform === "linux")(
     const changed = { ...id, ino: "0" };
     await expect(readLocalSnapshot(input, changed)).rejects.toMatchObject({
       code: "VERSION_CONFLICT",
+      message: "Snapshot target changed",
     });
     await expect(
       readRemoteSnapshot(client, input, changed, {}),
-    ).rejects.toMatchObject({ code: "VERSION_CONFLICT" });
+    ).rejects.toMatchObject({ code: "VERSION_CONFLICT", sent: true });
     expect((await readRemoteSnapshot(client, input, id, {})).output).toContain(
       field,
     );
