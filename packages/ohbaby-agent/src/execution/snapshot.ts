@@ -36,6 +36,7 @@ export type SnapshotReader = (
   params: Fields,
   signal: AbortSignal,
   receive: (data: Fields) => void,
+  dispatch: { sent: boolean },
 ) => Promise<Fields>;
 
 export async function snapshotPage(
@@ -51,10 +52,11 @@ export async function snapshotPage(
       "Snapshots cannot resume from a cursor. Read again for a new sample.",
     );
   const model = filePath === MODEL;
+  const dispatch = { sent: false };
   const timer = new AbortController();
   const deadline = performance.now() + DEADLINE_MS;
   const timeout = setTimeout(() => {
-    timer.abort(new SnapshotError("TIMEOUT"));
+    timer.abort(new SnapshotError("TIMEOUT", dispatch.sent));
   }, DEADLINE_MS);
   const signal = AbortSignal.any([input.signal, timer.signal]);
   const chunks: Buffer[] = [];
@@ -86,12 +88,22 @@ export async function snapshotPage(
           if (!signal.aborted)
             chunks.push(Buffer.from(data.base64 as string, "base64"));
         },
+        dispatch,
       ),
     ]);
   } catch (error) {
-    if (timer.signal.aborted) throw new SnapshotError("TIMEOUT");
+    if (timer.signal.aborted) throw new SnapshotError("TIMEOUT", dispatch.sent);
     if (error instanceof ExecError && error.code === "BINARY_FILE")
       throw new BinaryTextFileError(filePath);
+    // A binding can abort every request with the same reason. Only this
+    // request's transport knows whether it had already left the host.
+    if (
+      error instanceof ExecError &&
+      error === signal.reason &&
+      dispatch.sent &&
+      !error.sent
+    )
+      throw new ExecError(error.code, error.message, true);
     throw error;
   } finally {
     signal.removeEventListener("abort", abort);
@@ -99,7 +111,7 @@ export async function snapshotPage(
   }
   input.signal.throwIfAborted();
   if (performance.now() >= deadline || timer.signal.aborted)
-    throw new SnapshotError("TIMEOUT");
+    throw new SnapshotError("TIMEOUT", dispatch.sent);
   const receipt = snapshotReceipt.parse(raw);
   const { startByte, sizeBytes, scannedBytes, stopReason } = receipt;
   let bytes = Buffer.concat(chunks);
@@ -212,10 +224,11 @@ export async function readRemoteSnapshot(
   const page = await snapshotPage(
     { ...input, signal },
     identity,
-    async (params, signal, receive) => {
+    async (params, signal, receive, dispatch) => {
       try {
         return await client.request("fs.readSnapshot", params, {
           signal,
+          dispatch,
           check: binding.check,
           revoked: binding.revoked,
           onEvent(_kind, data) {

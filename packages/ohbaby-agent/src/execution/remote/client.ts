@@ -40,6 +40,8 @@ export interface ExecRequestOptions {
   onEvent?(kind: string, data: Fields): void;
   upload?: Uint8Array;
   writeProgress?: RemoteWriteProgress;
+  /** Updated before handing the request to the transport, even under backpressure. */
+  dispatch?: { sent: boolean };
 }
 
 interface Pending {
@@ -277,7 +279,9 @@ export class ExecClient {
         // peer sends its one terminal frame, even after a local deadline.
         p.options.onEvent = undefined;
         p.reject(
-          error ?? new ExecError("CANCELLED", "Snapshot cancelled", true),
+          error instanceof ExecError
+            ? new ExecError(error.code, error.message, true)
+            : (error ?? new ExecError("CANCELLED", "Snapshot cancelled", true)),
         );
       }
       this.cancels.add(p.id);
@@ -343,6 +347,7 @@ export class ExecClient {
       if (p.frame) {
         const frame = p.frame;
         p.frame = undefined;
+        if (p.options.dispatch) p.options.dispatch.sent = true;
         if (p.op === "fs.mkdir" && p.options.writeProgress)
           p.options.writeProgress.parents = "creating";
         if (!p.upload && p.size !== undefined) {
@@ -513,7 +518,7 @@ export class ExecClient {
       this.revoke(
         new ExecError(
           "CANCELLED",
-          "The host was suspended before this operation was sent. Start it again.",
+          "The host was suspended. Start the operation again.",
         ),
       );
     return true;

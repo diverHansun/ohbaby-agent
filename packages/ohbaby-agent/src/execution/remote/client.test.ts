@@ -728,6 +728,64 @@ describe("ExecClient after a host pause", () => {
 });
 
 describe("snapshot cancellation", () => {
+  it.each(["suspend", "close", "timeout", "queued"] as const)(
+    "reports whether the request reached the transport on %s",
+    async (action) => {
+      const peer = fakePeer();
+      const client = await peer.start({
+        capabilities: ["fs.readSnapshot", "fs.path"],
+      });
+      vi.useFakeTimers();
+      peer.block();
+      const queued = action === "queued";
+      const first = queued ? client.request("fs.path", path) : undefined;
+      const pending = readRemoteSnapshot(
+        client,
+        {
+          filePath: "/proc/cpuinfo",
+          offset: 1,
+          limit: 1,
+          signal: new AbortController().signal,
+        },
+        { dev: "1", ino: "2" },
+        { revoked: client.revoked },
+      );
+      const check = expect(pending).rejects.toMatchObject({
+        code:
+          action === "close"
+            ? "DISCONNECTED"
+            : action === "suspend"
+              ? "CANCELLED"
+              : "TIMEOUT",
+        sent: !queued,
+      });
+      if (action === "close") void client.close();
+      else if (action === "suspend") {
+        host.uptime += 17;
+        expect(() => {
+          client.check();
+        }).toThrow("suspended");
+      } else vi.advanceTimersByTime(5000);
+      await check;
+      await expect(pending).rejects.not.toThrow(
+        "before this operation was sent",
+      );
+      expect(peer.frames.some((f) => f.op === "fs.readSnapshot")).toBe(!queued);
+      peer.unblock();
+      if (first) {
+        peer.result(2, { path: path.path });
+        await first;
+      } else
+        peer.send({
+          type: "error",
+          id: 2,
+          code: "CANCELLED",
+          message: "stopped",
+        });
+      peer.end();
+      await client.closed;
+    },
+  );
   it.each(["signal", "revoked"] as const)(
     "stops a dispatched read on %s but drains and checks late replies",
     async (key) => {
