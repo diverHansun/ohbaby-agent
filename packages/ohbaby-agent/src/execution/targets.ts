@@ -84,6 +84,7 @@ export class TargetRevoked extends Error {
 export class TargetBinding {
   private lease?: ExecutionLease;
   private preparing = true;
+  private readonly watching = new AbortController();
   private readonly revoke = (): void => {
     if (this.preparing)
       this.controller.abort(
@@ -130,10 +131,10 @@ export class TargetBinding {
   }
 
   async acquire(
-    mode: boolean | "shell" = false,
+    mode: boolean | "shell" | "inspect" | "write" = false,
   ): Promise<ToolExecutionEnvironment> {
     // Shell needs device metadata for planning, never a file-content grant.
-    const readOnly = mode === true;
+    const readOnly = mode === true || mode === "inspect";
     const {
       host,
       target,
@@ -143,6 +144,16 @@ export class TargetBinding {
     this.checkAccess();
     signal.throwIfAborted();
     const local = fsId === "local";
+    const directories = (): ExecutionTarget[] =>
+      (host.targets?.list() ?? []).filter(
+        (t) =>
+          t.fsId === fsId &&
+          t.sessionOwnerId === target.sessionOwnerId &&
+          !t.revoked.aborted &&
+          !t.disconnected?.aborted,
+      );
+    const initial =
+      mode === "write" ? directories().map((t) => ({ ...t })) : [];
     if (local && host.fs.id !== fsId)
       throw new Error("Missing host filesystem");
     if (!local) {
@@ -195,7 +206,8 @@ export class TargetBinding {
                 }
               : undefined,
           rootFor,
-          ensureScratch,
+          ensureScratch: mode === "inspect" ? undefined : ensureScratch,
+          planningWrite: mode === "write",
           check,
           revoked: AbortSignal.any([
             revoked,
@@ -215,16 +227,8 @@ export class TargetBinding {
       throw new Error("Expected a canonical workspace directory");
     check();
     const workspaces = (): { fsId: string; path: string }[] =>
-      local
-        ? (host.targets
-            ?.list()
-            .filter(
-              (t) =>
-                t.fsId === "local" &&
-                !t.revoked.aborted &&
-                !t.disconnected?.aborted,
-            )
-            .map((t) => ({ fsId: t.fsId, path: t.root })) ?? [])
+      local || mode === "write"
+        ? directories().map((t) => ({ fsId, path: t.root }))
         : [{ fsId, path: root }];
     const trustedRoots = (): TrustedRoot[] => [
       ...(local
@@ -239,8 +243,9 @@ export class TargetBinding {
       containsTrustedPath(trustedRoots(), path, fs.paths) &&
       // Legacy requests resolved the original spelling under a single root.
       (local ||
-        original === undefined ||
-        containsOrEqualPath(rootFor(original), path, fs.paths));
+        (containsOrEqualPath(rootFor(path), path, fs.paths) &&
+          (original === undefined ||
+            containsOrEqualPath(rootFor(original), path, fs.paths))));
     const checked = (path: string): string => {
       if (!contains(path)) throw new Error("Path escapes workspace " + id);
       return path;
@@ -253,6 +258,7 @@ export class TargetBinding {
       fs,
       process: capabilities.process,
       search: capabilities.search,
+      bindWrite: mode === "write" ? capabilities.bindWrite : undefined,
       bindRead: readOnly ? capabilities.bindRead : undefined,
       prepareShellScratch:
         mode === "shell" && ensureScratch
@@ -263,16 +269,48 @@ export class TargetBinding {
           : undefined,
       retain: capabilities.retain?.bind(capabilities),
       workspaces,
-      directoryGrants: () =>
-        (host.targets?.list() ?? [])
-          .filter(
-            (t) =>
-              t.fsId === fsId &&
-              t.sessionOwnerId === ownerId &&
-              !t.revoked.aborted &&
-              !t.disconnected?.aborted,
-          )
-          .map((t) => ({ path: t.root, grant: grantId(t.revoked) })),
+      directoryGrants: (when) =>
+        (when === "before-acquire" && mode === "write"
+          ? initial
+          : directories()
+        ).map((t) => ({
+          path: t.root,
+          grant: grantId(t.revoked),
+          revoked: t.revoked,
+        })),
+      watchWrite:
+        mode === "write"
+          ? (path): void => {
+              const covering = initial.filter((t) =>
+                containsOrEqualPath(t.root, path, fs.paths),
+              );
+              if (!covering.length) return;
+              const recheck = (): void => {
+                if (
+                  !covering.some(
+                    (t) =>
+                      !t.revoked.aborted &&
+                      !t.disconnected?.aborted &&
+                      directories().some(
+                        (d) =>
+                          d.revoked === t.revoked &&
+                          d.root === t.root &&
+                          d.id === t.id,
+                      ),
+                  )
+                )
+                  this.revoke();
+              };
+              for (const t of covering) {
+                if (t.revoked === revoked) continue;
+                t.revoked.addEventListener("abort", recheck, {
+                  signal: this.watching.signal,
+                });
+              }
+              recheck();
+              signal.throwIfAborted();
+            }
+          : undefined,
       workspace: id,
       deviceLabel: target.deviceLabel,
       workspaceGrant,
@@ -312,6 +350,7 @@ export class TargetBinding {
 
   handoff(): void {
     this.preparing = false;
+    this.watching.abort();
     this.target.disconnected?.removeEventListener("abort", this.revoke);
     this.target.revoked.removeEventListener("abort", this.revoke);
     this.lease?.revoked.removeEventListener("abort", this.revoke);

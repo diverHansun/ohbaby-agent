@@ -51,6 +51,7 @@ pub fn hello(ohbaby_home: Option<&std::path::Path>) -> Value {
         "fs.readdir",
         "fs.read",
         "fs.writeAtomic",
+        "fs.parentIdentity",
         "search.grep",
         "search.glob",
         "fs.readIdentity",

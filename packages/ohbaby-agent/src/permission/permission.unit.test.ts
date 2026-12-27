@@ -1,3 +1,5 @@
+import { exactGrantKey } from "./matcher.js";
+import { localPaths } from "../utils/path-canonicalize.js";
 import { analyzeShellCommand } from "../shell/analysis/index.js";
 import { describe, expect, it } from "vitest";
 import { createBus } from "../bus/index.js";
@@ -421,6 +423,66 @@ describe("PermissionManager", () => {
         sessionId: "session_1",
       },
     ]);
+  });
+
+  it("S4 neither wakes a mkdir request nor reuses an earlier file grant for it", async () => {
+    const bus = createBus();
+    const permission = createPermissionManager({ bus });
+    const file_path = "/fixture/parent/note";
+    const ask = (
+      callId: string,
+      missingParents: string[],
+    ): ReturnType<typeof permission.ask> => {
+      const grantKey = exactGrantKey(
+        "write",
+        {
+          fsId: "local",
+          cwd: "/fixture/project",
+          complete: true,
+          git: [],
+          operations: [
+            {
+              fsId: "local",
+              cwd: "/fixture/project",
+              type: "missing",
+              operation: "write",
+              original: file_path,
+              lexical: file_path,
+              realpath: file_path,
+              missingParents,
+              roots: [],
+              sensitive: [],
+              restrictions: [],
+            },
+          ],
+        },
+        localPaths,
+      );
+      return permission.ask(
+        baseAskInput({
+          callId,
+          grantKey,
+          toolName: "write",
+          params: { file_path },
+        }),
+      );
+    };
+    const file = ask("save", []);
+    const queued = ask("queued", ["/fixture/parent"]);
+    const respond = (type: "always" | "once"): void => {
+      const [info] = permission.listPending();
+      expect(info.metadata.rememberable).toBe(type === "always");
+      permission.respond(info.sessionId, info.id, { type });
+    };
+    respond("always");
+    await expect(file).resolves.toBe("always");
+    respond("once");
+    await expect(queued).resolves.toBe("once");
+    await expect(ask("existing", [])).resolves.toBe("always");
+    const later = ask("again", ["/fixture/parent"]);
+    respond("once");
+    await expect(later).resolves.toBe("once");
+    permission.dispose();
   });
 
   it("does not auto-approve queued requests marked as non-rememberable", async () => {

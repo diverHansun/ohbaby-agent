@@ -73,7 +73,21 @@ export interface ReadTarget {
   readonly external: boolean;
 }
 
+/** The single target given to a remote file mutation. A parent is required
+ * only when the original one-root protocol cannot reach that target. */
+export interface FileWriteScope {
+  sent: boolean;
+  readonly targetRevoked?: AbortSignal;
+  readonly path: string;
+  readonly version?: FileVersion;
+  readonly missingParents: readonly string[];
+  parent?: { path: string; identity: ReadTarget["identity"] };
+  readonly assertCurrent: () => void;
+}
+
 export interface ToolExecutionEnvironment extends ExecutionBoundary {
+  bindWrite?(scope: FileWriteScope): WorkspaceFiles;
+  watchWrite?(path: string): void;
   readonly approvedRead?: ReadTarget;
   bindRead?(target: ReadTarget): Pick<ExecutionCapabilities, "fs" | "search">;
   readonly targets?: ExecutionTargets;
@@ -83,9 +97,8 @@ export interface ToolExecutionEnvironment extends ExecutionBoundary {
   readonly workspaceGrant?: string;
   readonly approvedWrite?: {
     readonly progress: RemoteWriteProgress;
-    readonly version?: FileVersion;
-    readonly missingParents: readonly string[];
-    check(): Promise<void>;
+    readonly scope: FileWriteScope;
+    readonly check: () => Promise<void>;
   };
   readonly disconnected?: AbortSignal;
   readonly outputRoot?: string;
@@ -96,7 +109,11 @@ export interface ToolExecutionEnvironment extends ExecutionBoundary {
   retain?(): () => void | Promise<void>;
   workspaces?(): readonly { fsId: string; path: string; grant?: string }[];
   /** Identity only. Does not grant additional filesystem access. */
-  directoryGrants?(): readonly { path: string; grant: string }[];
+  directoryGrants?(when?: "before-acquire"): readonly {
+    path: string;
+    grant: string;
+    revoked?: AbortSignal;
+  }[];
   readonly searchScope?: import("../sandbox/search.js").SearchScope;
   readonly fs: WorkspaceFiles;
   readonly search: WorkspaceSearch;
@@ -105,7 +122,13 @@ export interface ToolExecutionEnvironment extends ExecutionBoundary {
 
 export type ExecutionCapabilities = Pick<
   ToolExecutionEnvironment,
-  "fs" | "search" | "process" | "retain" | "workspaces" | "bindRead"
+  | "fs"
+  | "search"
+  | "process"
+  | "retain"
+  | "workspaces"
+  | "bindRead"
+  | "bindWrite"
 >;
 
 export interface FileType {
@@ -145,7 +168,7 @@ export interface BoundedRead extends FileOpenOptions {
   readonly signal?: AbortSignal;
   readonly expected?: FileVersion;
 }
-export interface TargetRead {
+export interface TargetRead extends FileOpenOptions {
   readonly filePath: string;
   readonly previewBudget: number;
   readonly signal?: AbortSignal;
@@ -156,9 +179,13 @@ export interface RemoteWriteProgress {
   id?: string;
   metadataWarning?: string;
   parents?: "creating" | "created";
+  createdCount?: number;
+  stagingCleanupUnconfirmed?: boolean;
   status?: "submitted" | "committed" | "rejected";
 }
 export interface AtomicWrite {
+  /** For approved local writes the caller owns parent creation and publication checks. */
+  readonly beforePublish?: () => Promise<void>;
   readonly progress?: RemoteWriteProgress;
   readonly filePath: string;
   readonly content: string | Uint8Array;

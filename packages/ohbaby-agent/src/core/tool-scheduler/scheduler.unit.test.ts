@@ -4,6 +4,7 @@ import * as sessionStorage from "../../services/session-storage.js";
 import { guardToolOutput } from "./output-guard.js";
 import { toolResultBaseContent } from "./result-content.js";
 import { formatToolResultContentForModel } from "../context/tool-metadata-projection.js";
+import { createWriteTool } from "../../tools/write.js";
 import { createTaskTool } from "../../tools/task.js";
 import { analyzeShellCommand } from "../../shell/analysis/index.js";
 import type {
@@ -4304,6 +4305,54 @@ it("limits the owner capability to the five registered implementations and resol
     expect(resolve).toHaveBeenCalledTimes(2); // One access resolution and one actual read.
   } finally {
     await fs.rm(workspace, { recursive: true, force: true });
+  }
+});
+
+it("only accepts a boolean preview on the registered built-in writer", async () => {
+  const root = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), "preview-role-")),
+  );
+  try {
+    const ask = vi.fn<PermissionPort["ask"]>().mockResolvedValue("reject");
+    const execute = vi.fn(() => ({ output: "unexpected" }));
+    let override: Tool | undefined;
+    const scheduler = createToolScheduler({
+      bus: createBus(),
+      permission: { ask },
+      resolveScopedTool: () => override,
+    });
+    scheduler.register(createWriteTool());
+    await fs.mkdir(path.join(root, "workspace"));
+    let id = 0;
+    const run = (dry_run: unknown): Promise<ToolCallResult> =>
+      scheduler.execute({
+        sessionId: "owner",
+        runId: "run",
+        callId: String(++id),
+        messageId: "m",
+        toolName: "write",
+        params: {
+          file_path: path.join(root, "external"),
+          content: "test",
+          dry_run,
+        },
+        environment: createFakeEnvironment(path.join(root, "workspace")),
+      });
+    expect((await run("true")).status).not.toBe("success");
+    for (const source of ["module", "mcp", "builtin"] as const) {
+      override = createTool({
+        source,
+        name: "write",
+        category: "write",
+        execute,
+      });
+      const result = await run(true);
+      expect(result.status, result.error?.message).toBe("rejected");
+    }
+    expect(execute).not.toHaveBeenCalled();
+    expect(await fs.readdir(root)).toEqual(["workspace"]);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
   }
 });
 

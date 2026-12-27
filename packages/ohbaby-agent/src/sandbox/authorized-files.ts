@@ -1,10 +1,16 @@
+import { containsOrEqualPath } from "./boundary.js";
+import { isLinuxSystemPath } from "../execution/snapshot.js";
 import type {
   ReadTarget,
+  FileWriteScope,
+  RemoteWriteProgress,
   ToolExecutionEnvironment,
 } from "../execution/types.js";
 import { pathKey, resolveToolPath } from "../utils/path-canonicalize.js";
 import {
   inspectBoundary,
+  authorizationDependencies,
+  coveringRoots,
   recheckBoundary,
   assertSupportedTargets,
   type BoundaryFacts,
@@ -20,6 +26,11 @@ export type FileAccessKind = "read" | "write" | "tree" | "search";
 
 export interface FileAccess {
   readonly facts: BoundaryFacts;
+  readonly write?: {
+    readonly progress: RemoteWriteProgress;
+    grants: BoundaryFacts["grants"];
+    scope: FileWriteScope;
+  };
   readonly accessIdentity: string;
   readonly toolResultsRootDir?: string;
   readonly singleFileSearch: boolean;
@@ -32,13 +43,38 @@ export function isToolResultsRead(file?: FileAccess): boolean {
   return !!file?.toolResultsRootDir;
 }
 
+export function captureWriteGrants(
+  env: ToolExecutionEnvironment,
+  when: "before-acquire" | "current" = "before-acquire",
+): ReadonlyMap<string, string> {
+  const dirs =
+    env.directoryGrants?.(when === "before-acquire" ? when : undefined) ??
+    env.workspaces?.().filter((w) => w.fsId === env.fs.id) ??
+    [];
+  return new Map(
+    dirs.map((w) => [pathKey(w.path, env.fs.paths), w.grant ?? "initial"]),
+  );
+}
+
+// A new nested selection does not revoke the grant already used for this file.
+function retained(
+  env: ToolExecutionEnvironment,
+  grants: BoundaryFacts["grants"],
+): boolean {
+  const current = captureWriteGrants(env, "current");
+  return !!grants && grants.every(([dir, id]) => current.get(dir) === id);
+}
+
 export async function inspectFileAccess(
   env: ToolExecutionEnvironment,
   original: string,
   kind: FileAccessKind,
   canReadToolResults: boolean,
   previous?: FileAccess,
+  startingGrants?: ReadonlyMap<string, string>,
 ): Promise<FileAccess | undefined> {
+  const initial =
+    kind === "write" ? (startingGrants ?? captureWriteGrants(env)) : undefined;
   const facts = await inspectBoundary(env, [
     { original, operation: kind === "tree" ? "search" : kind },
   ]);
@@ -46,6 +82,38 @@ export async function inspectFileAccess(
   const op = facts.operations[0];
   // Do not ask about a target that already moved while collecting metadata.
   if ((await env.fs.targetPath(op.lexical)) !== op.realpath) return undefined;
+  if (initial) {
+    const current = captureWriteGrants(env, "current");
+    const paths = env.fs.paths;
+    const origin = pathKey(env.workdir, paths);
+    if (
+      (initial.has(origin) && initial.get(origin) !== current.get(origin)) ||
+      facts.grants?.some(
+        ([dir, id]) => initial.has(dir) && initial.get(dir) !== id,
+      )
+    )
+      throw new Error("File write authorization changed.");
+    for (const path of [env.workdir, op.realpath]) {
+      const candidates = [...initial.keys()].filter((dir) =>
+        containsOrEqualPath(dir, path, paths),
+      );
+      if (
+        candidates.length &&
+        !candidates.some((key) => initial.get(key) === current.get(key))
+      )
+        throw new Error("File write authorization changed.");
+    }
+    if (
+      isLinuxSystemPath(
+        env.platform ?? (env.fs.id === "local" ? process.platform : ""),
+        op.realpath,
+      )
+    )
+      throw new Error(
+        "Cannot modify Linux system files. Snapshots have no stable version.",
+      );
+    env.watchWrite?.(op.realpath);
+  }
   const toolResultsRootDir =
     canReadToolResults &&
     original !== "." &&
@@ -59,8 +127,59 @@ export async function inspectFileAccess(
     !singleFileSearch &&
     !!previous &&
     (previous.singleFileSearch || previous.expandedSearch);
+  let write: FileAccess["write"];
+  if (initial) {
+    write = {
+      progress: {},
+      grants: facts.grants,
+      scope: {
+        sent: false,
+        get targetRevoked(): AbortSignal | undefined {
+          return env
+            .directoryGrants?.()
+            .find(
+              (d) =>
+                d.grant !== env.workspaceGrant &&
+                write?.grants?.some(([, id]) => id === d.grant),
+            )?.revoked;
+        },
+        path: op.realpath,
+        version: op.version,
+        missingParents: op.missingParents,
+        parent:
+          op.crossRoot && op.parent
+            ? {
+                path: op.parent.path,
+                identity: {
+                  dev: op.parent.identity[0],
+                  ino: op.parent.identity[1],
+                },
+              }
+            : undefined,
+        assertCurrent: (): void => {
+          env.assertCurrent?.();
+          if (!write || retained(env, write.grants)) return;
+          // Before the first mutation only, a still-selected outer root can
+          // cover a removed nested grant. Never change the starting grant.
+          const current = authorizationDependencies(env, [op.realpath]);
+          const origin = pathKey(env.workdir, env.fs.paths);
+          if (
+            write.scope.sent ||
+            !op.roots.length ||
+            !coveringRoots(env, op.realpath, "write").length ||
+            new Map(facts.grants).get(origin) !==
+              new Map(current).get(origin) ||
+            !current.every(([key, id]) => initial.get(key) === id)
+          )
+            throw new Error("File write authorization changed.");
+          write.grants = current;
+        },
+      },
+    };
+  }
   return {
     facts,
+    write,
     accessIdentity: op.realpath,
     toolResultsRootDir,
     singleFileSearch,
@@ -74,19 +193,40 @@ export async function reviewFileAccess(
   env: ToolExecutionEnvironment,
   access: FileAccess,
 ): Promise<BoundaryReview> {
-  const review = await recheckBoundary(env, access.facts);
+  const { facts, write } = access;
+  const review = await recheckBoundary(env, facts);
   assertSupportedTargets(review.current);
-  if (
-    env.workspace &&
-    env.fs.id !== "local" &&
-    access.facts.operations[0].operation === "write" &&
-    (!review.valid ||
-      JSON.stringify(access.facts.operations[0].version) !==
-        JSON.stringify(review.current.operations[0].version))
-  )
-    throw new Error(
-      "Remote write target or approved version changed. Read it again before modifying it.",
-    );
+  if (write) {
+    const before = facts.operations[0],
+      now = review.current.operations[0];
+    const parent = write.scope.parent;
+    let identity = now.parent?.identity;
+    if (parent && now.parent?.path !== parent.path) {
+      // A local sibling can fill a deeper layer. Verify our own directory
+      // at its original path. Remote writes must advance by receipt only.
+      const dir =
+        env.fs.id === "local"
+          ? await env.fs.stat(parent.path, { noFollow: true })
+          : undefined;
+      identity = dir?.isDirectory()
+        ? [dir.version[0], dir.version[1]]
+        : undefined;
+    }
+    if (
+      review.changed.length ||
+      JSON.stringify(before.version) !== JSON.stringify(now.version) ||
+      (parent &&
+        (identity?.[0] !== parent.identity.dev ||
+          identity[1] !== parent.identity.ino))
+    )
+      throw new Error(
+        "File write target or approved version changed since the last check. Read it again before modifying it.",
+      );
+    if (review.grantsChanged) {
+      write.scope.assertCurrent();
+      return { ...review, grantsChanged: false };
+    }
+  }
   const root = access.toolResultsRootDir;
   if (
     root &&
@@ -179,19 +319,23 @@ export function authorizedFiles(
   return {
     ...env,
     bindRead: undefined,
+    bindWrite: undefined,
+    watchWrite: undefined,
     approvedRead,
     ...(approvedRead &&
       (fs.id === "local" && access.directory
         ? localDirectory(env, approvedRead)
         : env.bindRead?.(approvedRead))),
-    ...(op.operation === "write" && env.workspace && fs.id !== "local"
+    ...(access.write
       ? {
+          fs: env.bindWrite?.(access.write.scope) ?? fs,
+          assertCurrent: access.write.scope.assertCurrent,
           approvedWrite: {
-            progress: {},
-            version: op.version,
-            missingParents: op.missingParents,
+            progress: access.write.progress,
+            scope: access.write.scope,
             check: async (): Promise<void> => {
               await reviewFileAccess(env, access);
+              access.write?.scope.assertCurrent();
             },
           },
         }
@@ -207,7 +351,17 @@ export function authorizedFiles(
         }
       : {}),
     resolvePath: (p) => check(resolve(p)),
-    resolvePathForExisting: async (p) => check(await fs.realpath(resolve(p))),
+    resolvePathForExisting: async (p): Promise<string> => {
+      const path = check(await fs.realpath(resolve(p)));
+      if (
+        op.type === "missing" &&
+        (op.operation === "read" || op.operation === "write")
+      )
+        throw new Error(
+          "Target appeared after approval. Check the path again.",
+        );
+      return path;
+    },
     async resolvePathForWrite(p): Promise<string> {
       if (op.operation !== "write") throw new Error("Read-only authorization");
       return check(await fs.targetPath(resolve(p)));

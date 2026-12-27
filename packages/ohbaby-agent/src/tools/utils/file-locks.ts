@@ -9,6 +9,7 @@ export interface FileLockOptions extends Pick<
   "signal" | "resourcePath"
 > {
   readonly lease?: ResourceLease;
+  readonly readOnly?: boolean;
 }
 
 /**
@@ -22,7 +23,14 @@ export async function withFileLock<T>(
   options?: FileLockOptions,
 ): Promise<T> {
   return await withResources(
-    [{ kind: "file", path: filePath, scope: "file", mode: "write" }],
+    [
+      {
+        kind: "file",
+        path: filePath,
+        scope: "file",
+        mode: options?.readOnly ? "read" : "write",
+      },
+    ],
     operation,
     options,
   );

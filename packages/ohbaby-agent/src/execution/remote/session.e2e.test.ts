@@ -143,7 +143,11 @@ it("routes persistent-session reads through the executor, pinning only this turn
                         name: writing ? "write" : "read",
                         argumentsDelta: JSON.stringify(
                           writing
-                            ? { file_path: "pending.txt", content: "fixture" }
+                            ? {
+                                workspace: "w1",
+                                file_path: join(dirs[1], "pending.txt"),
+                                content: "fixture",
+                              }
                             : { file_path: "value.txt" },
                         ),
                       },
@@ -348,6 +352,10 @@ it("routes persistent-session reads through the executor, pinning only this turn
     await backend.waitForPrompt(write.promptId);
     expect(writes).toBe(1);
     const [row] = pendingRemoteWrites(sessionId);
+    expect(row).toMatchObject({
+      workspace: "w1",
+      path: join(dirs[1], "pending.txt"),
+    });
     const updated = await backend.getSessionHistory?.({ sessionId });
     const written = updated?.messages
       .flatMap((m) => m.parts)
@@ -356,6 +364,9 @@ it("routes persistent-session reads through the executor, pinning only this turn
     const saved = written?.[0];
     if (saved?.type !== "tool-result") throw new Error("Missing write result");
     expect(saved.result.output).toContain(row.id);
+    expect(saved.result.output).toContain("workspace=w1");
+    expect(saved.result.output).toContain("file_path=" + row.path);
+    expect(saved.result.details).toBeUndefined();
     expect(saved.result.output).toContain("Do not replay");
     expect(saved.result.error).not.toContain(row.id);
     expect(writeOutputs).toEqual(new Set([saved.result.output]));

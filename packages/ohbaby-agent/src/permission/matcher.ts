@@ -351,6 +351,7 @@ export function fileGrantKey(
   operation: string,
   realpath: string,
   paths: TargetPaths,
+  scope: Pick<import("../sandbox/facts.js").BoundaryFacts, "cwd" | "grants">,
 ): string {
   return JSON.stringify([
     tool,
@@ -359,6 +360,8 @@ export function fileGrantKey(
     paths.caseSensitive,
     operation,
     pathKey(realpath, paths),
+    pathKey(scope.cwd, paths),
+    scope.grants,
   ]);
 }
 
@@ -398,7 +401,17 @@ export function exactGrantKey(
   if (!command) {
     if (facts.operations.length !== 1) return;
     const op = facts.operations[0];
-    return fileGrantKey(tool, facts.fsId, op.operation, op.realpath, paths);
+    // Directory creation is a separate side effect. Withhold the key before
+    // either the evaluator or the manager can match a remembered file.
+    if (op.missingParents.length) return;
+    return fileGrantKey(
+      tool,
+      facts.fsId,
+      op.operation,
+      op.realpath,
+      paths,
+      facts,
+    );
   }
   if (!facts.operations.length) return;
   return JSON.stringify([

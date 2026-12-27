@@ -250,6 +250,29 @@ describe("ExecClient handshake and channel lifetime", () => {
     expect(peer.onClose).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    {},
+    { path: path.path, identity: { dev: "1", ino: "0" } },
+    { path: "/app/other", identity: { dev: "1", ino: "2" } },
+  ])("does not count an invalid scoped mkdir receipt %j", async (value) => {
+    const peer = fakePeer();
+    const client = await peer.start();
+    const writeProgress = { createdCount: 1 };
+    const request = client.request(
+      "fs.mkdir",
+      {
+        ...path,
+        parentIdentity: { dev: "1", ino: "1" },
+      },
+      { writeProgress },
+    );
+    peer.result(2, value);
+    await expect(request).rejects.toMatchObject({ code: "PROTOCOL_ERROR" });
+    expect(writeProgress).toEqual({ parents: "creating", createdCount: 1 });
+    peer.end();
+    await client.closed;
+  });
+
   it("waits for a final receipt before closing stdin", async () => {
     const peer = fakePeer();
     const client = await peer.start();

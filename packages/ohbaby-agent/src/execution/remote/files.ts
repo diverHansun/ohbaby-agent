@@ -38,7 +38,7 @@ import {
   type ExecClient,
   type ExecRequestOptions,
 } from "./client.js";
-import type { Fields } from "./protocol.js";
+import { directoryReceipt, type Fields } from "./protocol.js";
 
 type Client = Pick<ExecClient, "request" | "protocolError"> & {
   readonly info: Pick<
@@ -226,6 +226,8 @@ export function remoteFiles(
     rootFor,
     scratch,
     read: access,
+    planningWrite,
+    write,
     ensureScratch,
     workspace,
     workspaceGrant,
@@ -245,6 +247,12 @@ export function remoteFiles(
     throw new ExecError(
       "EINVAL",
       "Missing remote file system identity or absolute root",
+    );
+
+  if (write?.parent && !client.info.capabilities?.includes("fs.parentIdentity"))
+    throw new ExecError(
+      "PARENT_IDENTITY_UNSUPPORTED",
+      "Parent identity is unavailable",
     );
 
   function approvedFile(path: string, expected: Fields | undefined): boolean {
@@ -272,9 +280,44 @@ export function remoteFiles(
         throw new ExecError("EINVAL", "Expected a local drive");
       if (op === "fs.path" || op === "fs.stat") {
         // Only planning a direct scratch operation may prepare that directory.
-        if (selected === scratch && params.mode === "resourcePath")
+        if (
+          !planningWrite &&
+          selected === scratch &&
+          params.mode === "resourcePath"
+        )
           await ensureScratch?.();
         selected = p.parse(path).root;
+      } else if (write) {
+        const { parent, version } = write;
+        if (op === "fs.read" && path === write.path && version) {
+          selected = path;
+          params = {
+            ...params,
+            noFollow: true,
+            expected: version,
+            expectedDeviceInode: { dev: version[0], ino: version[1] },
+          };
+        } else if (
+          (op === "fs.writeAtomic" &&
+            path === write.path &&
+            JSON.stringify(params.previous) === JSON.stringify(version)) ||
+          (op === "fs.mkdir" &&
+            (parent
+              ? write.missingParents.includes(path)
+              : p.dirname(write.path) === path &&
+                !!write.missingParents.length))
+        ) {
+          if (parent) {
+            if (p.dirname(path) !== parent.path || params.recursive)
+              throw new ExecError("EINVAL", "Unapproved write parent");
+            selected = parent.path;
+            params = { ...params, parentIdentity: parent.identity };
+          } else {
+            if (!containsOrEqualPath(selected, path, paths))
+              throw new ExecError("EACCES", "Path outside selected workspace");
+            if (selected === scratch) await ensureScratch?.();
+          }
+        } else throw new ExecError("EACCES", "Unapproved write target");
       } else {
         if (access === "metadata" || access.path !== path)
           throw new ExecError("EACCES", "Unapproved read");
@@ -295,7 +338,6 @@ export function remoteFiles(
             );
         } else if (
           op !== "fs.read" ||
-          params.mode === "writeTarget" ||
           !params.noFollow ||
           !approvedFile(path, params.expectedDeviceInode as Fields | undefined)
         ) {
@@ -307,13 +349,19 @@ export function remoteFiles(
         throw new ExecError("EACCES", "Path outside selected workspace");
       if (selected === scratch) await ensureScratch?.();
     }
+    const targetRevoked = write?.targetRevoked;
     const result = await client.request(
       op,
       { ...params, root: selected, path },
       {
         ...options,
+        dispatch:
+          op === "fs.mkdir" || op === "fs.writeAtomic" ? write : undefined,
         check,
-        revoked,
+        revoked:
+          targetRevoked && revoked
+            ? AbortSignal.any([revoked, targetRevoked])
+            : (targetRevoked ?? revoked),
         signal:
           disconnected && options?.signal
             ? AbortSignal.any([options.signal, disconnected])
@@ -321,7 +369,7 @@ export function remoteFiles(
       },
     );
     // A grant may expire after the final frame and before tool delivery.
-    if (access) {
+    if (access && op !== "fs.writeAtomic" && op !== "fs.mkdir") {
       check?.();
       revoked?.throwIfAborted();
       disconnected?.throwIfAborted();
@@ -456,7 +504,7 @@ export function remoteFiles(
       };
     },
     async mkdir(path, options): Promise<void> {
-      await request(
+      const receipt = await request(
         "fs.mkdir",
         path,
         {
@@ -464,6 +512,16 @@ export function remoteFiles(
         },
         { signal: options?.signal, writeProgress: options?.progress },
       );
+      if (write?.parent) {
+        const parsed = directoryReceipt.safeParse(receipt);
+        if (!parsed.success || parsed.data.path !== path)
+          throw new ExecError(
+            "PROTOCOL_ERROR",
+            "Missing directory identity",
+            true,
+          );
+        write.parent = parsed.data;
+      }
     },
     async readdir(path, limit = Infinity): Promise<DirectoryEntry[]> {
       const entries: DirectoryEntry[] = [];
@@ -498,6 +556,10 @@ export function remoteFiles(
             offset,
             limit: 1024 * 1024,
             expected,
+            expectedDeviceInode:
+              access && access !== "metadata"
+                ? identity(access.identity, expected)
+                : undefined,
             noFollow: true,
           },
           1024 * 1024,
@@ -585,12 +647,19 @@ export function remoteFiles(
       filePath,
       previewBudget,
       signal,
+      noFollow,
+      expectedDeviceInode,
     }): Promise<WriteTarget> {
       // The new content alone may already exceed the combined diff budget.
       const budget = Math.max(0, previewBudget);
       const { version, bytes, bom, eof } = await read(
         filePath,
-        { mode: "writeTarget", previewBudget: budget },
+        {
+          mode: "writeTarget",
+          previewBudget: budget,
+          noFollow,
+          expectedDeviceInode: identity(expectedDeviceInode),
+        },
         budget,
         signal,
       );

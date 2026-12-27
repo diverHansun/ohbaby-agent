@@ -1,4 +1,8 @@
-import type { ExecutionCapabilities, ReadTarget } from "../types.js";
+import type {
+  ExecutionCapabilities,
+  ReadTarget,
+  FileWriteScope,
+} from "../types.js";
 import { ExecError, type ExecClient } from "./client.js";
 import { remoteFiles } from "./files.js";
 import { remoteProcess } from "./process.js";
@@ -10,6 +14,8 @@ export interface RemoteBinding {
   readonly workspaceGrant?: string;
   readonly root: string;
   readonly scratch?: string;
+  readonly write?: FileWriteScope;
+  readonly planningWrite?: boolean;
   readonly read?: "metadata" | ReadTarget;
   /** Only the Shell admission path can supply a separately approved cwd. */
   readonly handoffShell?: () => void;
@@ -31,6 +37,15 @@ export function remoteExecution(
   const { root, fsId, retain, check, revoked } = binding;
   return {
     fs: remoteFiles(client, binding),
+    bindWrite:
+      binding.read === "metadata"
+        ? (write): ExecutionCapabilities["fs"] =>
+            remoteFiles(client, {
+              ...binding,
+              write,
+              check: write.assertCurrent,
+            })
+        : undefined,
     bindRead:
       binding.read === "metadata"
         ? (read): Pick<ExecutionCapabilities, "fs" | "search"> => ({

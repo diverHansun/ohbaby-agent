@@ -173,6 +173,66 @@ fn full_queue_still_accepts_a_cancel_and_releases_the_slot() {
 }
 
 #[test]
+fn bound_mkdir_creates_one_level_and_returns_its_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    #[cfg(windows)]
+    let root = dunce::simplified(&root).to_owned();
+    let mut peer = Peer::open();
+    let hello = peer.hello(1);
+    assert!(
+        hello["value"]["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("fs.parentIdentity"))
+    );
+    let mut id = 1;
+    let mut request = |op: &str, params: Value| {
+        id += 1;
+        peer.send(json!({"type":"request","id":id,"op":op,"params":params}));
+        peer.receive()
+    };
+    let identity = |stat: Value| {
+        let v = &stat["value"]["version"];
+        json!({"dev":v[0], "ino":v[1]})
+    };
+    let parent = identity(request("fs.stat", json!({"root":root,"path":root})));
+    let child = root.join("child");
+    let nested = child.join("nested");
+    let mut params = json!({"root":root, "path":child, "parentIdentity":parent, "recursive":true});
+    assert_eq!(request("fs.mkdir", params.clone())["code"], "EINVAL");
+    assert!(!child.exists());
+    params["recursive"] = json!(false);
+    let first = request("fs.mkdir", params.clone());
+    assert_eq!(first["value"]["path"], json!(child));
+    let child_id = identity(request("fs.stat", json!({"root":root,"path":child})));
+    assert_eq!(first["value"]["identity"], child_id);
+    assert_eq!(request("fs.mkdir", params.clone())["code"], "EEXIST");
+    params["path"] = json!(nested);
+    assert_eq!(request("fs.mkdir", params.clone())["code"], "EINVAL");
+    params["root"] = json!(child);
+    params["parentIdentity"] = child_id;
+    assert_eq!(
+        request("fs.mkdir", params.clone())["value"]["path"],
+        json!(nested)
+    );
+
+    std::fs::rename(&child, root.join("old")).unwrap();
+    std::fs::create_dir(&child).unwrap();
+    assert_eq!(
+        request("fs.mkdir", params.clone())["code"],
+        "VERSION_CONFLICT"
+    );
+    assert_eq!(child.read_dir().unwrap().count(), 0);
+    let legacy = request(
+        "fs.mkdir",
+        json!({"root":root,"path":nested,"recursive":true}),
+    );
+    assert_eq!(legacy["value"], json!({}));
+    assert!(nested.is_dir());
+}
+
+#[test]
 fn snapshot_is_linux_only_and_never_replaces_static_read() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().canonicalize().unwrap().join("cpuinfo");

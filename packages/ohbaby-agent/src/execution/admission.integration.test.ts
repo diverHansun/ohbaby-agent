@@ -342,7 +342,7 @@ it.each(["read", "write"])(
 );
 
 it.each(["read", "write"])(
-  "T3 asks again after a link moves during %s approval",
+  "T3 reauthorizes reads and stops stale writes when a link moves during %s approval",
   async (tool) => {
     destination = outside;
     const second = path.join(root, "elsewhere");
@@ -362,11 +362,20 @@ it.each(["read", "write"])(
         path.join(alias, tool === "read" ? ".env" : "existing.txt"),
       ),
     );
-    expect(result.status).toBe("rejected");
-    expect(ask.mock.calls.map(([input]) => input.params.file_path)).toEqual([
-      path.join(outside, tool === "read" ? ".env" : "existing.txt"),
-      path.join(second, tool === "read" ? ".env" : "existing.txt"),
-    ]);
+    if (tool === "write") {
+      expect(result.status).toBe("error");
+      expect(result.error?.message).toContain("approved version changed");
+      expect(ask).toHaveBeenCalledOnce();
+      expect(ask.mock.calls[0][0].params.file_path).toBe(
+        path.join(outside, "existing.txt"),
+      );
+    } else {
+      expect(result.status).toBe("rejected");
+      expect(ask.mock.calls.map(([input]) => input.params.file_path)).toEqual([
+        path.join(outside, ".env"),
+        path.join(second, ".env"),
+      ]);
+    }
     expect(execute).not.toHaveBeenCalled();
   },
 );
