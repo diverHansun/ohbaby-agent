@@ -7,6 +7,7 @@ import { createBuiltinTools } from "../tools/builtin.js";
 import { createBus } from "../bus/index.js";
 import { createPermissionManager } from "./manager.js";
 import { createPermissionState } from "./state.js";
+import { localFiles } from "../execution/local.js";
 import { createHostLocalEnvironment } from "../adapters/ui-runtime/host-local-environment.js";
 import { inspectBoundary } from "../sandbox/facts.js";
 import { preflightSandboxShellAnalysis } from "../sandbox/preflight.js";
@@ -631,6 +632,62 @@ it.skipIf(process.platform === "win32")(
       type: "ask",
       rememberable: false,
     });
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "S3 verifies Ubuntu coreutils aliases without accepting a different program",
+  async () => {
+    const targetPath = localFiles.targetPath.bind(localFiles);
+    const stat = localFiles.stat.bind(localFiles);
+    let candidate = "/bin/ls";
+    let target = "/usr/lib/cargo/bin/coreutils/ls";
+    const canonical = vi
+      .spyOn(localFiles, "targetPath")
+      .mockImplementation((file) =>
+        file === candidate ? Promise.resolve(target) : targetPath(file),
+      );
+    const metadata = vi
+      .spyOn(localFiles, "stat")
+      .mockImplementation((file, options) =>
+        file === target ? stat(candidate) : stat(file, options),
+      );
+    try {
+      vi.stubEnv("PATH", "/bin");
+      for (const expected of [
+        "/usr/lib/cargo/bin/coreutils/ls",
+        "/usr/bin/gnuls",
+      ]) {
+        target = expected;
+        expect((await bashPolicy("/bin/ls -l")).decision.type).toBe("allow");
+        expect(
+          (await bashPolicy("ls -la", false, "bash", ["/"])).decision.type,
+        ).toBe("allow");
+        expect((await bashPolicy("/bin/ls .env")).decision.type).toBe("ask");
+      }
+      for (const wrong of [
+        "/usr/lib/cargo/bin/coreutils/cat",
+        "/usr/bin/gnucat",
+        "/tmp/ls",
+      ]) {
+        target = wrong;
+        expect((await bashPolicy("/bin/ls -l")).decision.type).toBe("ask");
+        expect(
+          (await bashPolicy("ls -la", false, "bash", ["/"])).decision.type,
+        ).toBe("ask");
+      }
+      // Ubuntu's uutils package still links df to the matching GNU binary.
+      candidate = "/bin/df";
+      target = "/usr/bin/gnudf";
+      expect((await bashPolicy("/bin/df -h /")).decision.type).toBe("allow");
+      expect(
+        (await bashPolicy("df -h /", false, "bash", ["/"])).decision.type,
+      ).toBe("allow");
+    } finally {
+      canonical.mockRestore();
+      metadata.mockRestore();
+      vi.unstubAllEnvs();
+    }
   },
 );
 

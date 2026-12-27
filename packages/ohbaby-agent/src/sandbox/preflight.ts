@@ -1,7 +1,11 @@
 import { inspectGit, displayCommand, type GitTarget } from "./git.js";
 import { localFiles } from "../execution/local.js";
 import { gitGlobalPathArgs, normalizeGitArgs } from "../shell/git-args.js";
-import { explicitToolName, systemQueryName } from "../shell/path-args.js";
+import {
+  explicitToolName,
+  matchesSystemQueryTarget,
+  systemQueryName,
+} from "../shell/path-args.js";
 import { resolveProgram } from "./program.js";
 import type { ShellOperationFact, ShellProgram } from "./types.js";
 import { pathFor } from "../utils/path-canonicalize.js";
@@ -224,7 +228,7 @@ export async function preflightSandboxShellAnalysis(
           !needsProgram &&
           (inWorkspace(program.candidate) || inWorkspace(program.path)) &&
           (systemQueryName(program.candidate) !== queryName ||
-            systemQueryName(program.path) !== queryName)
+            !matchesSystemQueryTarget(queryName, program.path))
         ) {
           facts.push({ operation: "execute", original: program.candidate });
           reasons.add("Command name resolves to a workspace program.");

@@ -1,4 +1,5 @@
 import { createTestEnvironment } from "../../../packages/ohbaby-agent/src/execution/testing.js";
+import type { ToolExecutionEnvironment } from "../../../packages/ohbaby-agent/src/execution/types.js";
 import { EventEmitter } from "node:events";
 import { spawn as nodeSpawn } from "node:child_process";
 import type {
@@ -423,10 +424,72 @@ describe("bash tool scheduler integration", () => {
   });
 });
 
+// These policy scenarios describe an explicit POSIX Git executable, even
+// when the scheduler is tested on Windows. Only system program identities and
+// the process are synthetic; workspace file metadata comes from the real fixture.
+function posixGitEnvironment(): ToolExecutionEnvironment {
+  const host = createHostLocalEnvironment(workspace);
+  const root = "/fixture";
+  const hostRoot = path.dirname(workspace);
+  const programs = ["git", "cp", "bash", "npm", "pnpm", "ls"].map(
+    (name) => "/usr/bin/" + name,
+  );
+  const contains = (file: string): boolean =>
+    file === root || file.startsWith(root + "/");
+  const native = (file: string): string =>
+    path.join(hostRoot, path.posix.relative(root, file));
+  const virtual = (file: string): string =>
+    path.posix.join(root, ...path.relative(hostRoot, file).split(path.sep));
+  const targetPath = (file: string): Promise<string> =>
+    contains(file)
+      ? host.fs.targetPath(native(file)).then(virtual)
+      : Promise.resolve(file);
+  return createTestEnvironment({
+    workdir: root + "/workspace",
+    fs: {
+      ...host.fs,
+      id: "fixture-posix-git",
+      paths: { platform: "posix", home: "/home/fixture", caseSensitive: true },
+      sensitiveLocations: () => ({}),
+      targetPath,
+      resourcePath: targetPath,
+      realpath: (file) =>
+        contains(file)
+          ? host.fs.realpath(native(file)).then(virtual)
+          : Promise.resolve(file),
+      stat: (file, options) => {
+        if (contains(file)) return host.fs.stat(native(file), options);
+        const program = programs.indexOf(file);
+        if (program >= 0)
+          return Promise.resolve({
+            isFile: () => true,
+            isDirectory: () => false,
+            isSymbolicLink: () => false,
+            dev: 1,
+            ino: program + 2,
+            size: 10,
+            mtimeMs: 0,
+            version: ["1", String(program + 2), "10", "0", "0"],
+          });
+        return Promise.reject(
+          Object.assign(new Error("Fixture path missing"), { code: "ENOENT" }),
+        );
+      },
+    },
+    process: {
+      ...host.process,
+      shellPath: "/bin/bash",
+      executable: (file) => Promise.resolve(programs.includes(file)),
+      searchPath: () => Promise.resolve("/usr/bin:/bin"),
+    },
+  });
+}
+
 function joint(
   policyLevel: "auto-review" | "default" | "full-access",
-  review = vi.fn((_input: { summary: string }) => Promise.resolve(false)),
+  posixGit = false,
 ) {
+  const review = vi.fn((_input: { summary: string }) => Promise.resolve(false));
   const spawn = vi.fn(successfulSpawn());
   const ask = vi.fn<(input: PermissionAskInput) => Promise<"once" | "reject">>(
     () => Promise.resolve("reject"),
@@ -449,7 +512,10 @@ function joint(
   let id = 0,
     selected = true,
     url = "https://user:fakepass@example.test/repo?token=fakevalue";
-  const environment = createHostLocalEnvironment(workspace);
+  const environment = posixGit
+    ? posixGitEnvironment()
+    : createHostLocalEnvironment(workspace);
+  const repo = environment.workdir;
   const run = (command: string, signal?: AbortSignal) =>
     scheduler.execute({
       ...request(String(++id), command),
@@ -457,7 +523,7 @@ function joint(
       environment: {
         ...environment,
         workspaces: () =>
-          selected ? [{ fsId: environment.fs.id, path: workspace }] : [],
+          selected ? [{ fsId: environment.fs.id, path: repo }] : [],
         process: {
           ...environment.process,
           readGit: ({ args }) =>
@@ -467,8 +533,12 @@ function joint(
                 : args[0] === "rev-parse"
                   ? [
                       args[1] === "--show-toplevel"
-                        ? workspace
-                        : path.join(workspace, ".git", "hooks"),
+                        ? repo
+                        : (posixGit ? path.posix : path).join(
+                            repo,
+                            ".git",
+                            "hooks",
+                          ),
                     ]
                   : args[0] === "remote"
                     ? args.at(-1)?.startsWith("https://")
@@ -668,7 +738,7 @@ it("requires approval for both parent and workspace package scripts", async () =
 it.each(["default", "auto-review", "full-access"] as const)(
   "T07 T11 known repository commands and first push in %s",
   async (level) => {
-    const f = joint(level);
+    const f = joint(level, true);
     await fs.writeFile(path.join(workspace, "package.json"), "{}");
     await fs.writeFile(path.join(workspace, "build.sh"), "echo build");
     for (const command of [
@@ -725,7 +795,7 @@ it("T07 T08 T11 rechecks uncovered test without extending report approval", asyn
   expect(f.spawn).not.toHaveBeenCalled();
 });
 it("T09 T10 T12 does not fall back on denial, error, cancellation or late approval", async () => {
-  const f = joint("auto-review");
+  const f = joint("auto-review", true);
   for (const command of [
     "/usr/bin/git push --force origin main",
     "/usr/bin/git commit --amend",
@@ -759,7 +829,7 @@ it("T09 T10 T12 does not fall back on denial, error, cancellation or late approv
   expect(f.spawn).not.toHaveBeenCalled();
 });
 it("T07 rechecks the effective push URL after an approval and never reuses a stale decision", async () => {
-  const f = joint("default");
+  const f = joint("default", true);
   f.ask.mockImplementationOnce(() => {
     f.move();
     return Promise.resolve("once");
@@ -773,7 +843,7 @@ it("T07 rechecks the effective push URL after an approval and never reuses a sta
 });
 
 it("T07 T10 asks once per push even with a declared allow and rechecks external scripts", async () => {
-  const f = joint("default");
+  const f = joint("default", true);
   f.state.addSessionRule("session_1", {
     tool: "bash",
     pattern: "*",
@@ -800,7 +870,7 @@ it("T07 T10 asks once per push even with a declared allow and rechecks external 
   expect(f.spawn).toHaveBeenCalledTimes(1);
 });
 it("T07 T11 a resolved default push needs no reviewer, while a temporary remote does", async () => {
-  const f = joint("auto-review");
+  const f = joint("auto-review", true);
   expect((await f.run("/usr/bin/git push")).status).toBe("success");
   expect(f.review).not.toHaveBeenCalled();
   expect(f.ask).not.toHaveBeenCalled();

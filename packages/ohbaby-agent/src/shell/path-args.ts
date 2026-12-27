@@ -203,6 +203,21 @@ export function systemQueryName(program: string): string | undefined {
   )?.[1];
 }
 
+// Ubuntu's coreutils alternatives retain the individual utility name but
+// canonicalize to a separate system installation. Never trust a same-named
+// file in an arbitrary directory or a different utility's target.
+export function matchesSystemQueryTarget(
+  name: string,
+  target: string,
+): boolean {
+  return (
+    systemQueryName(target) === name ||
+    (/^(?:ls|df|uname|whoami|cat|head|tail|wc|pwd)$/u.test(name) &&
+      (target === `/usr/lib/cargo/bin/coreutils/${name}` ||
+        target === `/usr/bin/gnu${name}`))
+  );
+}
+
 /** Command-specific argv semantics only. Shell structure and redirection come from the AST. */
 export function extractShellPathFacts(
   command: ShellCommandFacts,
