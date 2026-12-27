@@ -207,6 +207,7 @@ export async function inspectBoundary(
         ? p.resolve(cwd, input.original)
         : resolveToolPath(cwd, input.original, fs.paths));
     const realpath = await fs.targetPath(lexical);
+    if (shell && input.operation === "write") env.watchWrite?.(realpath);
     const info = await stat(env, realpath);
     const type =
       info === undefined

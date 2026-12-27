@@ -3913,6 +3913,65 @@ it
   },
 );
 
+it.skipIf(process.platform === "win32").each(["reservation", "dispatch"])(
+  "P09 rechecks the original SSH output grant at Shell %s",
+  async (phase) => {
+    await connectShellDevice();
+    const w2 = join(pipes.root, "w2");
+    await mkdir(w2);
+    const target = new AbortController();
+    const sibling = {
+      ...selected[1],
+      id: "w2",
+      root: w2,
+      revoked: target.signal,
+    };
+    selected.push(sibling);
+    const ask = vi.fn(() => Promise.resolve("reject" as const));
+    const { execute, registry } = createToolHost(
+      host,
+      { defaultId: "pi", list: () => selected },
+      { permission: { ask } },
+    );
+    const replace = vi.fn(() => {
+      selected = selected.filter((t) => t !== sibling);
+      target.abort();
+      selected.push({ ...sibling, revoked: new AbortController().signal });
+    });
+    if (phase === "reservation") {
+      const start = registry.start.bind(registry);
+      vi.spyOn(registry, "start").mockImplementationOnce((input) => {
+        replace();
+        return start(input);
+      });
+    } else {
+      const request = client.request.bind(client);
+      vi.spyOn(client, "request").mockImplementation((op, params, options) => {
+        if (
+          op === "exec" &&
+          params.file === client.info.shellPath &&
+          !target.signal.aborted
+        )
+          replace();
+        return request(op, params, options);
+      });
+    }
+    const command = "pwd > ../w2/out";
+    expect((await execute("old", "bash", { command })).status).not.toBe(
+      "success",
+    );
+    expect(replace).toHaveBeenCalledOnce();
+    await expect(stat(join(w2, "out"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect((await execute("fresh", "bash", { command })).status).toBe(
+      "success",
+    );
+    expect(await readFile(join(w2, "out"), "utf8")).toBe(root + "\n");
+    expect(ask).not.toHaveBeenCalled();
+  },
+);
+
 it.skipIf(process.platform === "win32")(
   "S3 checks same-device program roots even with a permitted Shell output",
   async () => {

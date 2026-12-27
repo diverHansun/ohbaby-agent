@@ -152,8 +152,9 @@ export class TargetBinding {
           !t.revoked.aborted &&
           !t.disconnected?.aborted,
       );
-    const initial =
-      mode === "write" ? directories().map((t) => ({ ...t })) : [];
+    const watchWrites = mode === "write" || (!local && mode === "shell");
+    const initial = watchWrites ? directories().map((t) => ({ ...t })) : [];
+    const watched = new Set<string>();
     if (local && host.fs.id !== fsId)
       throw new Error("Missing host filesystem");
     if (!local) {
@@ -280,39 +281,40 @@ export class TargetBinding {
           grant: grantId(t.revoked),
           revoked: t.revoked,
         })),
-      watchWrite:
-        mode === "write"
-          ? (path): void => {
-              const covering = initial.filter((t) =>
-                containsOrEqualPath(t.root, path, fs.paths),
-              );
-              if (!covering.length) return;
-              const recheck = (): void => {
-                if (
-                  !covering.some(
-                    (t) =>
-                      !t.revoked.aborted &&
-                      !t.disconnected?.aborted &&
-                      directories().some(
-                        (d) =>
-                          d.revoked === t.revoked &&
-                          d.root === t.root &&
-                          d.id === t.id,
-                      ),
-                  )
+      watchWrite: watchWrites
+        ? (path): void => {
+            if (watched.has(path)) return;
+            watched.add(path);
+            const covering = initial.filter((t) =>
+              containsOrEqualPath(t.root, path, fs.paths),
+            );
+            if (!covering.length) return;
+            const recheck = (): void => {
+              if (
+                !covering.some(
+                  (t) =>
+                    !t.revoked.aborted &&
+                    !t.disconnected?.aborted &&
+                    directories().some(
+                      (d) =>
+                        d.revoked === t.revoked &&
+                        d.root === t.root &&
+                        d.id === t.id,
+                    ),
                 )
-                  this.revoke();
-              };
-              for (const t of covering) {
-                if (t.revoked === revoked) continue;
-                t.revoked.addEventListener("abort", recheck, {
-                  signal: this.watching.signal,
-                });
-              }
-              recheck();
-              signal.throwIfAborted();
+              )
+                this.revoke();
+            };
+            for (const t of covering) {
+              if (t.revoked === revoked) continue;
+              t.revoked.addEventListener("abort", recheck, {
+                signal: this.watching.signal,
+              });
             }
-          : undefined,
+            recheck();
+            signal.throwIfAborted();
+          }
+        : undefined,
       workspace: id,
       deviceLabel: target.deviceLabel,
       workspaceGrant,
