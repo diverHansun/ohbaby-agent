@@ -1,3 +1,4 @@
+import { remoteFailure } from "../execution/remote/diagnostics.js";
 import { sshResultHint } from "../shell/ssh-hints.js";
 import { AdmissionChangedError } from "../core/tool-scheduler/tool-admission.js";
 import { ShellJobManagementError } from "./recovery.js";
@@ -220,6 +221,7 @@ interface ShellJob {
   exitCode?: number | null;
   signal?: string | null;
   error?: string;
+  stdinFailed?: boolean;
   terminatedChildren?: boolean;
   terminationStarted: boolean;
   terminationReason?: TerminationReason;
@@ -498,9 +500,16 @@ export class ShellJobRegistry {
           : null,
         error: cancelled
           ? null
-          : error instanceof Error
-            ? error.message
-            : String(error),
+          : typeof input.metadata?.remoteWorkspace === "string"
+            ? remoteFailure(
+                error,
+                input.metadata.remoteWorkspace,
+                "bash",
+                "launch",
+              )
+            : error instanceof Error
+              ? error.message
+              : String(error),
         cleanup: "confirmed",
         outputComplete: true,
         noticeState:
@@ -607,8 +616,19 @@ export class ShellJobRegistry {
           return;
         }
         if (source === "stdin" && job.exited) return;
-        job.error = error.message;
-        if (source === "stdin") this.terminate(job, "cancelled");
+        job.error =
+          typeof job.metadata.remoteWorkspace === "string" && source === "spawn"
+            ? remoteFailure(
+                error,
+                job.metadata.remoteWorkspace,
+                "bash",
+                "launch",
+              )
+            : error.message;
+        if (source === "stdin") {
+          job.stdinFailed = true;
+          this.terminate(job, "cancelled", "internal-error");
+        }
       },
       exit: (exitCode, signal) => {
         job.exited = true;
@@ -1574,6 +1594,14 @@ export class ShellJobRegistry {
   }
 
   private tailText(job: ShellJob): string {
+    // A background launch failure has no process output. Retain the safe reason
+    // for task(output) without trusting arbitrary errors in older job records.
+    if (
+      !job.outputBytes &&
+      job.error &&
+      (job.remoteDelivery === "not-sent" || job.remoteDelivery === "rejected")
+    )
+      return job.error;
     // Keep incomplete trailing bytes for the next chunk; checkpoints expose only
     // valid UTF-8 rather than writing a replacement character prematurely.
     return new TextDecoder("utf-8").decode(job.tail, { stream: true });
@@ -1863,18 +1891,29 @@ export class ShellJobRegistry {
       const stopped =
         job.stopReason === "capacity-limit"
           ? "Cancellation requested because the background job limit was reached."
-          : job.stopReason === "internal-error"
-            ? `Cancellation requested because the move to the background could not be saved.${job.error ? " " + sliceHeadSafe(sanitizeToolText(job.error), 1024) : ""}`
-            : "";
+          : job.stdinFailed
+            ? "The command was stopped because closing its input failed."
+            : job.stopReason === "internal-error"
+              ? `Cancellation requested because the move to the background could not be saved.${job.error ? " " + sliceHeadSafe(sanitizeToolText(job.error), 1024) : ""}`
+              : "";
       const cleanup = stopped
         ? `${stopped} Process cleanup ${job.cleanup ?? "unconfirmed"}.`
         : job.terminatedChildren
           ? CHILD_CLEANUP_NOTE
           : "";
       const preview = prepareForegroundBashOutput({
-        text: text || (stopped ? "" : emptyOutputMessage(job)),
+        text:
+          text ||
+          (stopped || (job.error && job.remoteDelivery)
+            ? ""
+            : emptyOutputMessage(job)),
         omittedUnits,
         prefix: [
+          job.remoteDelivery === "not-sent" || job.remoteDelivery === "rejected"
+            ? job.error
+            : job.remoteDelivery === "unknown"
+              ? "The remote command may have run. Its outcome is unknown."
+              : "",
           typeof job.metadata.remoteWorkspace === "string" &&
           isTerminal(job.status)
             ? [

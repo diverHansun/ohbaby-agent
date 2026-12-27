@@ -495,7 +495,7 @@ it("B1 keeps file tools usable when the target has no interpreter", async () => 
   expect((await execute("read", "read", note)).output).toBe("1: pi");
 });
 
-it.each(["unsent", "unknown", "exited"])(
+it.each(["unsent", "unknown", "exited", "failed"])(
   "B2 projects one original tool message after %s",
   async (phase) => {
     const { execute, manager, store } = createToolHost(host, {
@@ -508,8 +508,11 @@ it.each(["unsent", "unknown", "exited"])(
         options?.onEvent?.("stdout", {
           base64: Buffer.from("known output").toString("base64"),
         });
-      if (phase === "exited")
-        options?.onEvent?.("exit", { exitCode: 0, signal: null });
+      if (phase === "exited" || phase === "failed")
+        options?.onEvent?.("exit", {
+          exitCode: phase === "exited" ? 0 : 1,
+          signal: null,
+        });
       return Promise.reject(
         new ExecError(
           "DISCONNECTED",
@@ -548,26 +551,31 @@ it.each(["unsent", "unknown", "exited"])(
     expect(messages).toHaveLength(1);
     expect(messages[0]).toMatchObject({
       callId: phase,
-      ...(phase === "exited" ? {} : { isError: true }),
+      ...(phase === "exited" || phase === "failed" ? {} : { isError: true }),
     });
     expect(messages[0].content).toContain("Workspace pi");
     expect(messages[0].content).toContain(
       phase === "exited"
         ? "exit 0"
-        : phase === "unsent"
-          ? "not sent"
-          : "outcome unknown",
+        : phase === "failed"
+          ? "exit 1"
+          : phase === "unsent"
+            ? "not sent"
+            : "outcome unknown",
     );
     if (phase !== "unsent")
       expect(messages[0].content).toContain("known output");
-    expect(result.status).toBe(phase === "exited" ? "success" : "error");
+    expect(result.status).toBe(
+      phase === "exited" || phase === "failed" ? "success" : "error",
+    );
+    if (phase === "failed") expect(result.executionOutcome).toBe("error");
     expect(calls.filter((op) => op === "exec")).toHaveLength(1);
     await expect.poll(() => leases).toBe(0);
     expect(store.listByOwner("host", null)[0]).toMatchObject({
       status:
         phase === "exited"
           ? "completed"
-          : phase === "unsent"
+          : phase === "unsent" || phase === "failed"
             ? "failed"
             : "lost",
       outputComplete: false,
@@ -576,6 +584,127 @@ it.each(["unsent", "unknown", "exited"])(
     expect((await execute("verify", "read", note)).status).toBe("success");
   },
 );
+it.each([
+  ["rejected", "failed", null, false, "confirmed"],
+  ["not-sent", "failed", null, false, "confirmed"],
+  ["unknown", "lost", null, false, "unconfirmed"],
+  ["disconnected", "completed", 0, false, "unconfirmed"],
+  ["disconnected", "failed", 1, true, "unconfirmed"],
+] as const)(
+  "S1 keeps a single background job after %s (%s, exit %s)",
+  async (delivery, status, exitCode, outputComplete, cleanup) => {
+    const { execute, manager, store, registry } = createToolHost(host, {
+      defaultId: "pi",
+      list: () => selected,
+    });
+    manager.state.setLevel("full-access");
+    const pending = deferred();
+    fault = async (_op, _params, options): Promise<never> => {
+      await pending.promise;
+      if (exitCode !== null)
+        options?.onEvent?.("exit", { exitCode, signal: null });
+      if (outputComplete)
+        options?.onEvent?.("outputClosed", { outputComplete });
+      throw new ExecError(
+        delivery === "rejected" ? "EACCES" : "DISCONNECTED",
+        "SECRET",
+        delivery !== "not-sent",
+        cleanup === "unconfirmed",
+        "/SECRET",
+        "SECRET",
+        undefined,
+        "os",
+      );
+    };
+    const result = await execute("job", "bash", {
+      command: "pwd",
+      run_in_background: true,
+    });
+    pending.resolve();
+    const jobId = String(result.metadata?.jobId);
+    expect(result.status, result.error?.message).toBe("success");
+    await expect.poll(() => store.get(jobId)?.status).toBe(status);
+    await expect.poll(() => leases).toBe(0);
+    const record = store.get(jobId);
+    expect(record).toMatchObject({
+      remoteDelivery: delivery,
+      status,
+      exitCode,
+      outputComplete,
+      cleanup,
+    });
+    const snapshot = registry.get(jobId, "host");
+    if (delivery === "rejected") expect(snapshot.output).toContain("EACCES");
+    expect(JSON.stringify({ result, record, snapshot })).not.toContain(
+      "SECRET",
+    );
+    expect(calls.filter((op) => op === "exec")).toHaveLength(1);
+  },
+);
+
+it("S1 sanitizes a launch refusal before job persistence and foreground delivery", async () => {
+  const { execute, manager, store } = createToolHost(host, {
+    defaultId: "pi",
+    list: () => selected,
+  });
+  manager.state.setLevel("full-access");
+  fault = (): Promise<never> =>
+    Promise.reject(
+      new ExecError(
+        "EACCES",
+        "SECRET",
+        true,
+        false,
+        "/SECRET",
+        "SECRET",
+        undefined,
+        "constraint",
+      ),
+    );
+  const result = await execute("rejected", "bash", { command: "pwd" });
+  const jobs = store.listByOwner("host", null);
+  expect(result.status).toBe("error");
+  expect(result.error?.message).toContain("outside the allowed scope");
+  expect(result.error?.message).toContain("launch rejected");
+  expect(result.metadata?.__hostErrorSummary).toBe(
+    result.error?.message.split("\n")[0],
+  );
+  expect(result.metadata?.sshCode).toBeUndefined();
+  expect(jobs).toHaveLength(1);
+  expect(jobs[0].error).toContain("EACCES");
+  expect(JSON.stringify({ result, jobs })).not.toContain("SECRET");
+});
+
+it.skipIf(process.platform === "win32")(
+  "S1 preserves program errors and the actual exit of the pipeline",
+  async () => {
+    const { execute, manager } = createToolHost(host, {
+      defaultId: "pi",
+      list: () => selected,
+    });
+    manager.state.setLevel("full-access");
+    const failed = await execute("status", "bash", {
+      command: "printf 'device permission denied' >&2; exit 1",
+    });
+    expect(failed).toMatchObject({
+      status: "success",
+      executionOutcome: "error",
+      metadata: { exitCode: 1, outputComplete: true },
+    });
+    expect(failed.output).toContain("device permission denied");
+    const piped = await execute("piped", "bash", {
+      command: "ohbaby_missing_s1_command | head",
+    });
+    expect(piped).toMatchObject({
+      status: "success",
+      executionOutcome: "success",
+      metadata: { exitCode: 0 },
+    });
+    expect(piped.output).toContain("ohbaby_missing_s1_command");
+    expect(calls.filter((op) => op === "exec")).toHaveLength(2);
+  },
+);
+
 it.skipIf(process.platform === "win32")(
   "B4 disconnects only one root session even with a shared client",
   async () => {

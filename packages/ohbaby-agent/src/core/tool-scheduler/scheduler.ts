@@ -235,6 +235,15 @@ function executionFailure(
     isRecord(error) && isRecord(error.metadata)
       ? hostResultMetadata(prepared, error.metadata, false)
       : undefined;
+  // Only the registered Bash implementation can return a registry snapshot.
+  if (
+    remote &&
+    trustedToolAdmission(prepared.tool)?.prepareShell &&
+    (metadata?.remoteDelivery === "rejected" ||
+      metadata?.remoteDelivery === "not-sent" ||
+      metadata?.remoteDelivery === "unknown")
+  )
+    return diagnostic(env.workspace, errorMessage(error), metadata);
   if (remote && stage === "preflight")
     return {
       metadata,

@@ -612,6 +612,7 @@ describe("Bash cleanup through scheduler", () => {
         status: "cancelled",
         cleanup: "in-progress",
         error: "stdin end failed",
+        stopReason: "internal-error",
       });
       expect(retain).toHaveBeenCalledTimes(2);
       expect(release).toHaveBeenCalledTimes(1);
