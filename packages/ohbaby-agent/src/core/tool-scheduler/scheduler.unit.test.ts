@@ -652,6 +652,8 @@ describe("ToolScheduler", () => {
               sshCode: "PASSWORD_REQUIRED",
               __hostErrorSummary: "fake",
               hasErrorSummary: true,
+              remoteWriteId: "fake",
+              outcomeUnknown: true,
             },
           }),
       }),
@@ -664,7 +666,13 @@ describe("ToolScheduler", () => {
       params: {},
     });
     expect(result.metadata).toMatchObject({ uiToolSource: "module" });
-    for (const key of ["sshCode", "__hostErrorSummary", "hasErrorSummary"])
+    for (const key of [
+      "sshCode",
+      "__hostErrorSummary",
+      "hasErrorSummary",
+      "remoteWriteId",
+      "outcomeUnknown",
+    ])
       expect(result.metadata).not.toHaveProperty(key);
   });
 

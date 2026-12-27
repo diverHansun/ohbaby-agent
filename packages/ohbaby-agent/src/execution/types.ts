@@ -73,6 +73,7 @@ export interface ToolExecutionEnvironment extends ExecutionBoundary {
   readonly deviceLabel?: string;
   readonly workspaceGrant?: string;
   readonly approvedWrite?: {
+    readonly progress: RemoteWriteProgress;
     readonly version?: FileVersion;
     readonly missingParents: readonly string[];
     check(): Promise<void>;
@@ -137,7 +138,14 @@ export interface TargetRead {
   readonly signal?: AbortSignal;
 }
 export type WriteTarget = Awaited<ReturnType<typeof readWriteTarget>>;
+/** Per invocation only. The journal exists before any bytes leave the host. */
+export interface RemoteWriteProgress {
+  id?: string;
+  directoriesCreated?: boolean;
+  status?: "submitted" | "committed" | "rejected";
+}
 export interface AtomicWrite {
+  readonly progress?: RemoteWriteProgress;
   readonly filePath: string;
   readonly content: string | Uint8Array;
   /** undefined requests exclusive creation. */

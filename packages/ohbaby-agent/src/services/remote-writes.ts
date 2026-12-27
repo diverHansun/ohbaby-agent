@@ -39,7 +39,7 @@ export function remoteWriteSummary(
 
 export function pendingRemoteWrites(
   sessionId: string,
-): readonly { id: string; workspace: string; path: string }[] {
+): readonly { id: string; workspace: string; fsId: string; path: string }[] {
   let db: DatabaseConnection;
   try {
     db = getDatabase();
@@ -51,9 +51,10 @@ export function pendingRemoteWrites(
     .prepare<{
       id: string;
       workspace: string;
+      fsId: string;
       path: string;
     }>(
-      "SELECT id,workspace,path FROM remote_write WHERE session_id=? AND status='pending' ORDER BY rowid DESC LIMIT 20",
+      "SELECT id,workspace,fs_id AS fsId,path FROM remote_write WHERE session_id=? AND status='pending' ORDER BY rowid DESC LIMIT 20",
     )
     .all(sessionId);
 }
@@ -72,6 +73,8 @@ export async function submitRemoteWrite(
     throw new Error("Missing remote workspace identity");
   const db = getDatabase();
   const id = randomUUID();
+  const progress = env.approvedWrite?.progress;
+  if (progress) progress.id = id;
   const bytes =
     typeof input.content === "string"
       ? Buffer.from(input.content)
@@ -103,7 +106,7 @@ export async function submitRemoteWrite(
     context.signal.throwIfAborted();
     env.assertCurrent?.();
     attempted = true;
-    written = await env.fs.writeAtomic(input);
+    written = await env.fs.writeAtomic({ ...input, progress });
   } catch (error) {
     // The adapter tags only a missing acknowledgement for an inline or final frame
     // as uncertain. An authorization error before dispatch cannot have committed.
@@ -116,19 +119,10 @@ export async function submitRemoteWrite(
       );
       throw error;
     }
-    throw Object.assign(
-      new Error(
-        `Workspace ${workspace}: write may have committed. Outcome unknown. Do not replay. Check the original path with read and verify_write=${id}.`,
-      ),
-      {
-        metadata: {
-          remoteWriteId: id,
-          workspace,
-          path: input.filePath,
-          outcomeUnknown: true,
-        },
-      },
-    );
+    // Delivery and cancellation read the same per-call facts; never manufacture
+    // a public error here or project a raw executor frame into tool metadata.
+    if (progress) progress.status ??= "submitted";
+    throw error;
   }
   try {
     await runWriteTransaction(db, (tx) =>

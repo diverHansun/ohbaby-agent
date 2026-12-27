@@ -109,6 +109,16 @@ export class TargetBinding {
       throw new TargetRevoked("Workspace changed: " + id);
   };
 
+  // Verification can use a fresh connection, but never a replacement grant.
+  hasAccess(): boolean {
+    try {
+      this.checkAccess();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async acquire(): Promise<ToolExecutionEnvironment> {
     const {
       host,

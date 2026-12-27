@@ -1,3 +1,4 @@
+import { createEnvironmentReminderProvider } from "../../services/reminder/environment.js";
 import {
   copyFile,
   mkdir,
@@ -965,7 +966,8 @@ it("C3 keeps only unknown attempts across restart, verifies complete bytes on ex
   const content = "changed".repeat(175000);
   writeFault = async (op, params, options): Promise<never> => {
     expect(pendingRemoteWrites("host")).toHaveLength(1);
-    await original(op, params, options);
+    // The daemon commits, but the host under test never observes the receipt.
+    await original(op, params, { ...options, writeProgress: undefined });
     throw new ExecError("DISCONNECTED", "lost", true, true);
   };
   const result = await execute("lost", "write", {
@@ -1005,6 +1007,136 @@ it("C3 keeps only unknown attempts across restart, verifies complete bytes on ex
   expect(remoteWriteSummary(db, "host")).toEqual({ retained: 2, pending: 0 });
   expect(calls.filter((op) => op === "fs.writeAtomic")).toHaveLength(2);
 });
+it.each([
+  "cancel",
+  "timeout",
+  "revoked",
+  "late-success",
+  "before-send",
+  "confirmed",
+] as const)(
+  "S1 settles one write result with the facts available at %s",
+  async (phase) => {
+    const db = initDatabase({ dbPath: join(host, "host.db") });
+    const targets = {
+      defaultId: "pi",
+      list: (): ExecutionTarget[] => selected,
+    };
+    const { request, scheduler } = createToolHost(
+      host,
+      targets,
+      phase === "timeout"
+        ? { config: { timeout: { byTool: { write: 500 } } } }
+        : {},
+    );
+    const stop = new AbortController();
+    const late = deferred();
+    const settled = vi.fn().mockResolvedValue(undefined);
+    const input = { file_path: "parent/file.txt", content: "payload" };
+    await trackCommitLock(input.file_path);
+    writeFault = async (
+      op,
+      params,
+      options,
+    ): ReturnType<ExecClient["request"]> => {
+      const progress = options?.writeProgress;
+      if (!progress) throw new Error("Missing progress");
+      if (phase === "confirmed") {
+        const receipt = await original(op, params, options);
+        stop.abort();
+        return receipt;
+      }
+      if (phase !== "before-send") progress.status = "submitted";
+      if (phase === "revoked") grant.abort();
+      if (phase !== "timeout") stop.abort();
+      await late.promise;
+      if (phase === "late-success")
+        return original(op, params, { ...options, signal: undefined });
+      throw new ExecError(
+        "DISCONNECTED",
+        "SECRET",
+        phase !== "before-send",
+        phase !== "before-send",
+      );
+    };
+    const [result] = await scheduler.executeBatch({
+      calls: [
+        { ...request("interrupted", "write", input), signal: stop.signal },
+      ],
+      observer: {
+        onCallState: vi.fn().mockResolvedValue(undefined),
+        onCallSettled: settled,
+      },
+    });
+    const [row] = pendingRemoteWrites("host");
+    late.resolve();
+    await expect.poll(() => leases).toBe(0);
+    expect(result.callId).toBe("interrupted");
+    expect(result.error?.type).toBe(
+      phase === "timeout" ? "TimeoutError" : "CancelledError",
+    );
+    expect(result.output).toContain("Parent directories created.");
+    expect(result.output).not.toMatch(
+      /SECRET|before the run was stopped|disconnected|connection.*closed/i,
+    );
+    const state = resultToToolState(result, input);
+    const model = toolResultContent({
+      id: "part",
+      messageId: "msg",
+      sessionId: "host",
+      type: "tool",
+      tool: "write",
+      orderIndex: 0,
+      callId: result.callId,
+      state,
+    });
+    if (phase === "confirmed" || phase === "before-send") {
+      expect(result.output).toContain(
+        phase === "confirmed" ? "File committed" : "not committed",
+      );
+      expect(result.metadata?.remoteWriteId).toBeUndefined();
+      expect(pendingRemoteWrites("host")).toEqual([]);
+    } else {
+      expect(result.output).toContain("Outcome unknown");
+      expect(result.metadata).toMatchObject({
+        remoteWriteId: row.id,
+        outcomeUnknown: true,
+      });
+      expect(model).toContain(row.id);
+      expect(model).toContain("Do not replay");
+      expect(model.includes("verify_write=")).toBe(phase !== "revoked");
+      if (phase === "revoked") expect(model).toContain("cannot be verified");
+      expect(remoteWriteSummary(db, "host")?.pending).toBe(
+        phase === "late-success" ? 0 : 1,
+      );
+      const reminder = await createEnvironmentReminderProvider().collect({
+        sessionId: "host",
+        targets,
+        isSubagent: false,
+        history: [],
+        fullHistory: [],
+        protectedInputs: [],
+        environment: {
+          cwd: host,
+          platform: "darwin",
+          date: "today",
+          isGitRepo: false,
+        },
+      });
+      if (phase === "late-success")
+        expect(reminder?.text).not.toContain(row.id);
+      else {
+        expect(reminder?.text).toContain("Unconfirmed remote write " + row.id);
+        expect(reminder?.text.includes("verify_write=")).toBe(
+          phase !== "revoked",
+        );
+      }
+    }
+    expect(settled).toHaveBeenCalledOnce();
+    expect(calls.filter((op) => op === "fs.writeAtomic")).toHaveLength(1);
+  },
+);
+
 it("C3 clears an attempt known not to have published", async () => {
   initDatabase({ dbPath: join(host, "host.db") });
   const { execute } = createToolHost(host, { list: () => selected });

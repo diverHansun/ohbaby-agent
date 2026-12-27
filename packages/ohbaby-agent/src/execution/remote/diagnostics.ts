@@ -56,7 +56,9 @@ export function remoteFailure(
       "The workspace check failed. The requested operation did not run. Check the selected workspace.",
     preflight:
       "Preflight failed. The requested operation did not run. Check the target.",
-    execution: "The operation failed during execution.",
+    execution: cause?.outcomeUnknown
+      ? "No final receipt was received."
+      : "The operation failed during execution.",
     launch: "The command could not start.",
   }[stage];
   return (

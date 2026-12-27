@@ -253,7 +253,7 @@ it("sends exact bytes and approval version, retaining commit warnings and ambigu
   f.request.mockResolvedValueOnce({
     version: version(3),
     sizeBytes: 3,
-    metadataWarning: "committed",
+    metadataWarning: "SECRET_FROM_EXECUTOR",
   });
   const result = await f.files.writeAtomic({
     filePath,
@@ -271,7 +271,7 @@ it("sends exact bytes and approval version, retaining commit warnings and ambigu
   expect(result).toEqual({
     version: version(3),
     sizeBytes: 3,
-    metadataWarning: "committed",
+    metadataWarning: "Change committed, post-write metadata unavailable.",
   });
   const lost = new ExecError("DISCONNECTED", "no receipt", true, true);
   f.request.mockRejectedValueOnce(lost);

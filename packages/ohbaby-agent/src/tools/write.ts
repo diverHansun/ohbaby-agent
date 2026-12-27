@@ -65,6 +65,9 @@ export function createWriteTool(versions = new FileVersions()): Tool {
         if (!dryRun && (!missing || missing.length)) {
           await ensureWritableParent(environment, inputPath);
           directoriesCreated = !!missing?.length;
+          if (environment.approvedWrite)
+            environment.approvedWrite.progress.directoriesCreated =
+              directoriesCreated;
         }
         try {
           if (directoriesCreated) await environment.approvedWrite?.check();

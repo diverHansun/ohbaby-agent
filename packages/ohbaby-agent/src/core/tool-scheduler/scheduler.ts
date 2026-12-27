@@ -194,10 +194,57 @@ function diagnostic(
   };
 }
 
+// Read once at the result boundary. A later receipt belongs to the journal,
+// never to a second terminal result for the same call.
+function writeFacts(
+  prepared: PreparedCall,
+  env: ToolExecutionEnvironment | undefined,
+): { output: string; metadata: Record<string, unknown> } | undefined {
+  const progress = env?.approvedWrite?.progress;
+  if (
+    !progress ||
+    !env.workspace ||
+    !prepared.target ||
+    trustedToolAdmission(prepared.tool)?.fileOpKind !== "modified" ||
+    prepared.call.params.dry_run === true ||
+    prepared.call.startedAt === undefined
+  )
+    return;
+  const { id, status, directoriesCreated } = progress;
+  const metadata = hostResultMetadata(
+    prepared,
+    directoriesCreated ? { directoriesCreated } : undefined,
+    false,
+  );
+  const notes = directoriesCreated ? ["Parent directories created."] : [];
+  if (status === "committed")
+    notes.push("File committed. Do not replay the write.");
+  else if (status === "submitted" && id) {
+    metadata.remoteWriteId = id;
+    metadata.outcomeUnknown = true;
+    notes.push(
+      "Outcome unknown. The file may have been committed. Do not replay the write.",
+    );
+    notes.push(
+      prepared.target.hasAccess()
+        ? "Check the original path with read workspace=" +
+            env.workspace +
+            " verify_write=" +
+            id +
+            "."
+        : "Write " +
+            id +
+            " cannot be verified while the original workspace is unavailable.",
+    );
+  } else notes.push("The file was not committed.");
+  return { output: notes.join(" "), metadata };
+}
+
 function executionFailure(
   prepared: PreparedCall,
   error: unknown,
   stage: "preflight" | "execution",
+  write?: ReturnType<typeof writeFacts>,
 ): Pick<ToolCallResult, "error" | "metadata"> {
   const { environment: env } = prepared.request;
   const remote = prepared.target && env?.workspace && env.fs.id !== "local";
@@ -210,25 +257,21 @@ function executionFailure(
       return {
         error: createError("ExecutionError", "The remote request failed."),
       };
-    const created =
-      error !== cause &&
-      isRecord(error) &&
-      isRecord(error.metadata) &&
-      error.metadata.directoriesCreated === true;
     const message = remoteFailure(
       cause,
       env.workspace,
       prepared.tool.name,
       stage,
     );
+    const note =
+      write && cause.outcomeUnknown && !write.metadata.remoteWriteId
+        ? "Parent directory creation is unconfirmed. Check the directory. " +
+          write.output
+        : write?.output;
     return diagnostic(
       env.workspace,
-      created ? message + " Parent directories created." : message,
-      hostResultMetadata(
-        prepared,
-        created ? { directoriesCreated: true } : undefined,
-        false,
-      ),
+      note ? message + " " + note : message,
+      write?.metadata ?? hostResultMetadata(prepared, undefined, false),
     );
   }
   const metadata =
@@ -293,6 +336,8 @@ function hostResultMetadata(
   Reflect.deleteProperty(metadata, "sshCode");
   Reflect.deleteProperty(metadata, "__hostErrorSummary");
   Reflect.deleteProperty(metadata, "hasErrorSummary");
+  Reflect.deleteProperty(metadata, "remoteWriteId");
+  Reflect.deleteProperty(metadata, "outcomeUnknown");
   Reflect.deleteProperty(metadata, HOST_FILE_OP_KEY);
   const role = trustedToolAdmission(tool)?.fileOpKind;
   if (!role) {
@@ -646,6 +691,7 @@ export function createToolScheduler(
     call: ToolCall,
     message = "Tool call was cancelled",
     knownResult?: ToolCallResult,
+    write?: ReturnType<typeof writeFacts>,
   ): ToolCallResult {
     const reason: unknown = controllers.get(identity(call))?.signal.reason;
     if (reason instanceof TargetRevoked) {
@@ -667,7 +713,7 @@ export function createToolScheduler(
     }
     transition(call, "cancelled");
     return makeResult(call, "cancelled", {
-      ...(knownResult && cancelledAfterToolReturn(knownResult)),
+      ...(write ?? (knownResult && cancelledAfterToolReturn(knownResult))),
       error: createError("CancelledError", message),
     });
   }
@@ -1212,6 +1258,13 @@ export function createToolScheduler(
     let resourceLease: ResourceLease | undefined;
     let invoked = false;
     let environment: ToolExecutionEnvironment | undefined;
+    const cancelExecution = (known?: ToolCallResult): ToolCallResult =>
+      makeCancelledResult(
+        call,
+        undefined,
+        known,
+        writeFacts(prepared, environment),
+      );
     try {
       environment = executionEnvironmentFor(prepared);
       let params = executionParamsFor(prepared);
@@ -1315,7 +1368,7 @@ export function createToolScheduler(
             throw new AdmissionChangedError();
         },
       );
-      if (isStopped(call, controller)) return makeCancelledResult(call);
+      if (isStopped(call, controller)) return cancelExecution();
       const bounded = await guardToolOutput(
         call.toolName,
         {
@@ -1339,7 +1392,7 @@ export function createToolScheduler(
               bounded.executionOutcome === "success"),
         ),
       };
-      if (stopped) return makeCancelledResult(call, undefined, result);
+      if (stopped) return cancelExecution(result);
       transition(call, "success");
       return makeResult(call, "success", result);
     } catch (error) {
@@ -1352,6 +1405,7 @@ export function createToolScheduler(
       if (isSchedulerAbortError(error) && error.kind === "timeout") {
         transition(call, "error");
         return makeResult(call, "error", {
+          ...writeFacts(prepared, environment),
           error: createError(
             "TimeoutError",
             `Tool call timed out: ${call.toolName}`,
@@ -1363,7 +1417,7 @@ export function createToolScheduler(
         isCancelled(call) ||
         controller.signal.aborted
       )
-        return makeCancelledResult(call);
+        return cancelExecution();
       const bounded = await guardToolOutput(
         call.toolName,
         {
@@ -1395,6 +1449,7 @@ export function createToolScheduler(
                 prepared,
                 error,
                 call.startedAt !== undefined ? "execution" : "preflight",
+                writeFacts(prepared, environment),
               )),
         },
         environment,
@@ -1403,9 +1458,7 @@ export function createToolScheduler(
         },
       );
       if (isStopped(call, controller))
-        return makeCancelledResult(
-          call,
-          undefined,
+        return cancelExecution(
           // Set synchronously when executeToolWithTimeout takes ownership.
           // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
           invoked ? bounded : undefined,

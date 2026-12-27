@@ -121,6 +121,7 @@ export function authorizedFiles(
     ...(op.operation === "write" && env.workspace && fs.id !== "local"
       ? {
           approvedWrite: {
+            progress: {},
             version: op.version,
             missingParents: op.missingParents,
             check: async (): Promise<void> => {

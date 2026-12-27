@@ -488,6 +488,7 @@ export function remoteFiles(
       };
     },
     async writeAtomic({
+      progress,
       filePath,
       content,
       previous,
@@ -503,14 +504,17 @@ export function remoteFiles(
         "fs.writeAtomic",
         filePath,
         { sizeBytes: upload.length, previous, mode },
-        { signal, upload },
+        { signal, upload, writeProgress: progress },
       );
       const value = version as FileVersion;
       return {
         version: value,
         sizeBytes: upload.length,
         ...(metadataWarning !== undefined
-          ? { metadataWarning: metadataWarning as string }
+          ? {
+              metadataWarning:
+                "Change committed, post-write metadata unavailable.",
+            }
           : { mtimeMs: Number(value[3]) / 1e6 }),
       };
     },
