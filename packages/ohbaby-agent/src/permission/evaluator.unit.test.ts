@@ -1,6 +1,6 @@
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { analyzeShellCommand } from "../shell/analysis/index.js";
 import { assert, describe, expect, it, vi } from "vitest";
 import { createBuiltinTools } from "../tools/builtin.js";
@@ -8,6 +8,7 @@ import { createBus } from "../bus/index.js";
 import { createPermissionManager } from "./manager.js";
 import { createPermissionState } from "./state.js";
 import { localFiles } from "../execution/local.js";
+import { createPosixProgramTestEnvironment } from "../execution/posix-program.test-utils.js";
 import { createHostLocalEnvironment } from "../adapters/ui-runtime/host-local-environment.js";
 import { inspectBoundary } from "../sandbox/facts.js";
 import { preflightSandboxShellAnalysis } from "../sandbox/preflight.js";
@@ -377,11 +378,19 @@ async function bashPolicy(
   deletion = false,
   kind: "bash" | "zsh" = "bash",
   trustedRoots?: readonly string[],
+  environment = createHostLocalEnvironment(),
 ): Promise<PolicyResult> {
   const store = createPermissionState({ bus: createBus() });
-  const environment = createHostLocalEnvironment();
-  const shellAnalysis = await analyzeShellCommand(command, kind);
+  const shellAnalysis = await analyzeShellCommand(
+    command,
+    kind,
+    undefined,
+    environment.fs.paths,
+  );
   const shell = await preflightSandboxShellAnalysis({
+    files: environment.fs,
+    executable: environment.process.executable,
+    searchPath: environment.process.searchPath,
     shellAnalysis,
     trustedRoots,
     workdir: environment.workdir,
@@ -495,32 +504,47 @@ it.each([
 );
 
 it("allows manual approval to remember a curl output target with a cookie file", async () => {
-  const command =
-    "/usr/bin/curl -b auth.cookies -o report.txt https://example.test";
-  expect(
-    (await bashPolicy(command.slice("/usr/bin/".length))).grantKey,
-  ).toBeUndefined();
-  const policy = await bashPolicy(command);
-  expect(policy.displayCommand).toBeUndefined();
-  expect(policy.grantKey).toBeDefined();
-  assert(policy.decision.type === "ask");
-  const permission = createPermissionManager({ bus: createBus() });
-  const answer = permission.ask({
-    ...call("bash", { command }, "s"),
-    shellAnalysis: await analyzeShellCommand(command, "bash"),
-    runId: "run_1",
-    signal: new AbortController().signal,
-    source: { rootSessionId: "s", ancestorSessionIds: [] },
-    category: "dangerous",
-    reason: policy.decision.reason,
-    grantKey: policy.grantKey,
-    displayCommand: policy.displayCommand,
-    rememberable: policy.decision.rememberable,
-  });
-  const [request] = permission.listPending();
-  expect(request.metadata.rememberable).toBe(true);
-  permission.respond(request.sessionId, request.id, { type: "once" });
-  await expect(answer).resolves.toBe("once");
+  const root = await mkdtemp(join(tmpdir(), "curl-policy-"));
+  try {
+    const workspace = join(root, "workspace");
+    await mkdir(workspace);
+    const environment = createPosixProgramTestEnvironment(workspace, ["curl"]);
+    const policyFor = (command: string): Promise<PolicyResult> =>
+      bashPolicy(command, false, "bash", undefined, environment);
+    const command =
+      "/usr/bin/curl -b auth.cookies -o report.txt https://example.test";
+    expect(
+      (await policyFor(command.slice("/usr/bin/".length))).grantKey,
+    ).toBeUndefined();
+    const policy = await policyFor(command);
+    expect(policy.displayCommand).toBeUndefined();
+    expect(policy.grantKey).toBeDefined();
+    assert(policy.decision.type === "ask");
+    const permission = createPermissionManager({ bus: createBus() });
+    const answer = permission.ask({
+      ...call("bash", { command }, "s"),
+      shellAnalysis: await analyzeShellCommand(
+        command,
+        "bash",
+        undefined,
+        environment.fs.paths,
+      ),
+      runId: "run_1",
+      signal: new AbortController().signal,
+      source: { rootSessionId: "s", ancestorSessionIds: [] },
+      category: "dangerous",
+      reason: policy.decision.reason,
+      grantKey: policy.grantKey,
+      displayCommand: policy.displayCommand,
+      rememberable: policy.decision.rememberable,
+    });
+    const [request] = permission.listPending();
+    expect(request.metadata.rememberable).toBe(true);
+    permission.respond(request.sessionId, request.id, { type: "once" });
+    await expect(answer).resolves.toBe("once");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 it.each([
@@ -578,7 +602,15 @@ it.each([
   "cat <a | wc -l",
   "wc -l <&0",
 ])("S3 allows a fully described query: %s", async (command) => {
-  expect((await bashPolicy(command)).decision.type).toBe("allow");
+  try {
+    // pnpm prepends workspace directories to PATH. Windows deliberately
+    // cannot establish POSIX executable identities for those overrides.
+    if (process.platform === "win32")
+      vi.stubEnv("PATH", dirname(process.execPath));
+    expect((await bashPolicy(command)).decision.type).toBe("allow");
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 it.each([
   "ls -R",
@@ -622,6 +654,21 @@ it("S3 does not trust relative search paths or empty PATH entries", async () => 
     vi.unstubAllEnvs();
   }
 });
+
+it.runIf(process.platform === "win32")(
+  "S3 keeps workspace PATH overrides uncertain on Windows",
+  async () => {
+    try {
+      vi.stubEnv("PATH", join(process.cwd(), "node_modules", ".bin"));
+      expect((await bashPolicy("ls -l")).decision).toMatchObject({
+        type: "ask",
+        rememberable: false,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);
 
 it.skipIf(process.platform === "win32")(
   "S3 checks explicit system paths without trusting project programs",
@@ -711,6 +758,8 @@ it.each([
 
 it("S3 considers only relevant inherited program overrides for simple queries", async () => {
   try {
+    if (process.platform === "win32")
+      vi.stubEnv("PATH", dirname(process.execPath));
     vi.stubEnv("ENVIRONMENT", "test");
     vi.stubEnv("NODE_OPTIONS", "fixture");
     expect((await bashPolicy("ls -l")).decision.type).toBe("allow");

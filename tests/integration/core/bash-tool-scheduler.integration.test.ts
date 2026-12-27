@@ -1,5 +1,5 @@
 import { createTestEnvironment } from "../../../packages/ohbaby-agent/src/execution/testing.js";
-import type { ToolExecutionEnvironment } from "../../../packages/ohbaby-agent/src/execution/types.js";
+import { createPosixProgramTestEnvironment } from "../../../packages/ohbaby-agent/src/execution/posix-program.test-utils.js";
 import { EventEmitter } from "node:events";
 import { spawn as nodeSpawn } from "node:child_process";
 import type {
@@ -424,67 +424,6 @@ describe("bash tool scheduler integration", () => {
   });
 });
 
-// These policy scenarios describe an explicit POSIX Git executable, even
-// when the scheduler is tested on Windows. Only system program identities and
-// the process are synthetic; workspace file metadata comes from the real fixture.
-function posixGitEnvironment(): ToolExecutionEnvironment {
-  const host = createHostLocalEnvironment(workspace);
-  const root = "/fixture";
-  const hostRoot = path.dirname(workspace);
-  const programs = ["git", "cp", "bash", "npm", "pnpm", "ls"].map(
-    (name) => "/usr/bin/" + name,
-  );
-  const contains = (file: string): boolean =>
-    file === root || file.startsWith(root + "/");
-  const native = (file: string): string =>
-    path.join(hostRoot, path.posix.relative(root, file));
-  const virtual = (file: string): string =>
-    path.posix.join(root, ...path.relative(hostRoot, file).split(path.sep));
-  const targetPath = (file: string): Promise<string> =>
-    contains(file)
-      ? host.fs.targetPath(native(file)).then(virtual)
-      : Promise.resolve(file);
-  return createTestEnvironment({
-    workdir: root + "/workspace",
-    fs: {
-      ...host.fs,
-      id: "fixture-posix-git",
-      paths: { platform: "posix", home: "/home/fixture", caseSensitive: true },
-      sensitiveLocations: () => ({}),
-      targetPath,
-      resourcePath: targetPath,
-      realpath: (file) =>
-        contains(file)
-          ? host.fs.realpath(native(file)).then(virtual)
-          : Promise.resolve(file),
-      stat: (file, options) => {
-        if (contains(file)) return host.fs.stat(native(file), options);
-        const program = programs.indexOf(file);
-        if (program >= 0)
-          return Promise.resolve({
-            isFile: () => true,
-            isDirectory: () => false,
-            isSymbolicLink: () => false,
-            dev: 1,
-            ino: program + 2,
-            size: 10,
-            mtimeMs: 0,
-            version: ["1", String(program + 2), "10", "0", "0"],
-          });
-        return Promise.reject(
-          Object.assign(new Error("Fixture path missing"), { code: "ENOENT" }),
-        );
-      },
-    },
-    process: {
-      ...host.process,
-      shellPath: "/bin/bash",
-      executable: (file) => Promise.resolve(programs.includes(file)),
-      searchPath: () => Promise.resolve("/usr/bin:/bin"),
-    },
-  });
-}
-
 function joint(
   policyLevel: "auto-review" | "default" | "full-access",
   posixGit = false,
@@ -513,7 +452,14 @@ function joint(
     selected = true,
     url = "https://user:fakepass@example.test/repo?token=fakevalue";
   const environment = posixGit
-    ? posixGitEnvironment()
+    ? createPosixProgramTestEnvironment(workspace, [
+        "git",
+        "cp",
+        "bash",
+        "npm",
+        "pnpm",
+        "ls",
+      ])
     : createHostLocalEnvironment(workspace);
   const repo = environment.workdir;
   const run = (command: string, signal?: AbortSignal) =>

@@ -588,13 +588,14 @@ describe("bash builtin tool", () => {
           }),
         },
       };
+      const ask = vi.fn(() => Promise.resolve(answer));
       const insert = store.insert.bind(store);
       vi.spyOn(store, "insert").mockImplementationOnce(async (...args) => {
+        expect(ask).not.toHaveBeenCalled();
         await insert(...args);
         credentials.push(path.join(env.workdir, "package.json"));
       });
       const spawn = vi.fn<SpawnCommand>(() => child as unknown as ChildProcess);
-      const ask = vi.fn(() => Promise.resolve(answer));
       const starts: string[] = [];
       const scheduler = createToolScheduler({
         bus: createBus(),
@@ -617,13 +618,24 @@ describe("bash builtin tool", () => {
           environment,
           runId: "run",
           toolName: "bash",
-          params: { command: "cat package.json", run_in_background: true },
+          // The read redirection is real; using a shell builtin avoids relying
+          // on the CI runner's host-specific PATH and executable identity.
+          params: {
+            command: "printf fixture < package.json",
+            run_in_background: true,
+          },
         });
         const result = await pending;
         expect(result.status, result.error?.message).toBe(
           answer === "once" ? "success" : "rejected",
         );
         expect(ask).toHaveBeenCalledOnce();
+        expect(ask).toHaveBeenCalledWith(
+          expect.objectContaining({
+            reason: "Sensitive path access requires confirmation",
+            rememberable: false,
+          }),
+        );
         expect(spawn).toHaveBeenCalledTimes(answer === "once" ? 1 : 0);
         expect(starts).toHaveLength(1);
         expect(
