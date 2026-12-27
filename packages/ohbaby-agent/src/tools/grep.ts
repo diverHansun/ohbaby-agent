@@ -104,7 +104,7 @@ export function createGrepTool(options: FileReadOptions = {}): Tool {
           path: {
             ...FILE_PATH_SCHEMA,
             description:
-              "File or directory (default: workspace root; absolute, ~/, or relative; external may ask approval).",
+              "File or directory (defaults to the working directory). Use an absolute, ~/, or relative path (on the same device).",
           },
           pattern: {
             description: "Ripgrep regex pattern.",

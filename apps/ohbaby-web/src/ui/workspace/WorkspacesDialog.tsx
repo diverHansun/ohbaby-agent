@@ -187,6 +187,7 @@ export function WorkspacesDialog(props: {
         onConfirm={() => void save()}
         onCancel={onClose}
       >
+        <p>{t("workspace.scope")}</p>
         <div className="ohb-workspaces-toolbar">
           <label className="ohb-workspaces-search">
             <Search aria-hidden="true" size={14} />

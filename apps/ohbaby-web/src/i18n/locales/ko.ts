@@ -2,13 +2,16 @@ import type { Dictionary } from "./en.js";
 
 export const ko = {
   "approval.always": "이 세션에서 항상 허용",
-  "approval.askHint": "명령 실행이나 파일 편집 전에 확인",
-  "approval.autoHint": "사용자에게 묻는 대신 AI가 작업 검토",
+  "approval.askHint":
+    "프로젝트 스크립트 실행과 작업 공간 외부 수정을 직접 승인합니다.",
+  "approval.autoHint":
+    "AI가 프로젝트 스크립트 실행과 작업 공간 외부 수정을 검토합니다.",
   "approval.collapse": "승인 요청 접기",
   "approval.current": "권한: {level}",
   "approval.enable": "전체 액세스를 허용할까요?",
   "approval.expand": "승인 요청 펼치기",
-  "approval.fullHint": "확인 없이 명령 실행 및 파일 편집",
+  "approval.fullHint":
+    "승인 없이 스크립트를 실행하고 작업 공간 외부 파일을 수정합니다.",
   "approval.heading": "이 대화의 권한",
   "approval.later": "나중에",
   "approval.main": "기본 Agent",
@@ -33,7 +36,7 @@ export const ko = {
     "자동 검토를 사용하려면 백그라운드 서비스를 업데이트하세요",
   "approval.useFull": "전체 액세스 사용",
   "approval.warning":
-    "허용하면 Agent가 이후 작업을 확인 없이 수행하며 명령을 실행하거나 네트워크에 접속하거나 작업 공간 파일을 수정할 수 있습니다. 언제든지 ‘승인 요청’으로 돌아갈 수 있습니다.",
+    "확인 없이 명령을 실행하고 네트워크에 접근하며 작업 공간 밖의 파일도 수정할 수 있습니다. 시스템 권한과 Shell 제한은 계속 적용됩니다. 언제든지 수동 승인으로 돌아갈 수 있습니다.",
 
   "client.already": "명령이 이미 대기 중입니다",
   "client.approvalSync": "승인 상태가 동기화되지 않았습니다",
@@ -1297,5 +1300,7 @@ export const ko = {
   "workspace.opening": "여는 중…",
   "workspace.primary": "기본",
   "workspace.remove": "{name} 제거",
+  "workspace.scope":
+    "이 계정으로 읽을 수 있는 기기 내 일반 파일을 열 수 있습니다. 기본 작업 공간에서 시작하며 선택한 모든 폴더에서 일반적인 수정은 바로 할 수 있습니다.",
   "workspace.search": "작업 공간 검색",
 } satisfies Dictionary;

@@ -1,12 +1,15 @@
 export const en = {
   "approval.always": "Always allow",
-  "approval.askHint": "Ask before running commands or editing files",
-  "approval.autoHint": "Let AI review actions instead of asking you",
+  "approval.askHint":
+    "You approve project scripts and edits outside workspaces.",
+  "approval.autoHint":
+    "AI reviews project scripts and edits outside workspaces.",
   "approval.collapse": "Collapse approval",
   "approval.current": "Permissions: {level}",
   "approval.enable": "Enable full access?",
   "approval.expand": "Expand approval",
-  "approval.fullHint": "Run commands and edit files without asking",
+  "approval.fullHint":
+    "Run scripts and edit files outside workspaces without approval.",
   "approval.heading": "Permissions · this chat",
   "approval.later": "Not now",
   "approval.main": "Main agent",
@@ -30,7 +33,7 @@ export const en = {
   "approval.update": "Update the daemon to use Auto-review",
   "approval.useFull": "Use full access",
   "approval.warning":
-    "When enabled, the agent skips confirmations for subsequent actions and may run commands, access the network, or modify workspace files. You can switch back to Ask for approval at any time.",
+    "The agent can run commands, access the network and change files even outside your workspaces without asking. System permissions and Shell restrictions still apply. You can switch back to Ask for approval at any time.",
 
   "client.already": "Command is already pending",
   "client.approvalSync": "Approvals are not synchronized",
@@ -1289,6 +1292,8 @@ export const en = {
   "workspace.opening": "Opening…",
   "workspace.primary": "Primary",
   "workspace.remove": "Remove {name}",
+  "workspace.scope":
+    "This account can read ordinary files across the device. The primary workspace sets the starting directory. Ordinary edits are allowed in all selected folders.",
   "workspace.search": "Search workspaces",
 } as const;
 

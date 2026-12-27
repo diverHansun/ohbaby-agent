@@ -253,6 +253,9 @@ export function PermissionPolicyControl(props: {
           <div className="ohb-permission-menu-heading" aria-hidden="true">
             {t("approval.heading")}
           </div>
+          <div className="ohb-permission-menu-heading">
+            {t("workspace.scope")}
+          </div>
           {PERMISSION_LEVELS.map((option) => {
             const active = option.level === props.level;
             const unsupported =

@@ -38,7 +38,7 @@ export function createGlobTool(options: FileReadOptions = {}): Tool {
           path: {
             ...FILE_PATH_SCHEMA,
             description:
-              "Search directory (default: workspace root; absolute, ~/, or relative; external may ask approval).",
+              "Search directory (defaults to the working directory). Use an absolute, ~/, or relative path (on the same device).",
           },
           pattern: {
             description: "Relative ripgrep glob (no leading / or ..).",

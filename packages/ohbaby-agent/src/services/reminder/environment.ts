@@ -123,6 +123,9 @@ function remoteWriteLines(
   ];
 }
 
+const workspaceScope =
+  "Use paths on the selected device. Ordinary reads can go beyond the workspace. Selected workspaces allow ordinary edits. Outside writes, sensitive access and running scripts follow the current permission level.";
+
 export function createEnvironmentReminderProvider(
   readWorkspaces?: (
     sessionId: string,
@@ -150,7 +153,12 @@ export function createEnvironmentReminderProvider(
               ? "Turn default workspace: " + primary.id
               : "No default workspace is available for this turn.",
           ...roots.map(({ id, root }) => "- " + id + " " + root),
-          "Use the workspace ID for another directory. Stay within the chosen root or this session’s scratch directory.",
+          ...(!disconnected
+            ? [
+                "Relative paths start at the turn default. Specify a workspace ID to change the starting directory for one call.",
+                workspaceScope,
+              ]
+            : []),
           "Platform: " + (platform ?? "unknown"),
           "Shell: " +
             (shellPath === null ? "unavailable" : (shellPath ?? "unknown")),
@@ -212,6 +220,7 @@ export function createEnvironmentReminderProvider(
               info.cwd,
               same && !selected?.length ? undefined : selected,
             )),
+        workspaceScope,
         `Platform: ${sanitizeReminderLine(info.platform)}`,
         ...(!context.isSubagent && info.osVersion
           ? [`OS version: ${sanitizeReminderLine(info.osVersion)}`]

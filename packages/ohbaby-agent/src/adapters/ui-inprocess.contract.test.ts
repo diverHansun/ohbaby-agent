@@ -9754,10 +9754,11 @@ describe("createInProcessUiBackendClient", () => {
       const confirmation = events.find(
         (event) =>
           event.type === "interaction.requested" &&
-          event.request.prompt === "Enable full access for this chat?",
+          event.request.prompt?.startsWith("Enable full access for this chat?"),
       );
       if (confirmation?.type !== "interaction.requested")
         throw new Error("Waiting for confirmation");
+      expect(confirmation.request.prompt).toContain("outside workspaces");
       return confirmation.request;
     });
     await client.respondInteraction(confirm.interactionId, {

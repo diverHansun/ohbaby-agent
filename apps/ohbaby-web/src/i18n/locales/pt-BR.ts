@@ -2,13 +2,16 @@ import type { Dictionary } from "./en.js";
 
 export const ptBR = {
   "approval.always": "Permitir nesta sessão",
-  "approval.askHint": "Perguntar antes de executar comandos ou editar arquivos",
-  "approval.autoHint": "Deixar a IA revisar ações em vez de perguntar a você",
+  "approval.askHint":
+    "Você aprova scripts do projeto e alterações fora dos espaços de trabalho.",
+  "approval.autoHint":
+    "A IA revisa scripts do projeto e alterações fora dos espaços de trabalho.",
   "approval.collapse": "Recolher solicitação",
   "approval.current": "Permissões: {level}",
   "approval.enable": "Ativar o acesso total?",
   "approval.expand": "Expandir solicitação",
-  "approval.fullHint": "Executar comandos e editar arquivos sem perguntar",
+  "approval.fullHint":
+    "Permitir scripts e alterações fora dos espaços de trabalho sem perguntar.",
   "approval.heading": "Permissões desta conversa",
   "approval.later": "Agora não",
   "approval.main": "Agent principal",
@@ -32,7 +35,7 @@ export const ptBR = {
   "approval.update": "Atualize o serviço para usar a revisão automática",
   "approval.useFull": "Usar acesso total",
   "approval.warning":
-    "Com o acesso ativado, o Agent poderá executar comandos, acessar a rede ou modificar arquivos do espaço de trabalho sem pedir confirmação nas próximas ações. Você pode voltar a “Pedir aprovação” a qualquer momento.",
+    "O agente pode executar comandos, acessar a rede e alterar arquivos até fora dos espaços de trabalho sem perguntar. As permissões do sistema e as restrições do Shell continuam valendo. Você pode voltar à aprovação manual a qualquer momento.",
 
   "client.already": "O comando já está pendente",
   "client.approvalSync": "As aprovações não estão sincronizadas",
@@ -1338,5 +1341,7 @@ export const ptBR = {
   "workspace.opening": "Abrindo…",
   "workspace.primary": "Principal",
   "workspace.remove": "Remover {name}",
+  "workspace.scope":
+    "A conta pode ler os arquivos comuns aos quais tem acesso no dispositivo. O espaço de trabalho principal define a pasta inicial. Alterações comuns são permitidas em todas as pastas selecionadas.",
   "workspace.search": "Buscar espaços de trabalho",
 } satisfies Dictionary;

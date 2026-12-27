@@ -3,14 +3,15 @@ import type { Dictionary } from "./en.js";
 export const de = {
   "approval.always": "Für diese Sitzung erlauben",
   "approval.askHint":
-    "Vor dem Ausführen von Befehlen oder Bearbeiten von Dateien fragen",
-  "approval.autoHint": "KI prüft Aktionen, ohne nachzufragen",
+    "Sie genehmigen Projektskripte und Änderungen außerhalb der Arbeitsbereiche.",
+  "approval.autoHint":
+    "Die KI prüft Projektskripte und Änderungen außerhalb der Arbeitsbereiche.",
   "approval.collapse": "Anfrage zuklappen",
   "approval.current": "Berechtigungen: {level}",
   "approval.enable": "Vollzugriff aktivieren?",
   "approval.expand": "Anfrage aufklappen",
   "approval.fullHint":
-    "Befehle ausführen und Dateien bearbeiten, ohne zu fragen",
+    "Skripte und Änderungen außerhalb der Arbeitsbereiche ohne Rückfrage zulassen.",
   "approval.heading": "Berechtigungen für diesen Chat",
   "approval.later": "Jetzt nicht",
   "approval.main": "Haupt-Agent",
@@ -35,7 +36,7 @@ export const de = {
     "Für die automatische Prüfung den Hintergrunddienst aktualisieren",
   "approval.useFull": "Vollzugriff verwenden",
   "approval.warning":
-    "Der Agent kann dann ohne weitere Bestätigung Befehle ausführen, auf das Netzwerk zugreifen oder Dateien im Arbeitsbereich ändern. Du kannst jederzeit zu „Genehmigung anfordern“ zurückkehren.",
+    "Der Agent kann ohne Rückfrage Befehle ausführen, das Netzwerk nutzen und auch Dateien außerhalb der Arbeitsbereiche ändern. Systemrechte und Shell-Beschränkungen gelten weiterhin. Sie können jederzeit wieder zur manuellen Genehmigung wechseln.",
 
   "client.already": "Befehl steht bereits aus",
   "client.approvalSync": "Genehmigungen sind nicht synchronisiert",
@@ -1374,5 +1375,7 @@ export const de = {
   "workspace.opening": "Wird geöffnet…",
   "workspace.primary": "Primär",
   "workspace.remove": "{name} entfernen",
+  "workspace.scope":
+    "Dieses Konto darf auf dem ganzen Gerät gewöhnliche Dateien mit Leserecht lesen. Der Hauptarbeitsbereich ist der Startordner. In allen ausgewählten Ordnern sind normale Änderungen direkt erlaubt.",
   "workspace.search": "Arbeitsbereiche durchsuchen",
 } satisfies Dictionary;

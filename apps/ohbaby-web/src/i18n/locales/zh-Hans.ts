@@ -2,13 +2,13 @@ import type { Dictionary } from "./en.js";
 
 export const zhHans = {
   "approval.always": "本次会话内始终允许",
-  "approval.askHint": "运行命令或编辑文件前先询问",
-  "approval.autoHint": "由 AI 审核操作，无需逐次询问你",
+  "approval.askHint": "运行项目脚本、修改工作区外的文件前，由你审批。",
+  "approval.autoHint": "项目脚本和工作区外的修改由 AI 审核。",
   "approval.collapse": "收起审批",
   "approval.current": "权限：{level}",
   "approval.enable": "启用完全访问？",
   "approval.expand": "展开审批",
-  "approval.fullHint": "无需询问即可运行命令和编辑文件",
+  "approval.fullHint": "无需审批即可运行脚本、修改工作区外的文件。",
   "approval.heading": "当前对话权限",
   "approval.later": "暂不启用",
   "approval.main": "主 Agent",
@@ -31,7 +31,7 @@ export const zhHans = {
   "approval.update": "更新后台服务后即可使用自动审核",
   "approval.useFull": "使用完全访问",
   "approval.warning":
-    "启用后，Agent 执行后续操作将不再请求确认，可以运行命令、访问网络或修改工作区文件。你可以随时切回「请求审批」。",
+    "Agent 可以直接运行命令、访问网络，还能修改工作区外的文件。系统权限和 Shell 硬限制仍然生效。你可以随时切回「请求审批」。",
 
   "client.already": "命令已在等待处理",
   "client.approvalSync": "审批状态未同步",
@@ -1218,5 +1218,7 @@ export const zhHans = {
   "workspace.opening": "正在打开…",
   "workspace.primary": "主工作区",
   "workspace.remove": "移除 {name}",
+  "workspace.scope":
+    "Agent 可以读取该账号在这台设备上有权查看的普通文件。主工作区是默认起点，所有选中目录内的普通修改都可直接进行。",
   "workspace.search": "搜索工作区",
 } satisfies Dictionary;

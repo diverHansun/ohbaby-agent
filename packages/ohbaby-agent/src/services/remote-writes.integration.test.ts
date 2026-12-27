@@ -145,7 +145,13 @@ it.each(["SSH", "generic"])(
         workspace: "w1",
       });
       for (const viewer of ["parent", "sibling", "child"]) {
-        expect(await reminder(viewer)).not.toContain(row.id);
+        const text = await reminder(viewer);
+        expect(text).not.toContain(row.id);
+        expect(text).toContain("Ordinary reads can go beyond the workspace");
+        expect(text).toContain(
+          "running scripts follow the current permission level",
+        );
+        expect(text).not.toContain("Stay within the chosen root");
       }
       await expect(
         verifyRemoteWrite(child, env, input.filePath, row.id),
