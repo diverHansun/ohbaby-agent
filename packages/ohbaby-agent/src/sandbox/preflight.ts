@@ -9,7 +9,7 @@ import {
   analyzeShellCommand,
   type ShellCommandAnalysis,
 } from "../shell/index.js";
-import { resolveAnalyzedPath } from "../shell/preflight.js";
+import { physicalShellPath, resolveAnalyzedPath } from "../shell/preflight.js";
 import { isSessionSystemPath } from "./trusted-roots.js";
 import { classifySandboxPath, containsOrEqualPath } from "./boundary.js";
 import {
@@ -353,13 +353,22 @@ export async function preflightSandboxShellAnalysis(
 
     overallDanger = maxDanger(overallDanger, command.danger);
     for (const fact of facts) {
-      const resolvedPath = resolveAnalyzedPath(
+      const logical = resolveAnalyzedPath(
         fact.cwd ? { ...command, cwd: fact.cwd } : command,
         fact.original,
         input.workdir,
         input.shellAnalysis.shellKind,
         files.paths,
       );
+      const resolvedPath =
+        logical && (fact.redirect || fact.original !== command.cdTarget)
+          ? await physicalShellPath(
+              files,
+              fact.cwd ?? cwd ?? input.workdir,
+              fact.original,
+              logical,
+            )
+          : logical;
       if (!resolvedPath) {
         reasons.add("Unresolved operation target");
         continue;

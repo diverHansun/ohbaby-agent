@@ -253,10 +253,11 @@ function isSimpleShellSyntax(node: Node): boolean {
         if (!child) return false;
         switch (node.fieldNameForChild(i)) {
           case "body":
-          case "name":
             return true;
+          case "name":
+            return !/\/\.\.(?:\/|['"]?$)/u.test(child.text);
           case "argument":
-            // Path preflight normalizes before resolving symlinks. A parent segment after another component can name a different file.
+            // Internal parent segments can depend on intermediate symlinks.
             if (/\/\.\.(?:\/|['"]?$)/u.test(child.text)) return false;
             // The POSIX shell can expand words even when the Bash grammar calls them literal.
             return (

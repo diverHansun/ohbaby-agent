@@ -20,7 +20,10 @@ import {
   createPermissionState,
   PermissionEvent,
 } from "../../../packages/ohbaby-agent/src/permission/index.js";
-import type { PermissionInfo } from "../../../packages/ohbaby-agent/src/permission/index.js";
+import type {
+  PermissionAskInput,
+  PermissionInfo,
+} from "../../../packages/ohbaby-agent/src/permission/index.js";
 import { createBashFixture as createBashTool } from "../../../packages/ohbaby-agent/src/execution/process.test-utils.js";
 import { type SpawnCommand } from "../../../packages/ohbaby-agent/src/execution/process.test-utils.js";
 import { installSystemProxy } from "../../../packages/ohbaby-agent/src/utils/network-proxy/index.js";
@@ -425,8 +428,8 @@ function joint(
   review = vi.fn((_input: { summary: string }) => Promise.resolve(false)),
 ) {
   const spawn = vi.fn(successfulSpawn());
-  const ask = vi.fn<() => Promise<"once" | "reject">>(() =>
-    Promise.resolve("reject"),
+  const ask = vi.fn<(input: PermissionAskInput) => Promise<"once" | "reject">>(
+    () => Promise.resolve("reject"),
   );
   const bus = createBus();
   const state = createPermissionState({ bus });
@@ -657,3 +660,69 @@ it("T07 T11 a resolved default push needs no reviewer, while a temporary remote 
   expect(f.review).toHaveBeenCalledTimes(1);
   expect(f.spawn).toHaveBeenCalledTimes(1);
 });
+
+it
+  .skipIf(process.platform === "win32")
+  .each(["default", "auto-review"] as const)(
+  "S3 resolves parent segments from the physical directory for %s",
+  async (level) => {
+    const f = joint(level);
+    const link = path.join(workspace, "link"),
+      parent = path.dirname(workspace);
+    await fs.writeFile(path.join(workspace, "task.sh"), "# decoy");
+    const summaries = (): string[] =>
+      level === "default"
+        ? f.ask.mock.calls.map(([input]) => String(input.metadata?.summary))
+        : f.review.mock.calls.map(([input]) => input.summary);
+    let calls = 0;
+    for (const name of ["x", "y"]) {
+      const dir = path.join(parent, name);
+      await fs.mkdir(path.join(dir, "sub"), { recursive: true });
+      await fs.writeFile(path.join(dir, "task.sh"), "# fixture");
+      await fs.symlink(path.join(dir, "sub"), link);
+      for (const [command, target] of [
+        ["./link/../task.sh", "task.sh"],
+        ["cd link && pwd > ../report", "report"],
+      ]) {
+        const result = await f.run(command);
+        expect(result.status, command).toBe("rejected");
+        expect(summaries()).toHaveLength(++calls);
+        expect(summaries().at(-1)).toContain(path.join(dir, target));
+        if (level === "default" && target === "task.sh")
+          expect(f.ask.mock.calls.at(-1)?.[0].grantKey).toBeUndefined();
+        expect(f.spawn).not.toHaveBeenCalled();
+      }
+      await fs.unlink(link);
+    }
+    expect((await f.run("ls ../x")).status).toBe("success");
+    expect((await f.run("cd ../x && ls")).status).toBe("success");
+    expect(summaries()).toHaveLength(4);
+    expect(f.spawn).toHaveBeenCalledTimes(2);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "S3 rechecks the physical redirect when a cd link moves during approval",
+  async () => {
+    const f = joint("auto-review");
+    const link = path.join(workspace, "link");
+    const targets = ["first", "second"].map((name) =>
+      path.join(path.dirname(workspace), name),
+    );
+    for (const dir of targets)
+      await fs.mkdir(path.join(dir, "sub"), { recursive: true });
+    await fs.symlink(path.join(targets[0], "sub"), link);
+    f.review.mockImplementationOnce(async () => {
+      await fs.unlink(link);
+      await fs.symlink(path.join(targets[1], "sub"), link);
+      return true;
+    });
+    expect((await f.run("cd link && pwd > ../report")).status).toBe("rejected");
+    expect(f.review).toHaveBeenCalledTimes(2);
+    for (const [i, dir] of targets.entries())
+      expect(f.review.mock.calls[i][0].summary).toContain(
+        path.join(dir, "report"),
+      );
+    expect(f.spawn).not.toHaveBeenCalled();
+  },
+);

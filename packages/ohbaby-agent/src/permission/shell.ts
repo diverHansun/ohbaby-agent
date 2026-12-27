@@ -11,6 +11,7 @@ import {
 } from "../utils/path-canonicalize.js";
 import type { ShellCommandAnalysis } from "../shell/analysis/types.js";
 import {
+  physicalShellPath,
   resolveAnalyzedPath,
   ShellPreflightError,
   type ShellKind,
@@ -128,9 +129,20 @@ export async function preflightShellCommand(
         analysis.shellKind,
         rules,
       );
-      return candidate === undefined
-        ? undefined
-        : (input.files ?? localPathQueries).targetPath(candidate);
+      if (!candidate) return;
+      const files = input.files ?? localPathQueries;
+      const cwd = resolveAnalyzedPath(
+        command,
+        ".",
+        input.cwd,
+        analysis.shellKind,
+        rules,
+      );
+      const path =
+        target === command.cdTarget
+          ? candidate
+          : await physicalShellPath(files, cwd ?? input.cwd, target, candidate);
+      return files.targetPath(path);
     };
     // Only execution facts consume a downloaded file, never its output/path argument.
     if (command.executedScript) {

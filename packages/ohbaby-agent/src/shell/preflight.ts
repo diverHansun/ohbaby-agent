@@ -77,4 +77,25 @@ export function resolveAnalyzedPath(
     paths,
   });
 }
+/** POSIX file operations traverse links before "..". cd itself keeps its
+ * logical directory. Leave ordinary paths on the normal target lookup. */
+export async function physicalShellPath(
+  files: Pick<PathQueries, "paths" | "targetPath">,
+  cwd: string,
+  target: string,
+  resolved: string,
+): Promise<string> {
+  if (files.paths.platform !== "posix" || !/(?:^|\/)\.\.(?:\/|$)/u.test(target))
+    return resolved;
+  let dir = target.startsWith("/") ? "/" : cwd;
+  for (const part of target.split("/")) {
+    if (!part || part === ".") continue;
+    if (part !== "..") {
+      dir = path.posix.join(dir, part);
+      continue;
+    }
+    dir = path.posix.dirname(await files.targetPath(dir));
+  }
+  return dir;
+}
 export { preflightShellCommand } from "../permission/shell.js";
