@@ -32,7 +32,7 @@ export const zhHant = {
   "approval.update": "更新背景服務後即可使用自動審核",
   "approval.useFull": "使用完整存取",
   "approval.warning":
-    "Agent 可直接執行命令、存取網路，還能修改工作區外的檔案。系統權限和 Shell 強制限制仍然有效。你可以隨時切回「請求核准」。",
+    "Agent 可直接執行命令、存取網路，還能修改工作區外的檔案。系統權限和 Shell 強制限制仍然有效。你可以隨時切回「要求核准」。",
 
   "client.already": "命令已在等待處理",
   "client.approvalSync": "核准狀態未同步",

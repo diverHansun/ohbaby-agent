@@ -6,7 +6,7 @@ import {
   activityKinds,
   type ActivityGroup,
 } from "./activity-groups.js";
-import { toolIcon, toolLimits } from "./tool-card.js";
+import { shellCleanupUnknown, toolIcon, toolLimits } from "./tool-card.js";
 
 /**
  * The one line a group of tool calls folds to: what is done, by kind. It never
@@ -27,6 +27,11 @@ export function ActivityGroupTitle(props: {
         group.finished.map((tool) => tool.result),
         t,
       );
+  const cleanupUnknown =
+    !props.open &&
+    group.finished.some(({ call, result }) =>
+      shellCleanupUnknown(call?.name, result, call?.execution),
+    );
   // The icon goes with the words after it: the first kind of call.
   const Icon = toolIcon(group.finished[0].call?.name ?? "");
   return (
@@ -60,6 +65,12 @@ export function ActivityGroupTitle(props: {
           )}
           {limits ? (
             <span className="ohb-activity-kind"> · {limits}</span>
+          ) : null}
+          {cleanupUnknown ? (
+            <span className="ohb-activity-kind ohb-activity-failed">
+              {" "}
+              · {t("panel.tasks.cleanupUnknown")}
+            </span>
           ) : null}
         </span>
         <ChevronRight

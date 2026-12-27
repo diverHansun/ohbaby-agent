@@ -195,6 +195,19 @@ export function OrphanToolResultCard(props: {
   );
 }
 
+export function shellCleanupUnknown(
+  name: string | undefined,
+  result?: UiToolResult,
+  execution?: UiToolExecution,
+): boolean {
+  const shell = result?.details?.kind === "bash" ? result.details : undefined;
+  return (
+    (shell !== undefined || name === "bash") &&
+    (shell?.cleanup ?? result?.execution?.cleanup ?? execution?.cleanup) ===
+      "unconfirmed"
+  );
+}
+
 export function toolLimits(
   results: readonly (UiToolResult | undefined)[],
   t: ReturnType<typeof useI18n>["t"],
@@ -275,7 +288,7 @@ function ToolPanel(props: {
         </div>
       ) : null}
       {limits ? <div className="ohb-tool-limits">{limits}</div> : null}
-      {cleanup === "unconfirmed" && (shell || props.name === "bash") ? (
+      {shellCleanupUnknown(props.name, result, props.execution) ? (
         <div className="ohb-tool-denied">{t("panel.tasks.cleanupUnknown")}</div>
       ) : null}
       {props.open && (props.input !== undefined || result !== undefined) ? (

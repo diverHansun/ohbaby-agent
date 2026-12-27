@@ -412,3 +412,34 @@ it("keeps a trusted SSH reason on the saved card once its action is gone", () =>
     result.result.error,
   );
 });
+
+it("keeps unconfirmed cleanup visible even when the grouped command exited successfully", () => {
+  show([
+    prompt,
+    step("1", [
+      tool("a", "bash")[0],
+      {
+        type: "tool-result",
+        result: {
+          callId: "a",
+          output: "ok",
+          details: {
+            kind: "bash",
+            status: "completed",
+            exitCode: 0,
+            cleanup: "unconfirmed",
+          },
+        },
+      },
+      ...tool("b"),
+    ]),
+  ]);
+  const [title] = titles();
+  expect(title.textContent).toContain("may still be running");
+  expect(title.textContent).not.toContain("failed");
+  click(title);
+  expect(title.textContent).not.toContain("may still be running");
+  expect(container.querySelector(".ohb-tool-denied")?.textContent).toContain(
+    "may still be running",
+  );
+});
