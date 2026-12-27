@@ -364,6 +364,8 @@ export const ja = {
   "conversation.cutoff": "回答が途中で切れました",
   "conversation.cutoffText": "回答が途中で切れ、表示できるテキストがありません",
   "conversation.cutoffTools": "回答が途中で切れ、ツールは実行されませんでした",
+  "conversation.partialScan": "スキャン未完了",
+  "conversation.outputTruncated": "出力は一部のみ表示",
   "conversation.denied": "自動審査でこの操作が拒否されました",
   "conversation.edit": "メッセージを編集",
   "conversation.ended": "終了",

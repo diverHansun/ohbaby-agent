@@ -359,6 +359,8 @@ export const ko = {
   "conversation.cutoff": "답변이 잘렸습니다",
   "conversation.cutoffText": "답변이 잘려 표시할 텍스트가 없습니다",
   "conversation.cutoffTools": "답변이 잘려 도구 호출을 실행하지 않았습니다",
+  "conversation.partialScan": "일부만 검색됨",
+  "conversation.outputTruncated": "출력 일부 생략됨",
   "conversation.denied": "자동 검토에서 이 작업을 거부했습니다",
   "conversation.edit": "메시지 편집",
   "conversation.ended": "종료됨",

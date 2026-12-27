@@ -139,7 +139,7 @@ export function ToolCard(props: {
       }}
       placement={props.placement}
       open={open}
-      output={props.result === undefined ? undefined : resultBody(props.result)}
+      result={props.result}
       summary={toolSummary(props.call.input)}
       name={props.call.name}
       title={
@@ -186,7 +186,7 @@ export function OrphanToolResultCard(props: {
       }}
       placement={props.placement}
       open={open}
-      output={resultBody(props.result)}
+      result={props.result}
       summary={t("conversation.result")}
       name=""
       title={t("conversation.toolResult")}
@@ -202,7 +202,7 @@ function ToolPanel(props: {
   readonly input?: string;
   readonly onToggle: () => void;
   readonly open: boolean;
-  readonly output?: string;
+  readonly result?: UiToolResult;
   readonly placement?: ToolCardPlacement;
   readonly summary: string;
   /** The tool's own name, for its icon and for anyone who needs it. */
@@ -210,6 +210,24 @@ function ToolPanel(props: {
   readonly title: string;
 }): ReactElement {
   const { t } = useI18n();
+  const { result } = props;
+  const details = result?.details;
+  const limits = [
+    details?.kind === "search" &&
+      details.scanComplete === false &&
+      t("conversation.partialScan"),
+    ((details?.kind === "search" && details.displayLimited) ||
+      (details?.kind === "read" && details.hasMore)) &&
+      t("conversation.outputTruncated"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const reason =
+    props.execution?.review?.status === "denied"
+      ? (props.execution.review.reason ?? t("conversation.denied"))
+      : result?.hasErrorSummary && !result.sshCode
+        ? result.error?.split("\n", 1)[0]
+        : undefined;
   const Icon = props.abnormal ? TriangleAlert : toolIcon(props.name);
   return (
     <div
@@ -238,14 +256,13 @@ function ToolPanel(props: {
           size={14}
         />
       </button>
-      {/* Auto-review stays silent while reviewing; only a denial earns a line. */}
-      {!props.open && props.execution?.review?.status === "denied" ? (
-        <div className="ohb-tool-denied" title={props.execution.review.reason}>
-          {props.execution.review.reason ?? t("conversation.denied")}
+      {!props.open && reason ? (
+        <div className="ohb-tool-denied" title={reason}>
+          {reason}
         </div>
       ) : null}
-      {props.open &&
-      (props.input !== undefined || props.output !== undefined) ? (
+      {limits ? <div className="ohb-tool-limits">{limits}</div> : null}
+      {props.open && (props.input !== undefined || result !== undefined) ? (
         <div className="ohb-tool-details">
           {props.execution ? (
             <section>
@@ -259,10 +276,10 @@ function ToolPanel(props: {
               <pre>{props.input}</pre>
             </section>
           ) : null}
-          {props.output !== undefined ? (
+          {result !== undefined ? (
             <section className="ohb-tool-output">
               <span>Output</span>
-              <pre>{props.output}</pre>
+              <pre>{resultBody(result)}</pre>
             </section>
           ) : null}
         </div>

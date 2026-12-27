@@ -6,7 +6,7 @@ import {
   wrapAnsi,
 } from "../../../render/wrap.js";
 import type { Theme } from "../../../theme/index.js";
-import { renderToolLabelParts } from "./tool-part.js";
+import { renderToolLabelParts, toolError } from "./tool-part.js";
 
 export interface ToolDisplayLine {
   readonly text: string;
@@ -62,7 +62,8 @@ export function renderToolDisplay(
       rows.push({ text: `${indent}${line}`, color, dimColor });
   };
   const execution = result?.execution ?? call.execution;
-  if (result?.error) body(`failed: ${result.error}`, theme.tool.failed);
+  const error = result && toolError(result, expanded);
+  if (error) body(`failed: ${error}`, theme.tool.failed);
   else if (label.error)
     body(
       label.error,

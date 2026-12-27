@@ -6,12 +6,23 @@ export interface ToolLabelParts {
   readonly summary: string;
 }
 
+export function toolError(
+  result: UiToolResult,
+  expanded = false,
+): string | undefined {
+  return !expanded && result.hasErrorSummary
+    ? result.error?.split("\n", 1)[0]
+    : result.error;
+}
+
 export function renderToolPart(part: UiMessagePart): string {
   switch (part.type) {
     case "tool-call":
       return renderToolLabel(part.call);
     case "tool-result":
-      return part.result.error ? `Error ${formatBody(part.result.error)}` : "";
+      return part.result.error
+        ? `Error ${formatBody(toolError(part.result) ?? "")}`
+        : "";
     case "text":
     case "reasoning":
       return part.text;
@@ -37,7 +48,7 @@ export function renderToolLabelParts(
   const summary = formatPrimaryInput(call);
   const execution = result?.execution ?? call.execution;
   const error = result?.error
-    ? `failed: ${formatBody(result.error)}`
+    ? `failed: ${formatBody(toolError(result) ?? "")}`
     : call.status === "failed"
       ? "failed"
       : execution?.phase === "awaiting-approval"

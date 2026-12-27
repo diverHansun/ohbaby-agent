@@ -591,3 +591,46 @@ it("shows saved orphan result output instead of silently hiding older records", 
     text: "SAVED-ORPHAN-BODY",
   });
 });
+
+it.each([true, false])(
+  "folds only a trusted error line and preserves the receipt (paired %s)",
+  (paired) => {
+    const theme = createTheme("dark", 3);
+    const result = {
+      callId: "c",
+      output: "Write r1 unconfirmed. Do not replay.",
+      error: "Access was denied.\nWorkspace w1 · Write · EACCES",
+    };
+    const draw = (marked: boolean, expanded: boolean): string => {
+      const message = assistantMessage([
+        ...(paired
+          ? [
+              {
+                type: "tool-call" as const,
+                call: {
+                  id: "c",
+                  name: "write",
+                  input: { file_path: "out" },
+                  status: "failed" as const,
+                },
+              },
+            ]
+          : []),
+        {
+          type: "tool-result",
+          result: {
+            ...result,
+            ...(marked ? { hasErrorSummary: true as const } : {}),
+          },
+        },
+      ]);
+      return renderMessageParts(message, 64, theme, undefined, expanded)[0]
+        .text;
+    };
+    expect(draw(true, false)).toContain("Access was denied.");
+    expect(draw(true, false)).not.toContain("EACCES");
+    expect(draw(true, true)).toContain("EACCES");
+    expect(draw(true, true)).toContain("Do not replay.");
+    expect(draw(false, false)).toContain("EACCES");
+  },
+);

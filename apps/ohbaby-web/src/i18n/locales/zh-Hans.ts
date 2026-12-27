@@ -343,6 +343,8 @@ export const zhHans = {
   "conversation.cutoff": "回答被截断",
   "conversation.cutoffText": "回答被截断，没有可见文本",
   "conversation.cutoffTools": "回答被截断，工具调用未执行",
+  "conversation.partialScan": "扫描未完成",
+  "conversation.outputTruncated": "输出已截断",
   "conversation.denied": "自动审核拒绝了此操作",
   "conversation.edit": "编辑消息",
   "conversation.ended": "已结束",

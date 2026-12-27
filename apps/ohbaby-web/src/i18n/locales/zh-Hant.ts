@@ -344,6 +344,8 @@ export const zhHant = {
   "conversation.cutoff": "回答遭截斷",
   "conversation.cutoffText": "回答遭截斷，沒有可見文字",
   "conversation.cutoffTools": "回答遭截斷，未執行工具呼叫",
+  "conversation.partialScan": "掃描未完成",
+  "conversation.outputTruncated": "輸出已截斷",
   "conversation.denied": "自動審核已拒絕此操作",
   "conversation.edit": "編輯訊息",
   "conversation.ended": "已結束",

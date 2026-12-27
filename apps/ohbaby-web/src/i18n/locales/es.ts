@@ -375,6 +375,8 @@ export const es = {
   "conversation.cutoffText": "respuesta truncada, sin texto visible",
   "conversation.cutoffTools":
     "respuesta truncada, no se ejecutaron las herramientas",
+  "conversation.partialScan": "Búsqueda incompleta",
+  "conversation.outputTruncated": "Salida truncada",
   "conversation.denied": "La revisión automática rechazó esta acción",
   "conversation.edit": "Editar mensaje",
   "conversation.ended": "finalizado",

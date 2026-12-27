@@ -379,6 +379,8 @@ export const de = {
   "conversation.cutoffText": "Antwort abgeschnitten, kein sichtbarer Text",
   "conversation.cutoffTools":
     "Antwort abgeschnitten, Werkzeuge nicht ausgeführt",
+  "conversation.partialScan": "Suche unvollständig",
+  "conversation.outputTruncated": "Ausgabe gekürzt",
   "conversation.denied": "Die automatische Prüfung hat diese Aktion abgelehnt",
   "conversation.edit": "Nachricht bearbeiten",
   "conversation.ended": "beendet",

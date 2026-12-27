@@ -353,6 +353,8 @@ export const en = {
   "conversation.cutoff": "response cut off",
   "conversation.cutoffText": "response cut off; no visible text",
   "conversation.cutoffTools": "response cut off; tool calls not executed",
+  "conversation.partialScan": "Partial scan",
+  "conversation.outputTruncated": "Output truncated",
   "conversation.denied": "Auto-review denied this action",
   "conversation.edit": "Edit message",
   "conversation.ended": "ended",

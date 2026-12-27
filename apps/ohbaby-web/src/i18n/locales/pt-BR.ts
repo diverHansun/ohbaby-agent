@@ -369,6 +369,8 @@ export const ptBR = {
   "conversation.cutoffText": "resposta truncada, sem texto visível",
   "conversation.cutoffTools":
     "resposta truncada, as ferramentas não foram executadas",
+  "conversation.partialScan": "Busca incompleta",
+  "conversation.outputTruncated": "Saída truncada",
   "conversation.denied": "A revisão automática recusou esta ação",
   "conversation.edit": "Editar mensagem",
   "conversation.ended": "finalizado",
