@@ -89,10 +89,14 @@ export interface ToolExecutionEnvironment extends ExecutionBoundary {
   };
   readonly disconnected?: AbortSignal;
   readonly outputRoot?: string;
+  /** Only direct Shell references may initialize the owning session’s remote scratch. */
+  prepareShellScratch?(paths: readonly string[]): Promise<void>;
   readonly commandEnv?: Readonly<Record<string, string | undefined>>;
   readonly platform?: string;
   retain?(): () => void | Promise<void>;
-  workspaces?(): readonly { fsId: string; path: string }[];
+  workspaces?(): readonly { fsId: string; path: string; grant?: string }[];
+  /** Identity only. Does not grant additional filesystem access. */
+  directoryGrants?(): readonly { path: string; grant: string }[];
   readonly searchScope?: import("../sandbox/search.js").SearchScope;
   readonly fs: WorkspaceFiles;
   readonly search: WorkspaceSearch;
@@ -265,8 +269,14 @@ export interface ProcessHandle {
 export interface WorkspaceProcess {
   /** Undefined for a host-selected shell, null when the target has no shell. */
   readonly shellPath?: string | null;
+  readonly executable?: (path: string) => Promise<boolean>;
+  readonly searchPath?: () => Promise<string | undefined>;
   readonly readGit?: import("../sandbox/git.js").GitReader;
-  spawn(input: PreparedCommand): ProcessHandle;
+  /** Only a consumed Shell approval may supply a one-call external starting directory. */
+  spawn(
+    input: PreparedCommand,
+    approval?: { readonly externalCwd?: string; check(): void },
+  ): ProcessHandle;
 }
 
 /** Issued by the host for a verified device and account. One lease per call. */

@@ -1,3 +1,6 @@
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { analyzeShellCommand } from "../shell/analysis/index.js";
 import { assert, describe, expect, it, vi } from "vitest";
 import { createBuiltinTools } from "../tools/builtin.js";
@@ -371,12 +374,15 @@ describe("permission evaluator", () => {
 async function bashPolicy(
   command: string,
   deletion = false,
+  kind: "bash" | "zsh" = "bash",
+  trustedRoots?: readonly string[],
 ): Promise<PolicyResult> {
   const store = createPermissionState({ bus: createBus() });
   const environment = createHostLocalEnvironment();
-  const shellAnalysis = await analyzeShellCommand(command, "bash");
+  const shellAnalysis = await analyzeShellCommand(command, kind);
   const shell = await preflightSandboxShellAnalysis({
     shellAnalysis,
+    trustedRoots,
     workdir: environment.workdir,
   });
   const facts = await inspectBoundary(
@@ -488,7 +494,11 @@ it.each([
 );
 
 it("allows manual approval to remember a curl output target with a cookie file", async () => {
-  const command = "curl -b auth.cookies -o report.txt https://example.test";
+  const command =
+    "/usr/bin/curl -b auth.cookies -o report.txt https://example.test";
+  expect(
+    (await bashPolicy(command.slice("/usr/bin/".length))).grantKey,
+  ).toBeUndefined();
   const policy = await bashPolicy(command);
   expect(policy.displayCommand).toBeUndefined();
   expect(policy.grantKey).toBeDefined();
@@ -543,11 +553,141 @@ it.each([
 ])("requires approval for cross-workspace task %s", async (command) => {
   expect((await bashPolicy(command)).decision.type).toBe("ask");
 });
-it("keeps normal repository task arguments but never remembers a deletion fact", async () => {
+it("requires approval for forwarded task arguments and never remembers a deletion fact", async () => {
   const command = "pnpm test -- --reporter=dot tests/example.test.ts";
-  expect((await bashPolicy(command)).decision.type).toBe("allow");
+  expect((await bashPolicy(command)).decision.type).toBe("ask");
   expect((await bashPolicy(command, true)).decision).toMatchObject({
     type: "ask",
     rememberable: false,
   });
 });
+it.each([
+  "ls -l",
+  "ls -la",
+  "df -h /",
+  "free -h",
+  "uname -a",
+  "whoami",
+  "hostname",
+  "uptime",
+  "cat a | wc -l",
+  "cd ../x && ls -la",
+  "ls 2>&1 | wc -l > count",
+  "cat a | head -n 5 | tail -n 2",
+  "cat <a | wc -l",
+  "wc -l <&0",
+])("S3 allows a fully described query: %s", async (command) => {
+  expect((await bashPolicy(command)).decision.type).toBe("allow");
+});
+it.each([
+  "ls -R",
+  "ls -lR src",
+  "grep -rl key .",
+  "rg --count key .",
+  "find .",
+  "cat *.txt",
+  "cat $FILE",
+  "hostname changed",
+  "PATH=./bin ls -la",
+  "env PATH=/tmp ls",
+  "source .profile && ls",
+  "alias ls=other && ls",
+  "ls() { echo test; }; ls",
+  "git status",
+  "git show HEAD:.env",
+  "ls > $OUT",
+])("S3 only asks once for uncertain scope: %s", async (command) => {
+  const policy = await bashPolicy(command);
+  expect(policy.decision).toMatchObject({ type: "ask", rememberable: false });
+  expect(policy.grantKey).toBeUndefined();
+});
+it("S3 keeps the last output in a single pipeline decision", async () => {
+  const policy = await bashPolicy("cat a | wc -l > ../count");
+  expect(policy.decision.type).toBe("ask");
+  expect(policy.summary).toContain("write ");
+  expect(policy.summary).toContain("count");
+});
+
+it("S3 does not trust relative search paths or empty PATH entries", async () => {
+  try {
+    for (const value of [".", "relative", ""]) {
+      vi.stubEnv("PATH", value);
+      expect((await bashPolicy("ls -la")).decision).toMatchObject({
+        type: "ask",
+        rememberable: false,
+      });
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it.skipIf(process.platform === "win32")(
+  "S3 checks explicit system paths without trusting project programs",
+  async () => {
+    expect((await bashPolicy("/bin/ls -l")).decision.type).toBe("allow");
+    expect((await bashPolicy("./ls -l")).decision.type).toBe("ask");
+    expect((await bashPolicy("/bin/ls .env")).decision).toMatchObject({
+      type: "ask",
+      rememberable: false,
+    });
+  },
+);
+
+it.each(["cp a =tool", "tee =tool", "ls =tool"])(
+  "S3 treats zsh command path expansion in %s as dynamic",
+  async (command) => {
+    const policy = await bashPolicy(command, false, "zsh");
+    expect(policy.decision).toMatchObject({ type: "ask", rememberable: false });
+    expect(policy.grantKey).toBeUndefined();
+  },
+);
+it.each([
+  "node task.js --output ../report",
+  "./task.sh --output-dir=../report",
+  "pnpm test -- --outputFile=../report",
+])("S3 identifies explicit outputs in %s", async (command) => {
+  const policy = await bashPolicy(command);
+  expect(policy.decision.type).toBe("ask");
+  expect(policy.summary).toMatch(/write .*report/u);
+});
+
+it("S3 considers only relevant inherited program overrides for simple queries", async () => {
+  try {
+    vi.stubEnv("ENVIRONMENT", "test");
+    vi.stubEnv("NODE_OPTIONS", "fixture");
+    expect((await bashPolicy("ls -l")).decision.type).toBe("allow");
+    vi.stubEnv("ENV", "fixture");
+    expect((await bashPolicy("ls -l")).decision).toMatchObject({
+      type: "ask",
+      rememberable: false,
+    });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it.skipIf(process.platform === "win32")(
+  "S3 does not mistake system queries under a broad workspace for project programs",
+  async () => {
+    const bin = await mkdtemp(join(tmpdir(), "query-bin-"));
+    try {
+      const check = (command: string): Promise<PolicyResult> =>
+        bashPolicy(command, false, "bash", ["/"]);
+      vi.stubEnv("PATH", "/usr/bin:/bin");
+      for (const command of ["ls -la", "df -h /"])
+        expect((await check(command)).decision, command).toEqual({
+          type: "allow",
+        });
+      await writeFile(join(bin, "ls"), "# fixture", { mode: 0o755 });
+      vi.stubEnv("PATH", bin + ":/usr/bin:/bin");
+      expect((await check("ls -la")).decision).toMatchObject({
+        type: "ask",
+        rememberable: false,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(bin, { recursive: true, force: true });
+    }
+  },
+);

@@ -1,15 +1,17 @@
 import { inspectGit, displayCommand, type GitTarget } from "./git.js";
 import { localFiles } from "../execution/local.js";
 import { gitGlobalPathArgs, normalizeGitArgs } from "../shell/git-args.js";
-import type { ShellOperationFact } from "./types.js";
+import { explicitToolName, systemQueryName } from "../shell/path-args.js";
+import { resolveProgram } from "./program.js";
+import type { ShellOperationFact, ShellProgram } from "./types.js";
 import { pathFor } from "../utils/path-canonicalize.js";
 import {
   analyzeShellCommand,
   type ShellCommandAnalysis,
 } from "../shell/index.js";
-import { resolveAnalyzedPath } from "../shell/preflight.js";
+import { physicalShellPath, resolveAnalyzedPath } from "../shell/preflight.js";
 import { isSessionSystemPath } from "./trusted-roots.js";
-import { classifySandboxPath } from "./boundary.js";
+import { classifySandboxPath, containsOrEqualPath } from "./boundary.js";
 import {
   classifyDenylistedPath,
   classifyResources,
@@ -106,8 +108,51 @@ export async function preflightSandboxShellAnalysis(
   const git: GitTarget[] = [];
   const operations: ShellOperationFact[] = [];
   const reasons = new Set(input.shellAnalysis.incompleteReasons);
+  const p = pathFor(files.paths);
+  const programs: ShellProgram[] = [];
+  const programRoots = [...trustedRoots, ...(input.programRoots ?? [])];
+  const inherited = files.id === "local" ? process.env.PATH : undefined;
+  const builtin = (name: string): boolean =>
+    ["pwd", "cd", "echo", "printf", "exit"].includes(name);
+  const search =
+    input.env?.PATH ??
+    inherited ??
+    (commands.some(
+      ({ tokens: [name] }) => name && !name.includes("/") && !builtin(name),
+    )
+      ? await input.searchPath?.()
+      : undefined);
+  const knownEnv =
+    files.id === "local" ? { ...process.env, ...input.env } : (input.env ?? {});
+  const runtimeOverride = [
+    "NODE_OPTIONS",
+    "PYTHONPATH",
+    "RUBYOPT",
+    "PERL5OPT",
+  ].some((key) => knownEnv[key] !== undefined);
+  const overridden =
+    Object.keys(knownEnv).some((key) => {
+      if (/^(?:(?:BASH_ENV|ENV|ZDOTDIR)$|BASH_FUNC_|LD_|DYLD_)/u.test(key))
+        return true;
+      return key === "CDPATH" && commands.some((c) => c.cdTarget);
+    }) ||
+    (runtimeOverride &&
+      commands.some(
+        (c) =>
+          !!c.interpreter ||
+          !!c.executedScript ||
+          ["npm", "pnpm", "yarn", "bun"].includes(c.root),
+      ));
+  if (
+    overridden ||
+    search?.split(p.delimiter).some((dir) => !p.isAbsolute(dir))
+  )
+    reasons.add("Shell program resolution is overridden.");
   let changed = false;
-  for (const command of commands) {
+  const combined = commands.some((c) =>
+    c.operations?.some((o) => o.operation !== "read"),
+  );
+  for (const [index, command] of commands.entries()) {
     const cwd = resolveAnalyzedPath(
       command,
       ".",
@@ -116,13 +161,114 @@ export async function preflightSandboxShellAnalysis(
       files.paths,
     );
     const facts = [...commandPathFacts(command)];
+    if (index === 0 && input.requestedCwd)
+      facts.unshift({
+        original: input.requestedCwd,
+        operation: "read",
+        cwd: input.workdir,
+      });
+    const manager = ["npm", "pnpm", "yarn", "bun"].includes(command.root);
+    const needsProgram =
+      manager || command.root === "git" || !!command.interpreter;
+    const token = command.tokens[0];
+    // A login shell can select a different command than the parent PATH.
+    // Keep the observed candidate for rechecks, never treat it as proof.
+    if (needsProgram && !token.includes("/"))
+      reasons.add(
+        "The login shell may select a different program. Approval applies only to this run.",
+      );
+    const inWorkspace = (file: string): boolean =>
+      programRoots.some((root) => containsOrEqualPath(root, file, files.paths));
+    const knownOverride =
+      !token.includes("/") &&
+      !builtin(token) &&
+      search?.split(p.delimiter).some(inWorkspace);
+    if (["source", "."].includes(token))
+      reasons.add("Shell loads a script into the current environment.");
+    if (input.env?.PATH !== undefined && !needsProgram && !token.includes("/"))
+      reasons.add("Explicit PATH overrides login program lookup.");
+    if (
+      cwd &&
+      !overridden &&
+      !command.hasDynamic &&
+      (needsProgram ||
+        knownOverride ||
+        // A PATH directory outside the workspace may be a symlink into it.
+        (!builtin(token) &&
+          !command.executedScript &&
+          (combined ||
+            (command.danger === "readonly" && !token.includes("/")))))
+    ) {
+      const program = await resolveProgram(
+        files,
+        index,
+        token,
+        cwd,
+        search,
+        input.executable,
+      );
+      if (program) {
+        programs.push(program);
+        const queryName = systemQueryName(token) ?? token;
+        if (
+          !needsProgram &&
+          (inWorkspace(program.candidate) || inWorkspace(program.path)) &&
+          (systemQueryName(program.candidate) !== queryName ||
+            systemQueryName(program.path) !== queryName)
+        ) {
+          facts.push({ operation: "execute", original: program.candidate });
+          reasons.add("Command name resolves to a workspace program.");
+        }
+        if (
+          classifyResources(resources, program.candidate, program.path).length
+        )
+          reasons.add("Sensitive executable path.");
+      } else if (
+        needsProgram ||
+        // A failed lookup can hide a later symlink into the workspace.
+        (program === undefined &&
+          (knownOverride ||
+            (files.paths.platform === "posix" &&
+              (files.id === "local" || !!input.searchPath))))
+      )
+        reasons.add("Program identity could not be confirmed.");
+    }
+
+    if (
+      ["rg", "find"].includes(command.root) ||
+      (command.root === "grep" &&
+        command.tokens
+          .slice(1)
+          .some((arg) => /^-[^-]*[rR]|^--recursive/u.test(arg))) ||
+      (command.root === "ls" &&
+        command.tokens
+          .slice(1)
+          .some((arg) => /^-[^-]*R|^--recursive/u.test(arg)))
+    )
+      reasons.add("Search or recursive scope may include sensitive files.");
     if (command.root === "git") {
+      const program = programs.find((p) => p.index === index);
+      // A project shim must not be executed even for discovery. An inline
+      // wrapper or assignment can change lookup before Git receives argv.
+      const trusted =
+        token.includes("/") &&
+        program &&
+        explicitToolName(program.candidate) === "git" &&
+        !/(?:^|\s)(?:PATH=|env\s|sudo\s)/u.test(command.source);
       const target = await inspectGit(
         command,
         cwd ?? input.workdir,
         files,
         input.readGit,
-        input.env,
+        Object.fromEntries(
+          Object.entries(knownEnv).filter(
+            (pair): pair is [string, string] =>
+              pair[1] !== undefined &&
+              /^(?:HOME$|XDG_CONFIG_HOME$|GIT_)/u.test(pair[0]) &&
+              pair[0] !== "GIT_TERMINAL_PROMPT",
+          ),
+        ),
+        trusted ? program.path : undefined,
       );
       git.push(target);
       const args = command.tokens.slice(1);
@@ -158,10 +304,39 @@ export async function preflightSandboxShellAnalysis(
           cwd: gitCwd,
           possibleRevision: true,
         });
+      if (target.hooks?.length && runtimeOverride)
+        reasons.add("Git hook runtime settings are overridden.");
+      for (const original of target.hooks ?? [])
+        facts.push({ original, operation: "execute" });
+      const readOnly = [
+        "status",
+        "log",
+        "diff",
+        "branch",
+        "show",
+        "ls-files",
+      ].includes(target.operation);
+      if (target.operation === "show") {
+        const spec = normalizeGitArgs(args)[1];
+        const match = spec && /^([\w./-]+):([^:]+)$/u.exec(spec);
+        if (
+          !match ||
+          !target.repository ||
+          match[2].startsWith("/") ||
+          /^\.{1,2}\//u.test(match[2])
+        )
+          reasons.add("Git object path cannot be verified.");
+        else
+          facts.push({
+            original: match[2],
+            cwd: target.repository,
+            operation: "read",
+          });
+      }
       if (target.repository)
         facts.push({
           original: target.repository,
-          operation: command.danger === "readonly" ? "read" : "write",
+          operation: readOnly ? "read" : "write",
         });
       for (const key of [
         "GIT_DIR",
@@ -173,7 +348,7 @@ export async function preflightSandboxShellAnalysis(
         if (original)
           facts.push({
             original,
-            operation: command.danger === "readonly" ? "read" : "write",
+            operation: readOnly ? "read" : "write",
             cwd: gitCwd,
           });
       }
@@ -186,13 +361,22 @@ export async function preflightSandboxShellAnalysis(
 
     overallDanger = maxDanger(overallDanger, command.danger);
     for (const fact of facts) {
-      const resolvedPath = resolveAnalyzedPath(
+      const logical = resolveAnalyzedPath(
         fact.cwd ? { ...command, cwd: fact.cwd } : command,
         fact.original,
         input.workdir,
         input.shellAnalysis.shellKind,
         files.paths,
       );
+      const resolvedPath =
+        logical && (fact.redirect || fact.original !== command.cdTarget)
+          ? await physicalShellPath(
+              files,
+              fact.cwd ?? cwd ?? input.workdir,
+              fact.original,
+              logical,
+            )
+          : logical;
       if (!resolvedPath) {
         reasons.add("Unresolved operation target");
         continue;
@@ -256,6 +440,8 @@ export async function preflightSandboxShellAnalysis(
   }
 
   return {
+    programs,
+    shellPath: input.shellPath,
     commands: commands.map(displayCommand),
     git,
     operations,

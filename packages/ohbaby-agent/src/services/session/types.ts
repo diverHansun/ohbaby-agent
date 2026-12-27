@@ -64,6 +64,8 @@ export interface Session extends SessionSettings {
   readonly workingDirectory: string;
   /** Only SSH roots have this binding. Host routing stays in workingDirectory. */
   readonly remoteWorkspace?: RemoteSessionWorkspace;
+  /** Identity of each live local directory binding, never an approval. */
+  readonly workspaceGrantIds?: Readonly<Record<string, string>>;
   /** Sidebar workspace; absent means the session has no workspace. */
   readonly workspaceDirectory?: string;
   readonly additionalWorkspaceDirectories?: readonly string[];

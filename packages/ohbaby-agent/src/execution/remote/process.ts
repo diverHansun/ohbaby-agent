@@ -1,3 +1,9 @@
+import {
+  gitMetadataCommand,
+  gitMetadataResult,
+  metadataLimit,
+  metadataTimeout,
+} from "../git-metadata.js";
 import type { RemoteBinding } from "./environment.js";
 import type {
   PreparedCommand,
@@ -17,7 +23,10 @@ type Client = Pick<ExecClient, "request"> & {
   readonly info: Pick<ExecClient["info"], "shellPath">;
 };
 
-type Binding = Pick<RemoteBinding, "root" | "rootFor" | "revoked" | "check">;
+type Binding = Pick<
+  RemoteBinding,
+  "root" | "rootFor" | "revoked" | "check" | "handoffShell"
+>;
 
 export function remoteProcess(
   client: Client,
@@ -25,7 +34,114 @@ export function remoteProcess(
 ): WorkspaceProcess {
   return {
     shellPath: client.info.shellPath,
-    spawn: (input) => spawn(client, binding, input),
+    executable: async (path): Promise<boolean> => {
+      const result = await readMetadata(client, binding, {
+        cwd: binding.root,
+        file: "/bin/test",
+        args: ["-x", path],
+        env: {},
+      });
+      if (
+        result.stdout ||
+        result.stderr ||
+        (result.code !== 0 && result.code !== 1)
+      )
+        throw new Error("Remote executable check failed");
+      return result.code === 0;
+    },
+    searchPath: async (): Promise<string | undefined> => {
+      try {
+        const { code, stdout, stderr } = await readMetadata(client, binding, {
+          cwd: binding.root,
+          file: "/usr/bin/printenv",
+          args: ["PATH"],
+          env: {},
+        });
+        if (code === 0 && !stderr && /^[^\r\n\0\uFFFD]+\n$/u.test(stdout))
+          return stdout.slice(0, -1);
+      } catch {
+        /* Unknown program resolution is never reusable. */
+      }
+      return undefined;
+    },
+    readGit: async (query): Promise<readonly string[]> => {
+      const command = gitMetadataCommand(query);
+      // The executor inherits its own environment. Look only for overrides
+      // that the restricted probe would mask or that could launch a helper.
+      // BSD printenv accepts just one name. Never return values in the facts.
+      if (query.args[1] === "--show-toplevel") {
+        const keys = Object.keys(command.env).filter(
+          (key) => command.env[key] === undefined,
+        );
+        if (["diff", "log", "show", "commit"].includes(query.operation ?? ""))
+          keys.push("GIT_EXTERNAL_DIFF");
+        if (query.operation === "push")
+          keys.push(
+            "GIT_SSH",
+            "GIT_SSH_COMMAND",
+            "GIT_ASKPASS",
+            "GIT_PROXY_COMMAND",
+          );
+        // Ten concurrent checks at the default scheduler limit should still
+        // leave space for file requests on the 32-slot connection.
+        const batchSize = 3;
+        for (let i = 0; i < keys.length; i += batchSize) {
+          const absent = await Promise.all(
+            keys.slice(i, i + batchSize).map(async (key): Promise<boolean> => {
+              const r = await readMetadata(client, binding, {
+                cwd: binding.root,
+                file: "/usr/bin/printenv",
+                args: [key],
+                env: {},
+              });
+              return r.code === 1 && !r.stderr && !r.stdout;
+            }),
+          );
+          if (!absent.every(Boolean))
+            throw new Error("Unverified Git environment");
+        }
+      }
+      // This command has already passed gitMetadataCommand's restricted argv check.
+      const result = await readMetadata(
+        client,
+        binding.handoffShell
+          ? { ...binding, root: command.cwd, rootFor: undefined }
+          : binding,
+        command,
+      );
+      return gitMetadataResult(
+        query,
+        result.code,
+        result.stdout,
+        result.stderr,
+      );
+    },
+    spawn: (input, approval): ProcessHandle => {
+      if (!binding.handoffShell) return spawn(client, binding, input);
+      if (
+        !approval ||
+        input.file !== client.info.shellPath ||
+        (approval.externalCwd !== undefined &&
+          approval.externalCwd !== input.cwd)
+      )
+        throw new Error("Approved Shell directory changed");
+      binding.handoffShell();
+      return spawn(
+        client,
+        {
+          ...binding,
+          ...(approval.externalCwd && {
+            root: approval.externalCwd,
+            rootFor: undefined,
+          }),
+          check: () => {
+            binding.check?.();
+            approval.check();
+          },
+        },
+        input,
+      );
+    },
   };
 }
 
@@ -224,4 +340,61 @@ function spawn(
     stop,
     probeTree: () => (cleanup?.status === "confirmed" ? "stopped" : "unknown"),
   };
+}
+
+// Only fixed metadata operations use this private entry. The normal shell
+// process, approval and launch path is unchanged.
+async function readMetadata(
+  client: Client,
+  binding: Binding,
+  command: PreparedCommand,
+): Promise<{ code: number; stdout: string; stderr: string }> {
+  const child = spawn(client, binding, command);
+  return new Promise((resolve, reject) => {
+    const out: Buffer[] = [],
+      err: Buffer[] = [];
+    let remaining = metadataLimit;
+    const timer = setTimeout(fail, metadataTimeout);
+    function fail(): void {
+      clearTimeout(timer);
+      void child.stop();
+      reject(new Error("Remote metadata query failed"));
+    }
+    function collect(list: Buffer[], chunk: Uint8Array): void {
+      remaining -= chunk.length;
+      if (remaining < 0) fail();
+      else list.push(Buffer.from(chunk));
+    }
+    child.observe({
+      stdout: (chunk) => {
+        collect(out, chunk);
+      },
+      stderr: (chunk) => {
+        collect(err, chunk);
+      },
+      exit: () => {
+        /* Wait for the final cleanup receipt. */
+      },
+      error: fail,
+      close: (code, signal, info) => {
+        clearTimeout(timer);
+        if (
+          code === null ||
+          signal ||
+          info?.cleanup !== "confirmed" ||
+          !info.outputComplete ||
+          info.terminatedChildren ||
+          info.outcomeUnknown
+        ) {
+          fail();
+          return;
+        }
+        resolve({
+          code,
+          stdout: Buffer.concat(out).toString("utf8"),
+          stderr: Buffer.concat(err).toString("utf8"),
+        });
+      },
+    });
+  });
 }

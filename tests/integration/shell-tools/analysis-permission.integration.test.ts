@@ -25,7 +25,6 @@ describe("trusted shell analysis in permission decisions", () => {
     "allows only the documented lookup forms in %s",
     async (kind) => {
       const workdir = path.resolve("test workspace");
-      const shellPath = workdir.split(path.sep).join("/");
       const state = createPermissionState({ bus: createBus() }).getState();
       const commands = [
         "pwd",
@@ -47,14 +46,14 @@ describe("trusted shell analysis in permission decisions", () => {
         "cd a && cd b && cat x.txt",
         "cd src && head -n 10 a.ts && tail -n 10 a.ts",
         "cd src 2>/dev/null && ls",
-        "git status",
-        "git status --short",
-        "git status --porcelain",
-        "git status --short --branch",
-        "git status 2>/dev/null",
-        `cd "${shellPath}" && git status`,
-        "cd . && git status --short",
-        "cd sub && cd .. && git status --porcelain",
+        "ls -l",
+        "cat a | wc -l",
+        "df -h /",
+        "uname -a",
+        "free -h",
+        "hostname",
+        "uptime",
+        "whoami",
       ];
       for (const command of commands) {
         const shellAnalysis = await analyzeShellCommand(command, kind, workdir);
@@ -74,7 +73,7 @@ describe("trusted shell analysis in permission decisions", () => {
     const commands = [
       "pwd -P",
       "ls -a",
-      "ls -l",
+      "git status",
       "ls -al",
       "ls -R",
       "ls a b",
@@ -112,7 +111,6 @@ describe("trusted shell analysis in permission decisions", () => {
       "ls; pwd",
       "ls\npwd",
       "ls &",
-      "cat a | wc -l",
       "grep foo a",
       "rg foo",
       "find . -name '*.ts'",

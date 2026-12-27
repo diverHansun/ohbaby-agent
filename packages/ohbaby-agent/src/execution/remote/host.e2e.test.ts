@@ -1,6 +1,7 @@
 import * as outputGuard from "../../core/tool-scheduler/output-guard.js";
 import * as sessionStorage from "../../services/session-storage.js";
 import * as images from "../../services/prepare-image.js";
+import { execFileSync } from "node:child_process";
 import { createEnvironmentReminderProvider } from "../../services/reminder/environment.js";
 import type { ReminderContext } from "../../services/reminder/index.js";
 import {
@@ -908,6 +909,16 @@ it.skipIf(process.platform === "win32")(
       list: () => selected,
     });
     manager.state.setLevel("full-access");
+    // Verify fixed PATH and executable probes separately from the two original launches.
+    const executableChecks: unknown[] = [];
+    const launched: unknown[] = [];
+    const probes: unknown[] = [];
+    fault = (op, params, options): ReturnType<ExecClient["request"]> => {
+      if (params.file === "/usr/bin/printenv") probes.push(params.args);
+      else if (params.file === "/bin/test") executableChecks.push(params.args);
+      else launched.push([params.file, params.args]);
+      return original(op, params, options);
+    };
     const failed = await execute("status", "bash", {
       command: "printf 'device permission denied' >&2; exit 1",
     });
@@ -926,7 +937,16 @@ it.skipIf(process.platform === "win32")(
       metadata: { exitCode: 0 },
     });
     expect(piped.output).toContain("ohbaby_missing_s1_command");
-    expect(calls.filter((op) => op === "exec")).toHaveLength(2);
+    for (const args of probes) expect(args).toEqual(["PATH"]);
+    for (const args of executableChecks)
+      expect(args).toEqual(["-x", expect.stringMatching(/^\/.*\/head$/u)]);
+    expect(launched).toEqual([
+      [
+        client.info.shellPath,
+        ["-lc", "printf 'device permission denied' >&2; exit 1"],
+      ],
+      [client.info.shellPath, ["-lc", "ohbaby_missing_s1_command | head"]],
+    ]);
   },
 );
 
@@ -2084,9 +2104,10 @@ it("A3 invalidates an outstanding rememberable approval after a long pause", asy
   };
   const { execute, manager } = createToolHost(host, { list: () => selected });
   const remembered = vi.spyOn(manager.state, "rememberGrant");
+  await writeFile(join(root, "download"), "# fixture");
   const waiting = execute("pause", "bash", {
     workspace: "pi",
-    command: "curl -b auth.cookies -o report.txt https://example.test",
+    command: "./download > report.txt",
   });
   await expect.poll(() => manager.listPending().length).toBe(1);
   const [pending] = manager.listPending();
@@ -2129,7 +2150,8 @@ it.each([true, false])(
       if (replaceDirectory) await mkdir(join(root, "out"));
     }
     const output = replaceDirectory ? "out/report.txt" : "report.txt";
-    const command = `curl -b auth.cookies -o ${output} https://example.test`;
+    await writeFile(join(root, "download"), "# fixture");
+    const command = `./download > ${output}`;
     fault = (): Promise<never> =>
       Promise.reject(new ExecError("DISCONNECTED", "no network"));
     await writeFile(join(root, output), "original");
@@ -2146,6 +2168,12 @@ it.each([true, false])(
       await rename(redirect, replaced);
     }
     manager.respond("host", pending.id, { type: "always" });
+    if (changed) {
+      await expect.poll(() => manager.listPending().length).toBe(1);
+      const [again] = manager.listPending();
+      expect(again.id).not.toBe(pending.id);
+      manager.respond("host", again.id, { type: "reject" });
+    }
     expect((await waiting).status).not.toBe("success");
     expect(calls.includes("exec")).toBe(!changed);
     expect(remembered).toHaveBeenCalledTimes(changed ? 0 : 1);
@@ -2168,9 +2196,7 @@ it.each([true, false])(
   },
 );
 
-it("managed SSH tools and Files share only the owning session's scratch", async () => {
-  initDatabase({ dbPath: join(pipes.root, "host.db") });
-  expect(remoteScratchPath(client.info, "main")).toBeUndefined();
+async function connectManagedDevice(): Promise<string> {
   const home = join(pipes.root, "远端 data");
   const install = join(home, "execute");
   const id = "f".repeat(32);
@@ -2180,6 +2206,13 @@ it("managed SSH tools and Files share only the owning session's scratch", async 
   await writeFile(join(install, "locks", id + ".lock"), "");
   await copyFile(binary, file);
   client = (await pipes.open(file, ["--managed", install, id])).client;
+  return home;
+}
+
+it("managed SSH tools and Files share only the owning session's scratch", async () => {
+  initDatabase({ dbPath: join(pipes.root, "host.db") });
+  expect(remoteScratchPath(client.info, "main")).toBeUndefined();
+  const home = await connectManagedDevice();
   const scratch = join(home, "sessions", "main", "scratch");
   expect(remoteScratchPath(client.info, "main")).toBe(scratch);
   selected[1] = { ...selected[1], sessionOwnerId: "main" };
@@ -2300,6 +2333,7 @@ it("managed SSH tools and Files share only the owning session's scratch", async 
     sshFiles(lease, { sessionId: "redirect" }, signal),
   ).rejects.toMatchObject({ code: "EACCES" });
 });
+
 it.each(process.platform === "win32" ? ["local"] : ["local", "pipe"])(
   "S2 five ordinary tools stay bound to w1 on %s",
   async (transport) => {
@@ -3103,3 +3137,668 @@ it("S2 rechecks a workspace grant after the final output guard", async () => {
     spy.mockRestore();
   }
 });
+
+it.each(["host", "pi"])(
+  "S3 rechecks %s script versions before remembering and matches only live grants",
+  async (workspace) => {
+    vi.stubEnv(
+      "PATH",
+      process.env.PATH?.split(process.platform === "win32" ? ";" : ":")
+        .filter((p) => p !== "./node_modules/.bin")
+        .join(process.platform === "win32" ? ";" : ":"),
+    );
+    try {
+      const dir = workspace === "host" ? host : root;
+      const file = join(dir, "task.sh");
+      await writeFile(file, "# initial");
+      const { manager, registry, execute } = createToolHost(host, {
+        list: () => selected,
+      });
+      const remember = vi.spyOn(manager.state, "rememberGrant");
+      const launch = vi.fn();
+      vi.spyOn(registry, "start").mockImplementation(async (input) => {
+        await input.beforeSpawn?.();
+        launch();
+        throw new Error("Intercepted before spawn");
+      });
+      let serial = 0;
+      const run = (command = "./task.sh"): ReturnType<typeof execute> =>
+        execute(String(++serial), "bash", { workspace, command });
+      const pending = async (): Promise<
+        ReturnType<typeof manager.listPending>[number]
+      > => {
+        await expect.poll(() => manager.listPending().length).toBe(1);
+        return manager.listPending()[0];
+      };
+      const first = run();
+      const request = await pending();
+      expect(request.metadata.rememberable).toBe(true);
+      await writeFile(file, "# changed while waiting");
+      manager.respond("host", request.id, { type: "always" });
+      const again = await pending();
+      expect(again.id).not.toBe(request.id);
+      expect(remember).not.toHaveBeenCalled();
+      expect(launch).not.toHaveBeenCalled();
+      manager.respond("host", again.id, { type: "once" });
+      await first;
+      expect(remember).not.toHaveBeenCalled();
+      const second = run();
+      manager.respond("host", (await pending()).id, { type: "always" });
+      await second;
+      expect(remember).toHaveBeenCalledOnce();
+      await writeFile(file, "# edited between calls");
+      await run();
+      expect(launch).toHaveBeenCalledTimes(3);
+      const different = run("./task.sh --verbose");
+      manager.respond("host", (await pending()).id, { type: "reject" });
+      expect((await different).status).toBe("rejected");
+      selected = selected.map((t) =>
+        t.id === workspace
+          ? { ...t, revoked: new AbortController().signal }
+          : t,
+      );
+      const replaced = run();
+      manager.respond("host", (await pending()).id, { type: "reject" });
+      expect((await replaced).status).toBe("rejected");
+      expect(launch).toHaveBeenCalledTimes(3);
+      expect(calls).not.toContain("exec");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+  12000,
+);
+
+it.each(["host", "pi"])(
+  "S3 tracks %s package programs and manifests across calls",
+  async (workspace) => {
+    const dir = workspace === "host" ? host : root;
+    const manifest = join(dir, "package.json");
+    const bin = join(dir, "bin");
+    await mkdir(bin);
+    const program = join(bin, "pnpm");
+    await writeFile(program, "# test program", { mode: 0o755 });
+    await writeFile(manifest, '{"scripts":{"test":"initial"}}');
+    if (workspace === "host") vi.stubEnv("PATH", bin);
+    else
+      selected = selected.map((t) =>
+        t.id === workspace ? { ...t, env: { PATH: bin } } : t,
+      );
+    try {
+      const { manager, registry, execute } = createToolHost(host, {
+        list: () => selected,
+      });
+      const remember = vi.spyOn(manager.state, "rememberGrant");
+      const launch = vi.fn();
+      vi.spyOn(registry, "start").mockImplementation(async (input) => {
+        await input.beforeSpawn?.();
+        launch();
+        throw new Error("intercepted");
+      });
+      let serial = 0;
+      const task = program + " test";
+      const run = (command = task): ReturnType<typeof execute> =>
+        execute(String(++serial), "bash", { workspace, command });
+      const pending = async (): Promise<
+        ReturnType<typeof manager.listPending>[number]
+      > => {
+        await expect.poll(() => manager.listPending().length).toBe(1);
+        return manager.listPending()[0];
+      };
+      const first = run();
+      const initial = await pending();
+      expect(initial.metadata.rememberable).toBe(true);
+      expect(initial.metadata.summary).toContain(manifest);
+      expect(initial.metadata.summary).toContain(program);
+      expect(initial.metadata.summary).toContain(
+        "Always allow covers this project task",
+      );
+      await writeFile(manifest, '{"scripts":{"test":"while waiting"}}');
+      manager.respond("host", initial.id, { type: "always" });
+      const next = await pending();
+      expect(next.id).not.toBe(initial.id);
+      expect(remember).not.toHaveBeenCalled();
+      await writeFile(program, "# updated program");
+      manager.respond("host", next.id, { type: "always" });
+      const current = await pending();
+      expect(current.id).not.toBe(next.id);
+      expect(remember).not.toHaveBeenCalled();
+      expect(launch).not.toHaveBeenCalled();
+      manager.respond("host", current.id, { type: "once" });
+      await first;
+      const second = run();
+      manager.respond("host", (await pending()).id, { type: "always" });
+      await second;
+      expect(remember).toHaveBeenCalledOnce();
+      await writeFile(
+        manifest,
+        '{"scripts":{"pretest":"changed","test":"updated","posttest":"changed"}}',
+      );
+      await run();
+      expect(launch).toHaveBeenCalledTimes(3);
+      for (const command of [
+        "pnpm test -- --watch",
+        "pnpm test > report",
+        "pnpm --filter other test",
+        "pnpm test -- ./other",
+      ]) {
+        const changed = run(command.replace("pnpm", program));
+        const request = await pending();
+        if (command.includes("other")) {
+          expect(request.metadata.rememberable).toBe(false);
+          expect(request.metadata.summary).not.toContain("Always allow");
+        }
+        manager.respond("host", request.id, { type: "reject" });
+        await changed;
+      }
+      const alt = join(dir, "alt");
+      await mkdir(alt);
+      await writeFile(join(alt, "pnpm"), "# other", { mode: 0o755 });
+      const changePath = (path: string): void => {
+        if (workspace === "host") vi.stubEnv("PATH", path);
+        else
+          selected = selected.map((t) =>
+            t.id === workspace
+              ? { ...t, env: { PATH: path, MARK: "not used for lookup" } }
+              : t,
+          );
+      };
+      changePath(bin);
+      await run();
+      expect(launch).toHaveBeenCalledTimes(4);
+      const otherSession = execute(
+        String(++serial),
+        "bash",
+        { workspace, command: task },
+        "other",
+      );
+      manager.respond("other", (await pending()).id, { type: "reject" });
+      await otherSession;
+      changePath(alt);
+      const moved = run("pnpm test");
+      const old = await pending();
+      expect(old.metadata.rememberable).toBe(false);
+      expect(old.metadata.summary).not.toContain("Always allow");
+      expect(old.metadata.summary).toContain(join(alt, "pnpm"));
+      changePath(dir);
+      manager.respond("host", old.id, { type: "once" });
+      const unverified = await pending();
+      expect(unverified.id).not.toBe(old.id);
+      expect(unverified.metadata.rememberable).toBe(false);
+      expect(unverified.metadata.summary).not.toContain("Always allow");
+      manager.respond("host", unverified.id, { type: "reject" });
+      await moved;
+      expect(remember).toHaveBeenCalledOnce();
+      changePath(bin);
+      await rename(program, program + ".previous");
+      await writeFile(program, "# replacement program", { mode: 0o755 });
+      const replaced = run();
+      manager.respond("host", (await pending()).id, { type: "reject" });
+      await replaced;
+      expect(launch).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+  15000,
+);
+
+it.skipIf(process.platform === "win32")(
+  "S3 reviews known workspace programs found on the inherited PATH",
+  async () => {
+    const bin = join(host, "bin");
+    await mkdir(bin);
+    await writeFile(join(bin, "ls"), "# fake", { mode: 0o755 });
+    vi.stubEnv("PATH", bin + ":/usr/bin:/bin");
+    try {
+      const ask = vi.fn(() => Promise.resolve("reject" as const));
+      const h = createToolHost(
+        host,
+        { list: () => selected },
+        { permission: { ask } },
+      );
+      const launch = vi
+        .spyOn(h.registry, "start")
+        .mockRejectedValue(new Error("intercepted"));
+      const run = (id: string): ReturnType<typeof h.execute> =>
+        h.execute(id, "bash", { workspace: "host", command: "ls -l" });
+      expect((await run("project")).status).toBe("rejected");
+      const alias = join(pipes.root, "alias");
+      await symlink(bin, alias);
+      vi.stubEnv("PATH", alias + ":/usr/bin:/bin");
+      expect((await run("alias")).status).toBe("rejected");
+      const first = join(pipes.root, "first");
+      await mkdir(first);
+      const entry = join(first, "ls");
+      vi.stubEnv("PATH", first + ":" + alias + ":/usr/bin:/bin");
+      await writeFile(entry, "# no execute bit", { mode: 0o600 });
+      expect((await run("file")).status).toBe("rejected");
+      await rm(entry);
+      await symlink("ls", entry);
+      expect((await run("loop")).status).toBe("rejected");
+      await rm(entry);
+      await mkdir(entry);
+      expect((await run("directory")).status).toBe("rejected");
+      expect(launch).not.toHaveBeenCalled();
+      vi.stubEnv("PATH", first + ":/usr/bin:/bin");
+      await run("system");
+      expect(launch).toHaveBeenCalledOnce();
+      vi.stubEnv("PATH", bin);
+      await h.execute("absent", "bash", {
+        workspace: "host",
+        command: "free -h",
+      });
+      expect(launch).toHaveBeenCalledTimes(2);
+      expect(ask).toHaveBeenCalledTimes(5);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);
+
+// Exercise ordinary lookups without pnpm's relative PATH or runner Git overrides.
+async function connectShellDevice(search = "/usr/bin:/bin"): Promise<void> {
+  try {
+    vi.stubEnv("PATH", search);
+    for (const key of Object.keys(process.env))
+      if (key.startsWith("GIT_")) vi.stubEnv(key, undefined);
+    vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+    vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
+    client = await pipes.connect();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+}
+it.skipIf(process.platform === "win32").each(["", "/usr/local/bin:"])(
+  "S3 checks device-only PATH entries before trusting a simple query (prefix %s)",
+  async (prefix) => {
+    const bin = join(root, "bin");
+    await mkdir(bin);
+    await writeFile(join(bin, "ls"), "# fake", { mode: 0o755 });
+    try {
+      vi.stubEnv("PATH", prefix + bin + ":/usr/bin:/bin");
+      client = await pipes.connect();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const ask = vi.fn(() => Promise.resolve("reject" as const));
+    const h = createToolHost(
+      host,
+      { list: () => selected },
+      { permission: { ask } },
+    );
+    const launch = vi
+      .spyOn(h.registry, "start")
+      .mockRejectedValue(new Error("intercepted"));
+    for (const command of ["ls -l", "ls -l | wc -l"]) {
+      const result = await h.execute(command, "bash", {
+        workspace: "pi",
+        command,
+      });
+      expect(result.status, result.error?.message).toBe("rejected");
+    }
+    expect(launch).not.toHaveBeenCalled();
+    expect(ask).toHaveBeenCalledTimes(2);
+  },
+);
+
+it
+  .skipIf(process.platform === "win32")
+  .each(["default", "auto-review", "full-access"] as const)(
+  "S3 binds only an approved SSH start to its canonical directory in %s",
+  async (level) => {
+    await connectShellDevice();
+    const x = join(pipes.root, "x");
+    await mkdir(x);
+    await writeFile(join(x, "plain"), "outside\n");
+    await symlink(x, join(root, "link"));
+    const ask = vi.fn(() => Promise.resolve("reject" as const));
+    const review = vi.fn(() => Promise.resolve(false));
+    const h = createToolHost(
+      host,
+      { defaultId: "pi", list: () => [selected[1]] },
+      { permission: { ask }, review, policyLevel: level },
+    );
+    const observed = vi.spyOn(client, "request");
+    const lastExec = (): unknown =>
+      observed.mock.calls.filter(([op]) => op === "exec").at(-1)?.[1];
+    let call = 0;
+    const run = async (command: string, cwd?: string): Promise<string> => {
+      const r = await h.execute(String(++call), "bash", {
+        command,
+        ...(cwd && { cwd }),
+      });
+      expect(r.status, command + " " + String(r.error?.message)).toBe(
+        "success",
+      );
+      return r.output ?? "";
+    };
+    for (const cwd of [x, "link"]) {
+      expect(await run("pwd", cwd)).toContain(x);
+      expect(lastExec()).toMatchObject({
+        root: x,
+        cwd: x,
+        file: client.info.shellPath,
+      });
+    }
+    expect(await run("cd ../x && ls -la")).toContain("plain");
+    expect(lastExec()).toMatchObject({ root, cwd: root });
+    expect(await run("cat ../x/plain | wc -l")).toMatch(/\n\s*1\s*$/u);
+    expect(await run("cat plain", x)).toContain("outside");
+    expect(await run("df -h /")).toContain("/");
+    expect(await run("pwd")).toContain(root);
+    expect(lastExec()).toMatchObject({ root, cwd: root });
+    expect(ask).not.toHaveBeenCalled();
+    expect(review).not.toHaveBeenCalled();
+    expect(
+      observed.mock.calls.filter(
+        ([op]) => op === "fs.read" || op === "fs.writeAtomic",
+      ),
+    ).toHaveLength(0);
+    expect(selected[1].root).toBe(root);
+  },
+  30000,
+);
+
+it
+  .skipIf(process.platform === "win32")
+  .each(["default", "auto-review"] as const)(
+  "S3 only queries metadata until approval for SSH output and sensitive targets in %s",
+  async (level) => {
+    await connectShellDevice();
+    const x = join(pipes.root, "x");
+    await mkdir(x);
+    for (const name of ["plain", ".env", "task.sh", "package.json"])
+      await writeFile(join(x, name), "fixture");
+    await symlink(join(x, ".env"), join(root, "linked"));
+    const ask = vi.fn(() => Promise.resolve("reject" as const));
+    const review = vi.fn(() => Promise.resolve(false));
+    const h = createToolHost(
+      host,
+      { defaultId: "pi", list: () => [selected[1]] },
+      { permission: { ask }, review, policyLevel: level },
+    );
+    const observed = vi.spyOn(client, "request");
+    let count = 0;
+    for (const command of [
+      "cat note.txt | wc -l > ../x/count",
+      "cd ../x && pwd > report",
+      "cat ../x/.env",
+      "cat /proc/self/environ",
+      "cat linked",
+      "grep -rl item ../x",
+      "ls -R ../x",
+      "./../x/task.sh",
+      "sh ../x/task.sh",
+      "pnpm test",
+      "git status",
+    ]) {
+      const result = await h.execute(command, "bash", { command });
+      expect(result.status, command + " " + String(result.error?.message)).toBe(
+        "rejected",
+      );
+      expect(ask.mock.calls.length + review.mock.calls.length).toBe(++count);
+    }
+    for (const [op, args] of observed.mock.calls) {
+      if (op === "exec")
+        expect(["/usr/bin/printenv", "/bin/test"]).toContain(args.file);
+      else expect(["fs.path", "fs.stat"]).toContain(op);
+    }
+    await expect(stat(join(x, "count"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    const preview = await h.execute("write", "write", {
+      file_path: join(x, "count"),
+      content: "no",
+      dry_run: true,
+    });
+    expect(preview.status).not.toBe("success");
+    expect(observed.mock.calls.some(([op]) => op === "fs.writeAtomic")).toBe(
+      false,
+    );
+  },
+  30000,
+);
+
+it.skipIf(process.platform === "win32")(
+  "S3 runs explicit Git queries and a concurrent Read over the same SSH binding",
+  async () => {
+    await connectShellDevice();
+    const x = join(pipes.root, "x");
+    execFileSync("/usr/bin/git", ["init", "-q", x]);
+    await writeFile(join(x, "tracked.txt"), "fixture");
+    await symlink(x, join(root, "link"));
+    const ask = vi.fn(() => Promise.resolve("reject" as const));
+    const h = createToolHost(
+      host,
+      { defaultId: "pi", list: () => [selected[1]] },
+      { permission: { ask } },
+    );
+    const observed = vi.spyOn(client, "request");
+    const [first, second, read] = await Promise.all([
+      h.execute("cwd", "bash", { cwd: x, command: "/usr/bin/git status" }),
+      h.execute("link", "bash", { command: "cd link && /usr/bin/git status" }),
+      h.execute("read", "read", note),
+    ]);
+    for (const result of [first, second]) {
+      expect(result.status, result.error?.message).toBe("success");
+      expect(result.output).toContain("tracked.txt");
+    }
+    expect(read.output).toBe("1: pi");
+    expect(ask).not.toHaveBeenCalled();
+    const metadata = observed.mock.calls.filter(
+      ([op, args]) => op === "exec" && args.file === "/usr/bin/git",
+    );
+    expect(metadata.length).toBeGreaterThan(1);
+    for (const [, params] of metadata) {
+      expect(params).toMatchObject({ root: x, cwd: x });
+      expect(params.args).not.toContain("status");
+    }
+    expect(observed.mock.calls.filter(([op]) => op === "fs.read")).toHaveLength(
+      1,
+    );
+    expect(
+      (await h.execute("bare", "bash", { cwd: x, command: "git status" }))
+        .status,
+    ).toBe("rejected");
+    expect(ask).toHaveBeenCalledOnce();
+  },
+  30000,
+);
+
+it.skipIf(process.platform === "win32")(
+  "S3 scopes a remembered script to the additional SSH grant and checks it at dispatch",
+  async () => {
+    await connectShellDevice();
+    const x = join(pipes.root, "w2");
+    await mkdir(x);
+    await writeFile(join(x, "task.sh"), "# fixture");
+    const second = new AbortController();
+    selected.push({
+      ...selected[1],
+      root: x,
+      id: "w2",
+      revoked: second.signal,
+    });
+    const { manager, registry, execute } = createToolHost(host, {
+      defaultId: "pi",
+      list: () => selected,
+    });
+    const launches = vi.fn();
+    const start = vi
+      .spyOn(registry, "start")
+      .mockImplementation(async (input) => {
+        await input.beforeSpawn?.();
+        launches();
+        throw new Error("Intercepted before launch");
+      });
+    const run = (id: string): ReturnType<typeof execute> =>
+      execute(id, "bash", { cwd: x, command: "./task.sh" });
+    const first = run("one");
+    await expect.poll(() => manager.listPending().length).toBe(1);
+    const ask = manager.listPending()[0];
+    expect(ask.metadata.rememberable).toBe(true);
+    manager.respond("host", ask.id, { type: "always" });
+    await first;
+    selected.reverse();
+    await run("reordered");
+    expect(launches).toHaveBeenCalledTimes(2);
+    start.mockRestore();
+    const sent = vi.fn();
+    const original = client.request.bind(client);
+    const queued = vi.fn();
+    vi.spyOn(client, "request").mockImplementation(
+      async (op, params, options) => {
+        if (op !== "exec" || params.file !== client.info.shellPath)
+          return original(op, params, options);
+        queued();
+        second.abort();
+        selected = selected.filter((t) => t.id !== "w2");
+        options?.check?.();
+        sent();
+        throw new Error("Intercepted before sending");
+      },
+    );
+    expect((await run("queued")).status).not.toBe("success");
+    expect(queued).toHaveBeenCalledOnce();
+    expect(sent).not.toHaveBeenCalled();
+    const pi = selected.find((t) => t.id === "pi");
+    if (!pi) throw new Error("missing starting workspace");
+    selected.push({
+      ...pi,
+      root: x,
+      id: "w2",
+      revoked: new AbortController().signal,
+    });
+    const readded = run("readded");
+    await expect.poll(() => manager.listPending().length).toBe(1);
+    manager.respond("host", manager.listPending()[0].id, { type: "reject" });
+    expect((await readded).status).toBe("rejected");
+    expect(queued).toHaveBeenCalledOnce();
+  },
+  15000,
+);
+it.skipIf(process.platform === "win32")(
+  "S3 cancels a second pending approval when the SSH start is revoked",
+  async () => {
+    await connectShellDevice();
+    const file = join(root, "task.sh");
+    await writeFile(file, "# initial");
+    const { manager, registry, execute } = createToolHost(host, {
+      defaultId: "pi",
+      list: () => selected,
+    });
+    const launch = vi.fn();
+    vi.spyOn(registry, "start").mockImplementation(async (input) => {
+      await writeFile(file, "# changed during reservation");
+      await input.beforeSpawn?.();
+      launch();
+      throw new Error("Intercepted before spawn");
+    });
+    const remember = vi.spyOn(manager.state, "rememberGrant");
+    const pending = execute("revocation", "bash", { command: "./task.sh" });
+    await expect.poll(() => manager.listPending().length).toBe(1);
+    const prior = manager.listPending()[0];
+    manager.respond("host", prior.id, { type: "always" });
+    await expect.poll(() => manager.listPending().length).toBe(1);
+    expect(manager.listPending()[0].id).not.toBe(prior.id);
+    grant.abort();
+    try {
+      await expect.poll(() => manager.listPending()).toHaveLength(0);
+    } finally {
+      for (const request of manager.listPending())
+        manager.respond("host", request.id, { type: "reject" });
+      await pending;
+    }
+    expect(launch).not.toHaveBeenCalled();
+    expect(remember).not.toHaveBeenCalled();
+  },
+  15000,
+);
+
+it.skipIf(process.platform === "win32")(
+  "S3 checks same-device program roots without granting writes to a second directory",
+  async () => {
+    const w2 = join(pipes.root, "w2"),
+      bin = join(w2, "bin");
+    await mkdir(bin, { recursive: true });
+    await writeFile(join(bin, "ls"), "# fixture", { mode: 0o755 });
+    selected.push({
+      ...selected[1],
+      root: w2,
+      id: "w2",
+      revoked: new AbortController().signal,
+    });
+    await connectShellDevice(bin + ":/usr/bin:/bin");
+    const ask = vi.fn(() => Promise.resolve("reject" as const));
+    const { execute, registry } = createToolHost(
+      host,
+      { defaultId: "pi", list: () => selected },
+      { permission: { ask } },
+    );
+    const launch = vi
+      .spyOn(registry, "start")
+      .mockRejectedValue(new Error("intercepted"));
+    for (const command of ["ls -la", "pwd > ../w2/out"]) {
+      const result = await execute(command, "bash", { command });
+      expect(result.status, result.error?.message).toBe("rejected");
+    }
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(launch).not.toHaveBeenCalled();
+    await expect(stat(join(w2, "out"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  },
+);
+
+it.skipIf(process.platform === "win32").each(["cwd", "output"])(
+  "S3 prepares only the owned scratch on the first explicit Shell %s",
+  async (use) => {
+    const home = await connectManagedDevice();
+    const scratch = join(home, "sessions", "main", "scratch");
+    const foreign = join(home, "sessions", "other", "scratch");
+    selected[1] = { ...selected[1], sessionOwnerId: "main" };
+    const ask = vi.fn(() => Promise.resolve("reject" as const));
+    const { execute } = createToolHost(
+      host,
+      { defaultId: "pi", list: () => [selected[1]] },
+      { permission: { ask } },
+    );
+    const trace = vi.spyOn(client, "request");
+    const plain = await execute("plain", "bash", { command: "pwd" });
+    expect(plain.status, plain.error?.message).toBe("success");
+    await expect(stat(scratch)).rejects.toMatchObject({ code: "ENOENT" });
+    const name = join(scratch, "first.txt");
+    const result = await execute(
+      "first",
+      "bash",
+      use === "cwd"
+        ? { command: "pwd", cwd: scratch }
+        : { command: 'echo fixture > "' + name + '"' },
+    );
+    expect(result.status, result.error?.message).toBe("success");
+    expect(result.metadata?.exitCode, result.output).toBe(0);
+    if (use === "cwd") expect(result.output).toContain(scratch);
+    else expect(await readFile(name, "utf8")).toBe("fixture\n");
+    expect(ask).not.toHaveBeenCalled();
+    const next = await execute("next", "bash", { command: "pwd" });
+    expect(next.output).toContain(root);
+    expect(
+      (
+        await execute("foreign", "bash", {
+          command: 'echo x > "' + join(foreign, "out") + '"',
+        })
+      ).status,
+    ).toBe("rejected");
+    await expect(stat(foreign)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(
+      trace.mock.calls
+        .filter(([op]) => op === "fs.mkdir")
+        .map(([, params]) => params.path),
+    ).toEqual([scratch]);
+    expect(trace.mock.calls.some(([op]) => op === "fs.writeAtomic")).toBe(
+      false,
+    );
+  },
+  20000,
+);

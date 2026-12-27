@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { effectiveSessionSettings, isUserFacingSession } from "./types.js";
 import {
   checkSessionPatch,
@@ -51,6 +52,7 @@ export interface SessionRow {
 }
 
 export interface SessionData extends SessionSettings {
+  readonly workspaceGrantIds?: Session["workspaceGrantIds"];
   readonly fork?: Session["fork"];
   readonly sideChat?: Session["sideChat"];
   readonly reasoning?: Session["reasoning"];
@@ -123,7 +125,27 @@ export function writeSessionWorkspaceBinding(
   binding: SessionWorkspaceBinding,
   updatedAt: number,
 ): Session {
-  if (readSessionRow(db, sessionId)?.remoteWorkspace) invalidBinding();
+  const previous = readSessionRow(db, sessionId);
+  if (!previous) throw new SessionNotFoundError(sessionId);
+  if (previous.remoteWorkspace) invalidBinding();
+  // Both queue adoption and direct moves commit these IDs with the selection.
+  // An older session's existing bindings keep their initial identity.
+  const directories = (value: SessionWorkspaceBinding): string[] =>
+    value.workspaceDirectory
+      ? [
+          value.workspaceDirectory,
+          ...(value.additionalWorkspaceDirectories ?? []),
+        ].map((path) => normalizeSessionDirectory(path))
+      : [];
+  const retained = new Set(directories(previous));
+  const workspaceGrantIds = Object.fromEntries(
+    directories(binding).map((path) => [
+      path,
+      retained.has(path)
+        ? (previous.workspaceGrantIds?.[path] ?? "initial")
+        : randomUUID(),
+    ]),
+  );
   // When the execution workspace changes, its next backend recovers the goal on entry.
   db.prepare(
     `DELETE FROM app_state WHERE scope='goal-driver' AND key=? AND EXISTS (
@@ -133,7 +155,8 @@ export function writeSessionWorkspaceBinding(
   const result = db
     .prepare(
       `UPDATE ${schema.session.tableName}
-       SET workspace_directory = ?, additional_workspace_directories = ?, pending_working_directory = ?, updated_at = ?
+       SET workspace_directory = ?, additional_workspace_directories = ?, pending_working_directory = ?, updated_at = ?,
+           data = json_set(data, '$.workspaceGrantIds', json(?))
        WHERE id = ?`,
     )
     .run(
@@ -141,6 +164,7 @@ export function writeSessionWorkspaceBinding(
       encodeAdditionalWorkspaces(binding),
       binding.pendingWorkingDirectory ?? null,
       updatedAt,
+      JSON.stringify(workspaceGrantIds),
       sessionId,
     );
   if (result.changes !== 1) {
@@ -228,6 +252,7 @@ function normalizeLimit(limit: number | undefined): number | undefined {
 
 function encodeData(session: Session): string {
   const data: SessionData = {
+    workspaceGrantIds: session.workspaceGrantIds,
     fork: session.fork,
     sideChat: session.sideChat,
     executionMode: session.executionMode,
@@ -288,6 +313,9 @@ function decodeSession(
   return {
     id: row.id,
     ...(remoteWorkspace && { remoteWorkspace }),
+    ...(data.workspaceGrantIds && {
+      workspaceGrantIds: data.workspaceGrantIds,
+    }),
     projectId: row.project_id,
     workingDirectory: row.working_directory,
     ...(row.workspace_directory === null

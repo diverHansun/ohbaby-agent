@@ -129,7 +129,11 @@ export class TargetBinding {
     }
   }
 
-  async acquire(readOnly = false): Promise<ToolExecutionEnvironment> {
+  async acquire(
+    mode: boolean | "shell" = false,
+  ): Promise<ToolExecutionEnvironment> {
+    // Shell needs device metadata for planning, never a file-content grant.
+    const readOnly = mode === true;
     const {
       host,
       target,
@@ -160,12 +164,21 @@ export class TargetBinding {
       lease?.check();
     };
     check();
-    const workspaceGrant = lease ? grantId(revoked) : undefined;
+    const workspaceGrant = grantId(revoked);
     const ownerId = target.sessionOwnerId;
     const scratch = lease && remoteScratchPath(lease.client.info, ownerId);
     const rootFor = (path: string): string =>
       scratch && containsOrEqualPath(scratch, path, fs.paths) ? scratch : root;
     let prepared: Promise<string> | undefined;
+    const ensureScratch =
+      lease && ownerId && scratch
+        ? (): Promise<string> =>
+            (prepared ??= ensureRemoteScratch(lease.client, ownerId, {
+              check,
+              revoked,
+              signal,
+            }))
+        : undefined;
     const capabilities = lease
       ? remoteExecution(lease.client, {
           fsId,
@@ -174,16 +187,15 @@ export class TargetBinding {
           disconnected: target.disconnected,
           root,
           scratch,
-          read: readOnly ? "metadata" : undefined,
+          read: mode ? "metadata" : undefined,
+          handoffShell:
+            mode === "shell"
+              ? (): void => {
+                  this.handoff();
+                }
+              : undefined,
           rootFor,
-          ensureScratch: ownerId
-            ? (): Promise<string> =>
-                (prepared ??= ensureRemoteScratch(lease.client, ownerId, {
-                  check,
-                  revoked,
-                  signal,
-                }))
-            : undefined,
+          ensureScratch,
           check,
           revoked: AbortSignal.any([
             revoked,
@@ -241,9 +253,26 @@ export class TargetBinding {
       fs,
       process: capabilities.process,
       search: capabilities.search,
-      bindRead: capabilities.bindRead,
+      bindRead: readOnly ? capabilities.bindRead : undefined,
+      prepareShellScratch:
+        mode === "shell" && ensureScratch
+          ? async (paths): Promise<void> => {
+              if (paths.some((path) => rootFor(path) === scratch))
+                await ensureScratch();
+            }
+          : undefined,
       retain: capabilities.retain?.bind(capabilities),
       workspaces,
+      directoryGrants: () =>
+        (host.targets?.list() ?? [])
+          .filter(
+            (t) =>
+              t.fsId === fsId &&
+              t.sessionOwnerId === ownerId &&
+              !t.revoked.aborted &&
+              !t.disconnected?.aborted,
+          )
+          .map((t) => ({ path: t.root, grant: grantId(t.revoked) })),
       workspace: id,
       deviceLabel: target.deviceLabel,
       workspaceGrant,
@@ -251,7 +280,16 @@ export class TargetBinding {
         .trustedRoots?.()
         .find((r) => r.kind === "session-storage")?.path,
       disconnected: target.disconnected,
-      commandEnv: local ? undefined : Object.freeze({ ...target.env }),
+      // Resolve the live delta of this grant at each admission check. A
+      // replacement directory must never supply values to an older lease.
+      get commandEnv(): ExecutionTarget["env"] {
+        if (local) return;
+        const current = host.targets
+          ?.list()
+          .find((t) => t.id === id && t.revoked === revoked);
+        if (!current) throw new TargetRevoked("Workspace changed: " + id);
+        return Object.freeze({ ...current.env });
+      },
       platform: lease?.client.info.platform,
       scopeKey: host.scopeKey,
       workdir: root,

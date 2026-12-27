@@ -3,6 +3,7 @@ import { resolveToolPath } from "../utils/path-canonicalize.js";
 import { consumeShell, preflightShellCommand } from "../permission/shell.js";
 import {
   currentRoots,
+  grantsCurrent,
   assertSupportedTargets,
   inspectBoundary,
   recheckBoundary,
@@ -148,6 +149,8 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
       params.cwd === undefined
         ? undefined
         : resolveToolPath(baseCwd, getStringParam(params, "cwd"), files.paths);
+    if (requestedCwd)
+      await context.environment?.prepareShellScratch?.([requestedCwd]);
     const commandContext = structuredClone(
       requestedCwd === undefined
         ? base
@@ -166,13 +169,16 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
     const environment = context.environment;
     const refresh = (): ReturnType<typeof preflightSandboxShellAnalysis> => {
       const roots = environment ? currentRoots(environment) : undefined;
+      const delta = environment?.commandEnv;
       return preflightSandboxShellAnalysis({
+        shellPath,
+        requestedCwd,
+        executable: environment?.process.executable,
+        searchPath: environment?.process.searchPath,
         readGit: (environment ?? localExecution).process.readGit,
-        env: environment?.commandEnv
+        env: delta
           ? Object.fromEntries(
-              Object.entries(environment.commandEnv).filter(
-                (x): x is [string, string] => x[1] !== undefined,
-              ),
+              Object.entries(delta).map(([key, value]) => [key, value ?? ""]),
             )
           : commandContext.env,
         files: environment?.fs,
@@ -180,6 +186,7 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
         workdir: commandContext.cwd,
         sessionRoots: roots,
         explicitRoots: !!environment?.workspaces || requestedCwd !== undefined,
+        programRoots: environment?.directoryGrants?.().map((g) => g.path),
         trustedRoots: roots
           ?.filter((r) => isShellTrustedRootKind(r.kind))
           .map((r) => r.path),
@@ -214,6 +221,9 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
       const shellPreflight = await preflightShellCommand(check);
       await options.preflight?.(check);
       const sandboxPreflight = await refresh();
+      await environment?.prepareShellScratch?.(
+        (sandboxPreflight.operations ?? []).map(({ lexical }) => lexical),
+      );
       const facts = environment
         ? await inspectBoundary(environment, [], sandboxPreflight)
         : undefined;
@@ -491,12 +501,28 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
             reportCleanupError: context.reportCleanupError,
             spawn: () => {
               environment?.assertCurrent?.();
-              return (environment ?? localExecution).process.spawn({
+              const input = {
                 file: spawnFile,
                 args: spawnArgs,
                 cwd: binding.cwd,
                 env,
-              });
+              };
+              if (environment?.workspace && environment.fs.id !== "local")
+                return environment.process.spawn(input, {
+                  externalCwd: environment.containsTrustedPath?.(binding.cwd)
+                    ? undefined
+                    : binding.cwd,
+                  check: () => {
+                    if (
+                      !binding.facts ||
+                      !grantsCurrent(environment, binding.facts)
+                    )
+                      throw new Error(
+                        "Shell workspace grant changed before dispatch",
+                      );
+                  },
+                });
+              return (environment ?? localExecution).process.spawn(input);
             },
             contextScopeId: context.contextScopeId,
             metadata: {

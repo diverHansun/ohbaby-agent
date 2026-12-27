@@ -1,5 +1,10 @@
+import { createSessionWorkspaces } from "../../adapters/ui-runtime/session-workspaces.js";
+import { createTestEnvironment } from "../../execution/testing.js";
+import { inspectBoundary, recheckBoundary } from "../../sandbox/facts.js";
+import { exactGrantKey } from "../../permission/matcher.js";
 import { createSqliteGoalPersistence } from "../../goals/persistence.js";
-import { mkdtemp, rm } from "node:fs/promises";
+import { createToolHost } from "../../execution/remote/host.test-utils.js";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -537,3 +542,96 @@ describe("session project binding", () => {
     );
   });
 });
+
+it("S3 invalidates only removed directory grants, including remove/add between reads", async () => {
+  const { id } = await manager.create(root);
+  const w2 = join(root, "w2"),
+    other = join(root, "other");
+  const move = (
+    ...dirs: string[]
+  ): ReturnType<typeof commitSessionWorkspaceMove> =>
+    commitSessionWorkspaceMove(
+      planSessionWorkspaceMove(id, {
+        workspaceDirectory: root,
+        additionalWorkspaceDirectories: dirs,
+      }),
+    );
+  await move(w2, other);
+  const workspaces = await createSessionWorkspaces((key) =>
+    readSessionRow(getDatabase(), key),
+  ).bind(id);
+  const env = createTestEnvironment({ workdir: root, workspaces });
+  const inspect = (): ReturnType<typeof inspectBoundary> =>
+    inspectBoundary(env, [
+      { operation: "execute", original: join(w2, "s.sh") },
+    ]);
+  const first = await inspect();
+  const key = (facts: typeof first): string | undefined =>
+    exactGrantKey("bash", facts, env.fs.paths, "./w2/s.sh");
+  expect(key(first)).toBeTruthy();
+  await move(other, w2);
+  expect(key(await inspect())).toEqual(key(first));
+  await move(w2);
+  expect((await recheckBoundary(env, first)).valid).toBe(true);
+  await move();
+  await move(w2);
+  expect(key(await inspect())).not.toEqual(key(first));
+  expect((await recheckBoundary(env, first)).valid).toBe(false);
+});
+
+it.skipIf(process.platform === "win32")(
+  "S3 forgets an approved additional workspace script after a real remove and re-add",
+  async () => {
+    const { id } = await manager.create(root);
+    const scriptDir = join(root, "w2"),
+      other = join(root, "unrelated");
+    await mkdir(scriptDir);
+    await mkdir(other);
+    await writeFile(join(scriptDir, "task.sh"), "# fixture");
+    const move = (
+      ...dirs: string[]
+    ): ReturnType<typeof commitSessionWorkspaceMove> =>
+      commitSessionWorkspaceMove(
+        planSessionWorkspaceMove(id, {
+          workspaceDirectory: root,
+          additionalWorkspaceDirectories: dirs,
+        }),
+      );
+    await move(scriptDir, other);
+    const workspaces = await createSessionWorkspaces((key) =>
+      readSessionRow(getDatabase(), key),
+    ).bind(id);
+    const environment = createTestEnvironment({ workdir: root, workspaces });
+    const h = createToolHost(root, { list: () => [] });
+    const launched = vi.fn();
+    vi.spyOn(h.registry, "start").mockImplementation(async (input) => {
+      await input.beforeSpawn?.();
+      launched();
+      throw new Error("Intercepted before spawn");
+    });
+    const run = (call: string): ReturnType<typeof h.scheduler.execute> =>
+      h.scheduler.execute({
+        ...h.request(call, "bash", { command: "./w2/task.sh" }, id),
+        environment,
+      });
+    const first = run("first");
+    await expect.poll(() => h.manager.listPending().length).toBe(1);
+    const approval = h.manager.listPending()[0];
+    expect(approval.metadata.rememberable).toBe(true);
+    h.manager.respond(id, approval.id, { type: "always" });
+    await first;
+    await move(other, scriptDir);
+    await run("reordered");
+    await move(scriptDir);
+    await run("unrelated");
+    expect(launched).toHaveBeenCalledTimes(3);
+    await move();
+    await move(scriptDir);
+    const next = run("readded");
+    await expect.poll(() => h.manager.listPending().length).toBe(1);
+    h.manager.respond(id, h.manager.listPending()[0].id, { type: "reject" });
+    expect((await next).status).toBe("rejected");
+    expect(launched).toHaveBeenCalledTimes(3);
+  },
+  15000,
+);

@@ -1,6 +1,6 @@
 import type { ShellExecutionBinding } from "../shell/execution.js";
 import type { ToolExecutionEnvironment } from "../execution/types.js";
-import type { BoundaryReview } from "../sandbox/facts.js";
+import { grantsCurrent, type BoundaryReview } from "../sandbox/facts.js";
 import type { PolicyResult } from "./evaluator.js";
 import path from "node:path";
 import {
@@ -11,6 +11,7 @@ import {
 } from "../utils/path-canonicalize.js";
 import type { ShellCommandAnalysis } from "../shell/analysis/types.js";
 import {
+  physicalShellPath,
   resolveAnalyzedPath,
   ShellPreflightError,
   type ShellKind,
@@ -103,12 +104,13 @@ export async function preflightShellCommand(
   const pipelines = new Set<number>();
   for (const command of analysis.commands) {
     assertPolicy(command, analysis.shellKind, rules);
-    if (command.pipelineId !== undefined && DOWNLOADS.has(command.root))
+    const name = path.win32.basename(command.root);
+    if (command.pipelineId !== undefined && DOWNLOADS.has(name))
       pipelines.add(command.pipelineId);
     if (
       command.pipelineId !== undefined &&
       pipelines.has(command.pipelineId) &&
-      SHELLS.has(command.root)
+      SHELLS.has(name)
     )
       reject(
         "Command pipes downloaded content into a shell; use a reviewed file and explicit execution instead.",
@@ -127,9 +129,20 @@ export async function preflightShellCommand(
         analysis.shellKind,
         rules,
       );
-      return candidate === undefined
-        ? undefined
-        : (input.files ?? localPathQueries).targetPath(candidate);
+      if (!candidate) return;
+      const files = input.files ?? localPathQueries;
+      const cwd = resolveAnalyzedPath(
+        command,
+        ".",
+        input.cwd,
+        analysis.shellKind,
+        rules,
+      );
+      const path =
+        target === command.cdTarget
+          ? candidate
+          : await physicalShellPath(files, cwd ?? input.cwd, target, candidate);
+      return files.targetPath(path);
     };
     // Only execution facts consume a downloaded file, never its output/path argument.
     if (command.executedScript) {
@@ -204,7 +217,18 @@ export function authorizeShell(
     commandPrefix: Object.freeze([...binding.commandPrefix]),
     review: async (): Promise<BoundaryReview> => {
       const checked = await review();
-      return { ...checked, valid: policy.current() && policy.covers(checked) };
+      const valid =
+        policy.current() &&
+        policy.covers(checked) &&
+        grantsCurrent(environment, checked.current);
+      if (valid && policy.commitGrant) {
+        signal.throwIfAborted();
+        environment.assertCurrent?.();
+        const save = policy.commitGrant;
+        policy.commitGrant = undefined;
+        save();
+      }
+      return { ...checked, valid };
     },
   });
   approved.set(authorized, { identity: identity(call), signal, environment });

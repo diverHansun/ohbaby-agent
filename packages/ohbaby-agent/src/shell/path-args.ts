@@ -8,6 +8,7 @@ const PATH_COMMANDS = new Set([
   "copy",
   "del",
   "dir",
+  "df",
   "erase",
   "head",
   "less",
@@ -121,6 +122,7 @@ const PATH_OPTIONS = new Set(["-path", "-literalpath"]);
 const URL_PATTERN = /^[a-z][a-z0-9+.-]*:\/\//iu;
 export interface ShellPathFacts {
   readonly copy?: CopyTarget;
+  readonly scriptWrites?: readonly string[];
   readonly gitWrites?: readonly string[];
   readonly gitPathCandidates?: readonly string[];
   readonly incompleteGit?: boolean;
@@ -187,12 +189,27 @@ function copyPaths(
   return { pathArgs, copy: { sources, recursive } };
 }
 
+/** Recognize arguments here. Git metadata still requires a trusted real program. */
+export function explicitToolName(program: string): string | undefined {
+  return /^\/(?:bin|usr\/bin|usr\/local\/bin|opt\/homebrew\/bin)\/(git|curl|wget)$/u.exec(
+    program,
+  )?.[1];
+}
+
+// An explicit path is only a candidate. Permission also checks the resolved file.
+export function systemQueryName(program: string): string | undefined {
+  return /^\/(?:usr\/)?bin\/(ls|df|free|uname|hostname|whoami|uptime|cat|head|tail|wc|pwd)$/u.exec(
+    program,
+  )?.[1];
+}
+
 /** Command-specific argv semantics only. Shell structure and redirection come from the AST. */
 export function extractShellPathFacts(
   command: ShellCommandFacts,
   powershell = false,
 ): ShellPathFacts {
-  const root = command.root;
+  const query = systemQueryName(command.tokens[0]);
+  const root = query ?? command.root;
   const args = command.tokens.slice(1);
   if (root === "cp") return copyPaths(args, powershell);
   const execution = resolveShellExecutionTarget(command.tokens);
@@ -201,10 +218,29 @@ export function extractShellPathFacts(
   const add = (value: string | undefined): void => {
     if (value && !URL_PATTERN.test(value)) paths.add(value);
   };
-  const directScript = looksLikePath(command.tokens[0] ?? "")
-    ? command.tokens[0]
-    : undefined;
+  const directScript =
+    !query &&
+    root !== "git" &&
+    !DOWNLOADS.has(root) &&
+    looksLikePath(command.tokens[0] ?? "")
+      ? command.tokens[0]
+      : undefined;
   const scripted = execution.executedScript ?? directScript;
+  const scriptWrites = new Set<string>();
+  if (scripted || ["pnpm", "npm", "bun", "yarn"].includes(root)) {
+    for (let i = execution.scriptTokenIndex ?? 0; i < args.length; i++) {
+      const option =
+        /^(?:-o|--(?:out|output|output-dir|outputFile|cache-dir))(?:=(.+))?$/u.exec(
+          args[i],
+        );
+      if (!option) continue;
+      const value = option.at(1) ?? args[++i];
+      if (value && value !== "-") {
+        add(value);
+        scriptWrites.add(value);
+      }
+    }
+  }
   const gitWrites = new Set<string>();
   const gitPathCandidates = new Set<string>();
   let incompleteGit = false;
@@ -223,6 +259,8 @@ export function extractShellPathFacts(
       "restore",
       "diff",
       "status",
+      "show",
+      "--version",
       "ls-files",
       "commit",
       "log",
@@ -328,6 +366,13 @@ export function extractShellPathFacts(
     for (let i = 0; i < args.length; i += 1) {
       const token = args[i];
       const name = token.split("=", 1)[0].toLowerCase();
+      if (root === "curl" && (token === "-b" || name === "--cookie")) {
+        const value = token.includes("=")
+          ? token.slice(token.indexOf("=") + 1)
+          : args[++i];
+        if (value && !value.includes("=")) add(value);
+        continue;
+      }
       if (
         (root === "wget" ? token === "-O" : token === "-o") ||
         ["--output", "--output-document", "-outfile"].includes(name)
@@ -408,6 +453,7 @@ export function extractShellPathFacts(
     }
   }
   return {
+    ...(scriptWrites.size ? { scriptWrites: [...scriptWrites] } : {}),
     ...(root === "git" ? { gitWrites: [...gitWrites], incompleteGit } : {}),
     ...(gitPathCandidates.size
       ? { gitPathCandidates: [...gitPathCandidates] }

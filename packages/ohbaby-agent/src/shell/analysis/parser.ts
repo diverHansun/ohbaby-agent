@@ -9,8 +9,13 @@ import { fileURLToPath } from "node:url";
 declare const OHBABY_SHELL_GRAMMAR_ASSETS: string | undefined;
 import { Parser, Language, type Node } from "web-tree-sitter";
 import { classifyShellCommandDetail } from "../command-classifier.js";
+import { packageManager } from "../interpreters.js";
 import { normalizeGitArgs, safeGitMetadata } from "../git-args.js";
-import { extractShellPathFacts } from "../path-args.js";
+import {
+  explicitToolName,
+  extractShellPathFacts,
+  systemQueryName,
+} from "../path-args.js";
 import type { ShellKind } from "../preflight.js";
 import { computeShellArityKey } from "./arity.js";
 import type { ShellAnalysisResult, ShellCommandAnalysis } from "./types.js";
@@ -236,6 +241,10 @@ function isSimpleShellSyntax(node: Node): boolean {
   switch (node.type) {
     case "program":
       return node.childCount === 1;
+    case "pipeline":
+      return children(node).every(
+        (child) => child.isNamed || child.type === "|",
+      );
     case "list":
       return node.childCount === 3 && node.child(1)?.type === "&&";
     case "redirected_statement":
@@ -244,24 +253,34 @@ function isSimpleShellSyntax(node: Node): boolean {
         if (!child) return false;
         switch (node.fieldNameForChild(i)) {
           case "body":
-          case "name":
             return true;
+          case "name":
+            return !/\/\.\.(?:\/|['"]?$)/u.test(child.text);
           case "argument":
-            // Path preflight normalizes before resolving symlinks. A parent segment after another component can name a different file.
+            // Internal parent segments can depend on intermediate symlinks.
             if (/\/\.\.(?:\/|['"]?$)/u.test(child.text)) return false;
             // The POSIX shell can expand words even when the Bash grammar calls them literal.
             return (
               child.type === "raw_string" ||
               child.type === "string" ||
-              /^[\p{L}\p{N}._/+~-]+$/u.test(child.text)
+              /^[\p{L}\p{N}._/+~:=,@-]+$/u.test(child.text) ||
+              /^HEAD@\{\d+\}$/u.test(child.text)
             );
-          case "redirect":
+          case "redirect": {
+            if (child.type !== "file_redirect") return false;
+            if (/^\d*[<>]&[ \t]*(?:\d+|-)$/u.test(child.text)) return true;
+            const dest = child.childForFieldName("destination");
             return (
-              child.type === "file_redirect" &&
-              /^(?:\d*(?:>>?|>\||&>>?)[ \t]*\/dev\/null|\d*>&[ \t]*(?:\d+|-))$/u.test(
-                child.text,
-              )
+              !!dest &&
+              /^(?:\d*(?:>>?|>\||<)|&>>?)[ \t]*$/u.test(
+                child.text.slice(0, dest.startIndex - child.startIndex),
+              ) &&
+              !/\/\.\.(?:\/|['"]?$)/u.test(dest.text) &&
+              (dest.type === "raw_string" ||
+                dest.type === "string" ||
+                /^[\p{L}\p{N}._/+~-]+$/u.test(dest.text))
             );
+          }
           default:
             return false;
         }
@@ -320,12 +339,21 @@ export async function analyzeShellCommand(
           if (or)
             reasons.add("OR control flow makes directory changes uncertain.");
           const nested = { ...context, conditional: context.conditional || or };
-          for (const [i, child] of namedChildren(node).entries())
-            walk(
-              child,
-              nested,
-              i === namedChildren(node).length - 1 ? redirects : [],
-            );
+          // A redirect can make an && list the first child of a pipeline.
+          // Only the last command in that list feeds the pipe.
+          const steps = namedChildren(node);
+          for (const [i, child] of steps.entries()) {
+            const last = i === steps.length - 1;
+            if (
+              !last &&
+              (node.parent?.type === "pipeline" ||
+                (node.parent?.type === "redirected_statement" &&
+                  node.parent.parent?.type === "pipeline"))
+            )
+              nested.pipelineId = undefined;
+            else nested.pipelineId = context.pipelineId;
+            walk(child, nested, last ? redirects : []);
+          }
           context.lastDirectoryChange = nested.lastDirectoryChange;
           context.cwd = nested.conditional ? undefined : nested.cwd;
           return;
@@ -432,29 +460,36 @@ export async function analyzeShellCommand(
             }
           }
           const dynamic =
-            hasDynamic(node) || values.some((value) => value === undefined);
+            hasDynamic(node) ||
+            values.some((value) => value === undefined) ||
+            (shellKind === "zsh" && nodes.some((n) => n.text.startsWith("=")));
           if (dynamic)
             reasons.add("Command or argument uses dynamic expansion.");
 
           const effective = unwrap(rawTokens);
           const safe = unwrap(values.map((value) => value ?? ""));
-          const root = (effective.tokens[0] ?? "")
+          const rawRoot = (effective.tokens[0] ?? "")
             .toLowerCase()
             .replace(/\.exe$/u, "");
+          const program = effective.tokens.at(0) ?? "";
+          const literalPath = program.startsWith("/") && name.text === program;
           simpleSyntax &&=
-            name.text === root && name.text === effective.tokens[0];
+            literalPath || (name.text === rawRoot && name.text === program);
+          const root =
+            explicitToolName(program) ?? packageManager(program) ?? rawRoot;
           if (values[0] === undefined || !root)
             reasons.add("Command name cannot be determined.");
           const commandCwd = effective.cwdUnknown ? undefined : context.cwd;
           if (effective.cwdUnknown)
             reasons.add("Wrapper changes the execution cwd.");
-          const { gitWrites, copy, ...facts } = extractShellPathFacts(
-            {
-              root,
-              tokens: safe.tokens,
-            },
-            powershell,
-          );
+          const { gitWrites, scriptWrites, copy, ...facts } =
+            extractShellPathFacts(
+              {
+                root,
+                tokens: safe.tokens,
+              },
+              powershell,
+            );
           if (root === "cp" && !copy)
             reasons.add("Copy options or targets cannot be determined.");
           const paths = [...facts.pathArgs];
@@ -469,7 +504,8 @@ export async function analyzeShellCommand(
             operation:
               original === facts.executedScript
                 ? "execute"
-                : gitWrites?.includes(original) ||
+                : scriptWrites?.includes(original) ||
+                    gitWrites?.includes(original) ||
                     facts.downloadTargets?.includes(original) ||
                     [
                       "tee",
@@ -491,16 +527,50 @@ export async function analyzeShellCommand(
                   ? "write"
                   : "read",
           }));
+          if (
+            facts.executedScript &&
+            scriptWrites?.includes(facts.executedScript)
+          )
+            operations.push({
+              original: facts.executedScript,
+              operation: "write",
+            });
+          const query = systemQueryName(effective.tokens[0]);
+          if (query)
+            operations.push({
+              original: effective.tokens[0],
+              operation: "read",
+            });
+          if (
+            (query ?? root) === "pwd" ||
+            (["ls", "df", "find", "rg", "grep"].includes(query ?? root) &&
+              !paths.length)
+          )
+            operations.push({ original: ".", operation: "read" });
           if (facts.executedScript && !paths.includes(facts.executedScript))
             operations.unshift({
               original: facts.executedScript,
               operation: "execute",
             });
           if (["pnpm", "npm", "yarn", "bun"].includes(root))
-            operations.push(
-              { original: ".", operation: "execute" },
-              { original: "package.json", operation: "execute" },
-            );
+            operations.push({ original: "package.json", operation: "execute" });
+          if (facts.interpreter) {
+            for (
+              let i = 1;
+              i < safe.tokens.length && safe.tokens[i] !== facts.executedScript;
+              i++
+            ) {
+              const option =
+                /^(?:-r|--require|--import|--loader|--experimental-loader|--rcfile|--init-file)(?:=(.+))?$/u.exec(
+                  safe.tokens[i],
+                );
+              if (!option) continue;
+              const entry = option.at(1) ?? safe.tokens[++i];
+              if (entry && /^(?:\.{1,2}\/|\/)/u.test(entry))
+                operations.push({ original: entry, operation: "execute" });
+              reasons.add("Interpreter can load another script.");
+            }
+          }
           const gitEnvironment: Record<string, string> = {};
           if (root === "git") {
             const assignments = [
@@ -578,7 +648,7 @@ export async function analyzeShellCommand(
             }
             if (!powershell && operator) {
               if (
-                operator === ">&" &&
+                (operator === ">&" || operator === "<&") &&
                 target !== undefined &&
                 /^(?:\d+|-)$/u.test(target)
               )
@@ -603,7 +673,7 @@ export async function analyzeShellCommand(
               paths.push(target);
               operations.push({
                 original: target,
-                ...(root === "git" ? { redirect: true } : {}),
+                redirect: true,
                 operation: redirect.text.includes(">") ? "write" : "read",
               });
             } else if (targetNode)

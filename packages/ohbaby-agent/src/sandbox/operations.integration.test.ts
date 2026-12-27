@@ -308,6 +308,7 @@ it("B10 preserves Git selectors and rechecks every redacted destination without 
   const readGit: GitReader = ({ args, globals, env }) => {
     expect(globals).toEqual(["-C", "sub", "-c", "push.default=current"]);
     expect(env.GIT_DIR).toBe("/meta");
+    if (args[1] === "-z") return Promise.resolve([]);
     if (args[0] === "rev-parse") return Promise.resolve(["/repo/sub"]);
     if (args[0] === "remote")
       return Promise.resolve([
@@ -321,7 +322,7 @@ it("B10 preserves Git selectors and rechecks every redacted destination without 
       workdir: "/repo",
       shellKind: "bash",
       command:
-        "GIT_DIR=/meta git -C sub -c push.default=current push -u origin feature/docs",
+        "GIT_DIR=/meta /usr/bin/git -C sub -c push.default=current push -u origin feature/docs",
       readGit,
     });
   const result = await run();

@@ -116,7 +116,7 @@ describe.skipIf(process.platform === "win32")("Bash per-call directory", () => {
       expect(spawn.mock.calls.at(-1)?.[0].cwd).toBe(expected);
     }
     execFileSync("git", ["init", "-q", other]);
-    const result = await bash("git status --short", other);
+    const result = await bash("/usr/bin/git status --short", other);
     expect(result.status, result.error?.message).toBe("success");
     expect(readGit).toHaveBeenCalled();
     for (const [input] of readGit.mock.calls) expect(input.cwd).toBe(other);

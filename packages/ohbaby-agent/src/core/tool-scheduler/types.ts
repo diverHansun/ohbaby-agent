@@ -278,6 +278,7 @@ export interface PermissionPort {
     readonly fsId?: string;
     readonly assertTarget?: () => void;
     readonly revalidate?: () => Promise<boolean>;
+    readonly deferGrant?: (save: () => void) => void;
     readonly grantKey?: string;
     readonly explicitApproval?: boolean;
     readonly displayCommand?: string;

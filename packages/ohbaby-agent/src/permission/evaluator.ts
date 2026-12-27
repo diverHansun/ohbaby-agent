@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+import { projectTask } from "../shell/interpreters.js";
+import { resolveAnalyzedPath } from "../shell/preflight.js";
 import { coveringRoots, type BoundaryFacts } from "../sandbox/facts.js";
 import { redactGit } from "../sandbox/git.js";
 import { deniesDirectoryRead, exactGrantKey, fileGrantKey } from "./matcher.js";
@@ -7,7 +8,7 @@ import type { PermissionStateStore, Level } from "./types.js";
 import { permissionForCall } from "./state.js";
 import { localPaths } from "../utils/path-canonicalize.js";
 import { normalizeGitArgs } from "../shell/git-args.js";
-import { resolveAnalyzedPath } from "../shell/preflight.js";
+import { systemQueryName } from "../shell/path-args.js";
 import { isDefaultApprovalCommand } from "./default-approval.js";
 
 import {
@@ -73,11 +74,7 @@ function isDefaultApproved(analysis: PermissionCall["shellAnalysis"]): boolean {
   return (
     !!analysis?.simpleSyntax &&
     analysis.commands.every((command, i) =>
-      isDefaultApprovalCommand(
-        command,
-        i < analysis.commands.length - 1,
-        analysis.workdir,
-      ),
+      isDefaultApprovalCommand(command, i < analysis.commands.length - 1),
     )
   );
 }
@@ -207,12 +204,41 @@ export interface PolicyResult {
   basis: readonly ("workspace" | "default" | "rule" | "approval" | "level")[];
   current(): boolean;
   useGrant(): void;
+  commitGrant?: () => void;
   covers(review: import("../sandbox/facts.js").BoundaryReview): boolean;
+}
+function ordinaryGit(op: string, args: readonly string[]): boolean {
+  const options = (pattern: RegExp): boolean =>
+    args.every((a) => !a.startsWith("-") || a === "--" || pattern.test(a));
+  switch (op) {
+    case "status":
+      return options(/^(?:-[sb]+|--(?:short|branch|porcelain(?:=v[12])?))$/u);
+    case "diff":
+    case "log":
+      return (
+        options(
+          /^(?:-[pbcmu]|-\d+|--(?:stat|name-only|name-status|oneline|source|cached|staged|no-color|no-ext-diff|no-textconv|patch))$/u,
+        ) && !args.some((a) => a.includes(":"))
+      );
+    case "show":
+      return args.length === 1 && /^[\w./-]+:[^:]+$/u.test(args[0]);
+    case "ls-files":
+      return options(
+        /^(?:-[mco]+|--(?:cached|modified|others|exclude-standard))$/u,
+      );
+    case "branch":
+      return !args.length;
+    case "add":
+      return options(/^(?:-A|--all|-u|--update)$/u);
+    case "commit":
+      return args.length === 2 && ["-m", "--message"].includes(args[0]);
+    default:
+      return false;
+  }
 }
 function commandPolicy(
   input: PolicyInput,
   automatic: boolean,
-  defaultApproved: boolean,
 ): PermissionDecision {
   const { shellAnalysis: analysis, facts, environment } = input;
   if (!analysis || !facts || !environment)
@@ -221,7 +247,11 @@ function commandPolicy(
     return ask("Confirm deletion", { rememberable: false });
   let gitIndex = 0;
   let needsApproval = false;
-  for (const command of analysis.commands) {
+  if (!analysis.simpleSyntax)
+    return ask("Uncertain command syntax or program override", {
+      rememberable: false,
+    });
+  for (const [index, command] of analysis.commands.entries()) {
     const { root, tokens, executedScript } = command;
     if (command.hasDynamic || command.inlineEval)
       return ask("Dynamic command", { rememberable: false });
@@ -232,96 +262,140 @@ function commandPolicy(
       )
     )
       return ask("Confirm deletion", { rememberable: false });
+    const program = facts.programs?.find((p) => p.index === index);
+    const entry = (name: string): boolean => {
+      const lexical = resolveAnalyzedPath(
+        command,
+        name,
+        analysis.workdir ?? environment.workdir,
+        analysis.shellKind,
+        environment.fs.paths,
+      );
+      return facts.operations.some(
+        (o) =>
+          o.operation === "execute" &&
+          o.lexical === lexical &&
+          o.type === "file" &&
+          !!o.version,
+      );
+    };
     if (["npm", "pnpm", "yarn", "bun"].includes(root)) {
       const task = tokens[1] ?? "";
       if (/^(?:i|install|add|ci|reinstall)$/u.test(task))
         return ask("Confirm dependency installation", { rememberable: false });
-      const separator = tokens.indexOf("--");
-      if (
-        separator >= 0 &&
-        tokens
-          .slice(separator + 1)
-          .some((arg) =>
-            /(?:^|=)(?:[a-z]:)?[\\/]|(?:^|[=\\/])\.\.(?:[\\/]|$)/iu.test(arg),
-          )
-      )
-        return ask("Confirm forwarded path arguments", { rememberable: false });
-      if (
-        tokens.some((a) =>
-          /^(?:--prefix|--cwd|--dir|-C|-w|--workspaces?|--filter|-r|--recursive)/u.test(
-            a,
-          ),
-        )
-      ) {
+      if (program && projectTask(tokens) && entry("package.json")) {
         needsApproval = true;
         continue;
       }
-      if (/^(?:test|build|check|typecheck|lint|run|run-script)$/u.test(task)) {
-        const manifest = resolveAnalyzedPath(
-          command,
-          "package.json",
-          analysis.workdir ?? environment.workdir,
-          analysis.shellKind,
-          environment.fs.paths,
-        );
-        // Bun can also report the task name as an executed script.
-        needsApproval ||= !facts.operations.some(
-          (o) =>
-            o.operation === "execute" &&
-            o.original === "package.json" &&
-            o.lexical === manifest &&
-            o.type === "file" &&
-            o.roots.some((r) => r.kind === "workspace"),
-        );
-        continue;
-      }
+      return ask("Confirm project task or package manager execution", {
+        rememberable: false,
+      });
     }
-    if (defaultApproved) continue;
-    if (root === "git") {
-      const git = facts.git.at(gitIndex++);
-      const [op, ...args] = normalizeGitArgs(tokens.slice(1));
-      if (
-        !git?.complete ||
-        !git.repository ||
-        !coveringRoots(environment, git.repository, "execute").some(
-          (r) => r.kind === "workspace",
-        )
-      )
-        return ask("Unverified repository or target", { rememberable: false });
-      if (op === "push") {
-        if (!automatic || !git.configured || !git.refs.length)
-          return ask("Confirm Git push", { rememberable: false });
-      } else if (
-        !["add", "commit", "status", "diff", "log", "show", "branch"].includes(
-          op,
-        ) ||
-        args.some((a) =>
-          /^--(?:amend|fixup|squash|delete|force)|^-[dD]$/u.test(a),
-        ) ||
-        (op === "branch" && args.length)
-      )
-        return ask("Confirm Git operation", { rememberable: false });
-      continue;
-    }
+    const system = systemQueryName(tokens[0]);
     if (
-      executedScript &&
-      facts.operations.some(
+      system &&
+      !facts.operations.some(
         (o) =>
-          o.operation === "execute" &&
-          o.original === executedScript &&
-          o.type === "file",
+          o.original === tokens[0] &&
+          o.type === "file" &&
+          systemQueryName(o.realpath) === system,
+      )
+    )
+      return ask("Unverified system program", { rememberable: false });
+    if (
+      isDefaultApprovalCommand(
+        command,
+        index < analysis.commands.length - 1,
+        true,
       )
     )
       continue;
+    if (root === "git") {
+      const git = facts.git.at(gitIndex++);
+      const [op, ...args] = normalizeGitArgs(tokens.slice(1));
+      if (!git?.complete || !program)
+        return ask("Unverified Git program or configuration", {
+          rememberable: false,
+        });
+      if (op === "--version" && !args.length) continue;
+      if (
+        !git.repository ||
+        (["add", "commit", "push"].includes(op) &&
+          !coveringRoots(environment, git.repository, "execute").some(
+            (r) => r.kind === "workspace",
+          ))
+      )
+        return ask("Unverified repository or target", { rememberable: false });
+      const flags = args.includes("--")
+        ? args.slice(0, args.indexOf("--"))
+        : args;
+      const patch =
+        (["log", "diff"].includes(op) &&
+          flags.some((a) => ["-p", "--patch", "-u", "-c"].includes(a))) ||
+        (op === "diff" &&
+          !flags.some((a) =>
+            ["--stat", "--name-only", "--name-status"].includes(a),
+          ));
+      if (patch) {
+        const paths = args.includes("--")
+          ? args.slice(args.indexOf("--") + 1)
+          : [];
+        if (
+          tokens.includes("-C") ||
+          !paths.length ||
+          !paths.every((path) =>
+            facts.operations.some(
+              (o) =>
+                o.operation === "read" &&
+                o.original === path &&
+                o.lexical ===
+                  resolveAnalyzedPath(
+                    command,
+                    path,
+                    analysis.workdir ?? environment.workdir,
+                    analysis.shellKind,
+                    environment.fs.paths,
+                  ) &&
+                o.type === "file",
+            ),
+          )
+        )
+          return ask("Git may show file contents beyond the verified paths", {
+            rememberable: false,
+          });
+      }
+      if (op === "push") {
+        if (!automatic || !git.configured || !git.refs.length)
+          return ask("Confirm Git push", { rememberable: false });
+      } else if (!ordinaryGit(op, args))
+        return ask("Confirm Git operation", { rememberable: false });
+      if (git.hooks?.length) {
+        if (!git.hooks.every(entry))
+          return ask("Unverified Git hook", { rememberable: false });
+        needsApproval = true;
+      }
+      continue;
+    }
+    if (executedScript) {
+      if (
+        ["source", "."].includes(root) ||
+        !entry(executedScript) ||
+        (command.interpreter && (!program || tokens[1] !== executedScript)) ||
+        (!command.interpreter && !tokens[0].includes("/"))
+      )
+        return ask("Unverified script or interpreter", { rememberable: false });
+      needsApproval = true;
+      continue;
+    }
     if (
-      ["cp", "touch", "mkdir", "tee", "echo", "printf", "cat", "cd"].includes(
-        root,
-      ) &&
+      ["cp", "touch", "mkdir", "tee", "echo", "printf"].includes(root) &&
       facts.operations.length &&
       !command.source.includes("sudo") &&
       (command.operations?.length ?? 0) > 0
     )
       continue;
+    if (root !== "curl" || !command.downloadTargets?.length)
+      return ask("Unverified command or options", { rememberable: false });
     needsApproval = true;
   }
   return needsApproval ? ask("This command needs your approval.") : allow();
@@ -355,9 +429,15 @@ export function decideTool(
           ? "search recursively"
           : o.operation,
         redactGit(o.realpath),
+        ...(o.lexical !== o.realpath ? ["via", redactGit(o.lexical)] : []),
+        ...o.sensitive.map((hit) => "(" + hit.reason + ")"),
         ...o.missingParents.map((p) => "mkdir " + redactGit(p)),
       ].join(" "),
     ),
+    ...(facts?.programs ?? []).map(
+      (p) => (p.search ? "PATH candidate " : "program ") + redactGit(p.path),
+    ),
+    ...(facts?.incompleteReasons ?? []).map(redactGit),
     ...(facts?.git ?? []).map((g) =>
       redactGit([g.repository, ...g.urls, ...g.refs].join(" ")),
     ),
@@ -439,12 +519,11 @@ export function decideTool(
         "Search target changed from a file to a directory. Confirm recursive search",
         { rememberable: false },
       );
-    const defaultApproved = !!facts && isDefaultApproved(shellAnalysis);
     if (
       input.explicitApproval ||
       sensitive ||
       display !== command ||
-      (facts?.complete === false && !defaultApproved) ||
+      facts?.complete === false ||
       shellAnalysis?.completeness === "incomplete"
     )
       return ask(
@@ -458,9 +537,7 @@ export function decideTool(
     if (input.externalTool && !evaluateSessionAllowRules(input, rules))
       return ask("Confirm external tool", { rememberable: false });
     if (initial) return initial;
-    const base = shellAnalysis
-      ? commandPolicy(input, automatic, defaultApproved)
-      : allow();
+    const base = shellAnalysis ? commandPolicy(input, automatic) : allow();
     if (base.type === "ask" && base.rememberable === false) return base;
     if (input.customPath)
       return ask("Confirm external tool target", { rememberable: false });
@@ -485,8 +562,22 @@ export function decideTool(
       else missing.push(index);
     }
     const commandApproval =
-      base.type === "ask" && !evaluateSessionAllowRules(input, rules);
+      base.type === "ask" &&
+      (targets.some((o) => o.operation === "execute") ||
+        !evaluateSessionAllowRules(input, rules));
     if (!missing.length && !commandApproval) return allow();
+    // Trust in a bare login query is for this invocation only.
+    if (
+      shellAnalysis?.commands.some(
+        (c, index) =>
+          !c.executedScript &&
+          !["pwd", "cd", "printf", "echo"].includes(c.root) &&
+          !facts?.programs?.some((p) => p.index === index && !p.search),
+      )
+    )
+      return ask("Program identity could not be confirmed for reuse.", {
+        rememberable: false,
+      });
     const identity =
       env &&
       exactGrantKey(
@@ -503,13 +594,7 @@ export function decideTool(
         ? JSON.stringify([identity, missing, commandApproval])
         : identity;
     if (key && env?.workspace && env.fs.id !== "local") {
-      const commandScope = command && [
-        env.platform,
-        env.process.shellPath,
-        createHash("sha256")
-          .update(JSON.stringify(Object.entries(env.commandEnv ?? {})))
-          .digest("hex"),
-      ];
+      const commandScope = command && [env.platform, env.process.shellPath];
       key = JSON.stringify([
         env.workspace,
         env.workspaceGrant,
@@ -536,6 +621,10 @@ export function decideTool(
           (index === 0 ||
             index > targets.length ||
             basis[index - 1] === "approval" ||
+            (!!shellAnalysis &&
+              (targets[index - 1]?.operation === "execute" ||
+                targets[index - 1]?.operation === "write" ||
+                facts?.complete === false)) ||
             input.explicitApproval === true ||
             input.expandedSearch),
       )
@@ -587,6 +676,8 @@ export function decideTool(
       (!!facts &&
         !review.changed.length &&
         !review.gitChanged &&
+        !review.grantsChanged &&
+        !review.programsChanged &&
         review.current.complete === facts.complete &&
         !review.current.operations.some((o) => o.restrictions.length) &&
         review.coverageChanged.every(

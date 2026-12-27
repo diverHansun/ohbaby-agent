@@ -850,9 +850,13 @@ export function createToolScheduler(
       }
       throw error;
     }
-    // Remote adapters own cancellation after dispatch. A selected host directory
-    // has no transport, so keep its grant listener through local execution.
-    if (environment?.fs.id !== "local") prepared.target?.handoff();
+    // A Shell reservation can still go back to approval. Transfer its
+    // cancellation listener only when the process actually dispatches.
+    if (
+      environment?.fs.id !== "local" &&
+      !trustedToolAdmission(tool)?.prepareShell
+    )
+      prepared.target?.handoff();
     takeOwnership();
     const cleanup = runCleanup.begin(owner.runId);
     let timedOut = false;
@@ -1796,9 +1800,11 @@ export function createToolScheduler(
           environment = await waitForAbortable(
             () =>
               binding.acquire(
-                !!admission.fileAccess &&
-                  admission.fileAccess !== "write" &&
-                  request.params.verify_write === undefined,
+                admission.prepareShell
+                  ? "shell"
+                  : !!admission.fileAccess &&
+                      admission.fileAccess !== "write" &&
+                      request.params.verify_write === undefined,
               ),
             controller.signal,
           );
@@ -1975,7 +1981,7 @@ export function createToolScheduler(
           if (!(error instanceof AdmissionChangedError)) throw error;
           // Registered Bash raises AdmissionChangedError only before spawn.
           if (
-            (prepared.target && env?.fs.id !== "local") ||
+            (prepared.target && env?.fs.id !== "local" && !prepareShell) ||
             (prepared.call.startedAt !== undefined && !prepareShell)
           )
             throw new Error("Execution target or permission changed");

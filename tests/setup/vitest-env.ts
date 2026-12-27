@@ -21,3 +21,20 @@ fs.mkdirSync(testHome, { recursive: true });
 
 process.env.HOME = testHome;
 process.env.USERPROFILE = testHome;
+
+// pnpm exec adds a cwd-dependent lookup directory. Keep the test runner's
+// tools fixed when a fixture changes cwd. Override tests set PATH explicitly.
+if (process.env.PATH)
+  process.env.PATH = process.env.PATH.split(path.delimiter)
+    .map((dir) => (dir === "./node_modules/.bin" ? path.resolve(dir) : dir))
+    .join(path.delimiter);
+
+// Fixture repositories must not inherit injected configuration from the runner.
+for (const name of Object.keys(process.env)) {
+  if (
+    /^GIT_(?:CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+|PARAMETERS)|PAGER|EXTERNAL_DIFF)$/u.test(
+      name,
+    )
+  )
+    delete process.env[name];
+}

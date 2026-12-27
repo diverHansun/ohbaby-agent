@@ -380,7 +380,9 @@ describe("file tools scheduler integration", () => {
         store,
         terminationManagesObservation: true,
       });
-      const ask = vi.fn(() => Promise.resolve("reject" as const));
+      const ask = vi
+        .fn<() => Promise<"once" | "reject">>(() => Promise.resolve("reject"))
+        .mockResolvedValueOnce("once");
       const scheduler = createToolScheduler({ bus, permission: { ask } });
       for (const tool of createBuiltinTools({
         shellJobRegistry,
@@ -423,7 +425,7 @@ describe("file tools scheduler integration", () => {
         expect(started.status, started.error?.message).toBe("success");
         const job_id = started.metadata?.jobId;
         expect(job_id).toBeTruthy();
-        expect(ask).not.toHaveBeenCalled();
+        expect(ask).toHaveBeenCalledOnce();
         expect(store.get(String(job_id))).toMatchObject({
           workspaceKey: tempRoot,
           cwd: outsideRoot,
@@ -452,7 +454,7 @@ describe("file tools scheduler integration", () => {
             (await run("bash", { command, cwd: outsideRoot }, child)).status,
           ).toBe("rejected");
         }
-        expect(ask).toHaveBeenCalledTimes(4);
+        expect(ask).toHaveBeenCalledTimes(5);
         expect(await fs.readFile(script, "utf8")).toContain("echo ready");
         const stopped = await run("task", { action: "stop", job_id });
         expect(stopped.metadata).toMatchObject({ status: "cancelled" });

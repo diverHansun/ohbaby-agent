@@ -20,11 +20,17 @@ import {
 const workdir = process.cwd();
 const readGit: GitReader = ({ args }) =>
   Promise.resolve(
-    args[0] === "rev-parse"
-      ? [workdir]
-      : args[0] === "remote"
-        ? ["https://example.test/repo"]
-        : ["main"],
+    args[1] === "-z"
+      ? []
+      : args[0] === "rev-parse"
+        ? [
+            args[1] === "--show-toplevel"
+              ? workdir
+              : path.join(workdir, "empty-hooks-fixture"),
+          ]
+        : args[0] === "remote"
+          ? ["https://example.test/repo"]
+          : ["main"],
   );
 const inspect = (
   command: string,
@@ -40,13 +46,14 @@ const inspect = (
 async function gitPolicy(
   command: string,
   reader = readGit,
+  cwd = workdir,
 ): Promise<{ decision: PermissionDecision; facts: BoundaryFacts }> {
   const store = createPermissionState({ bus: createBus() });
-  const environment = createTestEnvironment({ workdir });
-  const shellAnalysis = await analyzeShellCommand(command, "bash");
+  const environment = createTestEnvironment({ workdir: cwd });
+  const shellAnalysis = await analyzeShellCommand(command, "bash", cwd);
   const shell = await preflightSandboxShellAnalysis({
     shellAnalysis,
-    workdir,
+    workdir: cwd,
     readGit: reader,
   });
   const facts = await inspectBoundary(environment, [], shell);
@@ -80,7 +87,7 @@ it.each([
 ])(
   "requires one-time approval for the sensitive read in %s",
   async (command) => {
-    const { decision, facts } = await gitPolicy(command);
+    const { decision, facts } = await gitPolicy("/usr/bin/" + command);
     expect(facts.operations.find((op) => op.original === ".env")).toMatchObject(
       {
         operation: "read",
@@ -102,8 +109,8 @@ it.each([
   "diff main/feature/docs",
   "log HEAD@{1}",
 ])("does not create file operations for revisions in git %s", async (args) => {
-  const { decision, facts } = await gitPolicy("git " + args);
-  expect(decision.type).toBe("allow");
+  const { decision, facts } = await gitPolicy("/usr/bin/git " + args);
+  expect(decision.type).toBe(args.startsWith("diff") ? "ask" : "allow");
   expect(facts.operations.map((op) => op.original)).toEqual([workdir]);
 });
 it("keeps explicit paths, existing paths and sensitive aliases after Git -C", async () => {
@@ -115,7 +122,7 @@ it("keeps explicit paths, existing paths and sensitive aliases after Git -C", as
     await fs.symlink("../.env", path.join(root, "sub", "alias"));
     const check = (args: string): ReturnType<typeof preflightSandboxCommand> =>
       preflightSandboxCommand({
-        command: "git -C sub " + args,
+        command: "/usr/bin/git -C sub " + args,
         workdir: root,
         shellKind: "bash",
         readGit: () => Promise.resolve([root]),
@@ -148,7 +155,9 @@ it("only auto-approves a configured push without overrides or mirroring", async 
       );
     return readGit(input);
   };
-  expect((await gitPolicy("git push", reader)).decision.type).toBe("allow");
+  expect((await gitPolicy("/usr/bin/git push", reader)).decision.type).toBe(
+    "allow",
+  );
   for (const command of [
     "git -c remote.origin.pushurl=https://other.test/repo push",
     "GIT_CONFIG_NOSYSTEM=1 git push",
@@ -157,7 +166,7 @@ it("only auto-approves a configured push without overrides or mirroring", async 
     expect(facts.git[0].configured).toBe(false);
     expect(decision.type).toBe("ask");
   }
-  const mirror = await gitPolicy("git push", (input) =>
+  const mirror = await gitPolicy("/usr/bin/git push", (input) =>
     input.args.join(" ") === "config --bool --get remote.origin.mirror"
       ? Promise.resolve(["true"])
       : reader(input),
@@ -169,6 +178,8 @@ it("only auto-approves a configured push without overrides or mirroring", async 
 it("reads remote mirror as a Git boolean, including a key with no value", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "git-mirror-"));
   try {
+    // A system credential helper independently makes push require review.
+    vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
     execFileSync("git", ["init", "--quiet", "-b", "main", root]);
     const config = path.join(root, ".git", "config");
     const base = await fs.readFile(config, "utf8");
@@ -187,14 +198,23 @@ it("reads remote mirror as a Git boolean, including a key with no value", async 
           "\n",
       );
       const result = await preflightSandboxCommand({
-        command: "git push origin main",
+        command: "/usr/bin/git push origin main",
         workdir: root,
         shellKind: "bash",
         readGit: readLocalGit,
       });
       expect(result.git?.[0].complete, mirror).toBe(mirror === "mirror = off");
     }
+    await fs.appendFile(config, "\n[credential]\nhelper = fixture\n");
+    const { facts, decision } = await gitPolicy(
+      "/usr/bin/git push origin main",
+      readLocalGit,
+      root,
+    );
+    expect(facts.git[0].complete).toBe(false);
+    expect(decision).toMatchObject({ type: "ask", rememberable: false });
   } finally {
+    vi.unstubAllEnvs();
     await fs.rm(root, { recursive: true, force: true });
   }
 });
@@ -338,12 +358,12 @@ it("resolves output options after -C and distinguishes patch inputs", async () =
 it.each([":main", "+:main", "+ :main", ":", "--delete main"])(
   "does not classify push origin %s as ordinary",
   async (spec) => {
-    expect((await inspect("git push origin " + spec)).git?.[0].complete).toBe(
-      false,
-    );
-    expect((await inspect("git push origin HEAD:main")).git?.[0].complete).toBe(
-      true,
-    );
+    expect(
+      (await inspect("/usr/bin/git push origin " + spec)).git?.[0].complete,
+    ).toBe(false);
+    expect(
+      (await inspect("/usr/bin/git push origin HEAD:main")).git?.[0].complete,
+    ).toBe(true);
   },
 );
 it("never replays unsafe environment or configuration during discovery", async () => {
@@ -379,20 +399,24 @@ it("never replays unsafe environment or configuration during discovery", async (
     vi.stubEnv("GIT_TRACE", trace);
     vi.stubEnv("GIT_TRACE2_EVENT", trace);
     const query = {
+      program: "/usr/bin/git",
       cwd: workdir,
       args: ["rev-parse", "--show-toplevel"],
       globals: [],
       env: {},
     };
     expect(await readLocalGit(query)).toHaveLength(1);
-    expect(
-      await readLocalGit({
+    await expect(
+      readLocalGit({
         ...query,
         globals: ["-c", "trace2.eventTarget=" + trace],
       }),
-    ).toEqual([]);
-    expect(await readLocalGit({ ...query, env: { GIT_TRACE: trace } })).toEqual(
-      [],
+    ).rejects.toThrow("Unsupported Git metadata");
+    await expect(
+      readLocalGit({ ...query, env: { GIT_TRACE: trace } }),
+    ).rejects.toThrow("Unsupported Git metadata");
+    await expect(readLocalGit({ ...query, args: ["status"] })).rejects.toThrow(
+      "Unsupported Git metadata",
     );
     expect(await fs.readdir(root)).toEqual([]);
   } finally {
@@ -400,3 +424,112 @@ it("never replays unsafe environment or configuration during discovery", async (
     await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+it.each([
+  "git show HEAD:.env",
+  "git show unknown",
+  "git diff",
+  "git diff -- .",
+  "git log -u",
+  "git log -c",
+  "git diff --stat -u",
+  "git log -p",
+  "git diff --ext-diff",
+  "git log --show-signature",
+  "git commit",
+  "git add --interactive",
+])("requires one-time approval for %s", async (command) => {
+  const { decision, facts } = await gitPolicy("/usr/bin/" + command);
+  expect(decision).toMatchObject({ type: "ask", rememberable: false });
+  if (command.endsWith(":.env"))
+    expect(
+      facts.operations.find((o) => o.original === ".env")?.sensitive,
+    ).not.toHaveLength(0);
+});
+it("only queries the trusted Git program and treats metadata errors as unknown", async () => {
+  const git = vi.fn(readGit);
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "git-program-"));
+  try {
+    await fs.writeFile(path.join(root, "git"), "# fake", { mode: 0o755 });
+    const result = await preflightSandboxCommand({
+      command: "git status",
+      shellKind: "bash",
+      workdir: root,
+      env: { PATH: root },
+      readGit: git,
+    });
+    expect(git).not.toHaveBeenCalled();
+    expect(result.completeness).toBe("incomplete");
+    expect(
+      (
+        await gitPolicy("/usr/bin/git status", async (input) => {
+          if (input.args[0] === "config") throw new Error("failed");
+          return readGit(input);
+        })
+      ).decision,
+    ).toMatchObject({ type: "ask", rememberable: false });
+    expect((await gitPolicy("/usr/bin/git --version", git)).decision).toEqual({
+      type: "allow",
+    });
+    expect(git).not.toHaveBeenCalled();
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+it("S3 does not exclude Git external execution when inherited settings or a submodule are present", async () => {
+  const pathToRepo = await fs.mkdtemp(path.join(os.tmpdir(), "git-submodule-"));
+  try {
+    const query = (): ReturnType<typeof preflightSandboxCommand> =>
+      preflightSandboxCommand({
+        command: "/usr/bin/git status",
+        workdir: pathToRepo,
+        shellKind: "bash",
+        readGit: ({ args }) =>
+          Promise.resolve(
+            args[0] === "config"
+              ? []
+              : args[1] === "--show-toplevel"
+                ? [pathToRepo]
+                : [path.join(pathToRepo, "hooks")],
+          ),
+      });
+    expect((await query()).completeness).toBe("complete");
+    vi.stubEnv("GIT_CONFIG_COUNT", "1");
+    expect((await query()).completeness).toBe("incomplete");
+    vi.unstubAllEnvs();
+    await fs.writeFile(path.join(pathToRepo, ".gitmodules"), "[submodule]");
+    expect((await query()).completeness).toBe("incomplete");
+  } finally {
+    vi.unstubAllEnvs();
+    await fs.rm(pathToRepo, { recursive: true, force: true });
+  }
+});
+
+it.skipIf(process.platform === "win32")(
+  "S3 limits known runtime overrides to Git commands with hooks",
+  async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "git-runtime-"));
+    try {
+      const hook = path.join(root, "pre-commit");
+      const query = (): ReturnType<typeof preflightSandboxCommand> =>
+        preflightSandboxCommand({
+          command: "/usr/bin/git commit -m ok",
+          workdir: root,
+          shellKind: "bash",
+          readGit: ({ args }) =>
+            Promise.resolve(args[0] === "config" ? [] : [root]),
+        });
+      vi.stubEnv("NODE_OPTIONS", "--require=fixture");
+      expect((await query()).completeness).toBe("complete");
+      await fs.writeFile(hook, "#!/usr/bin/env node\n", { mode: 0o755 });
+      const result = await query();
+      expect(result.git?.[0].hooks).toContain(hook);
+      expect(result.completeness).toBe("incomplete");
+      expect(result.incompleteReasons.join(" ")).not.toContain("fixture");
+    } finally {
+      vi.unstubAllEnvs();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  },
+);
