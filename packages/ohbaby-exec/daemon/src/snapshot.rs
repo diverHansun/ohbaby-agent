@@ -194,8 +194,7 @@ async fn deliver(
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true)
-        .spawn()
-        .map_err(|_| Error::new("UNSUPPORTED", "Snapshot reader unavailable"))?;
+        .spawn()?;
     let mut stdin = child.stdin.take().unwrap();
     let mut stdout = child.stdout.take().unwrap().take(MAX_FRAMES + 1);
     let mut bytes = Vec::new();

@@ -150,7 +150,7 @@ setTimeout(()=>process.exit(1),15000);
         .poll(async () => readFile(marker, "utf8").catch(() => ""))
         .toMatch(/^\d+$/u);
       const next = readLocalSnapshot(input, id);
-      const check = expect(next).rejects.toMatchObject({ code: "UNSUPPORTED" });
+      const check = expect(next).rejects.toMatchObject({ code: "EIO" });
       stop.abort(new Error("stop now"));
       await expect(first).rejects.toThrow("stop now");
       await check;
@@ -219,5 +219,29 @@ it.runIf(process.platform === "linux")(
     await expect(readLocalSnapshot(model, id)).rejects.toMatchObject({
       code: "UNSUPPORTED",
     });
+  },
+);
+
+it.runIf(process.platform === "linux")(
+  "distinguishes a killed local worker from an incompatible bundle",
+  async () => {
+    pipes = await PipeFixture.create();
+    const file = join(pipes.root, "reader");
+    for (const [command, code] of [
+      ["process.kill(process.pid, 'SIGKILL')", "EIO"],
+      [
+        "console.error('Invalid executor installation'); process.exit(1)",
+        "UNSUPPORTED",
+      ],
+    ] as const) {
+      await writeFile(file, `#!/usr/bin/env node\n${command}\n`, {
+        mode: 0o755,
+      });
+      await useBinary(file);
+      const sample = readLocalSnapshot(input, { dev: "1", ino: "2" });
+      await expect(sample).rejects.toMatchObject({ code });
+      if (code === "EIO") await expect(sample).rejects.not.toThrow("Upgrade");
+      else await expect(sample).rejects.toThrow("Upgrade");
+    }
   },
 );

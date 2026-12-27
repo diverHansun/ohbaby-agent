@@ -25,6 +25,20 @@ const unsupported = (): Error =>
     ),
     { code: "UNSUPPORTED" },
   );
+function readerError(code: unknown): Error {
+  if (code === "ENOENT" || code === "ENOEXEC") return unsupported();
+  if (code === "EACCES" || code === "EPERM")
+    return Object.assign(
+      new Error("Access to the snapshot reader was denied."),
+      { code: "EACCES" },
+    );
+  if (code === "EAGAIN")
+    return Object.assign(new Error("The snapshot reader is busy."), {
+      code: "BUSY",
+    });
+  return Object.assign(new Error("Snapshot reader failed."), { code: "EIO" });
+}
+
 function invalid(message: string): never {
   throw Object.assign(new Error(message), { code: "PROTOCOL_ERROR" });
 }
@@ -41,8 +55,10 @@ async function executable(signal: AbortSignal): Promise<string> {
     if (createHash("sha256").update(bytes).digest("hex") !== target.sha256)
       throw unsupported();
     return file;
-  } catch {
+  } catch (error) {
     signal.throwIfAborted();
+    if (error instanceof Error && "syscall" in error && "code" in error)
+      throw readerError(error.code);
     throw unsupported();
   }
 }
@@ -65,14 +81,20 @@ const localReader: SnapshotReader = async (params, signal, receive) => {
         killSignal: "SIGKILL",
         signal,
       },
-      (error, output) => {
+      (error, output, stderr) => {
         if (signal.aborted)
           reject(
             signal.reason instanceof Error
               ? signal.reason
               : new Error("Snapshot cancelled"),
           );
-        else if (error) reject(unsupported());
+        // Older bundles reject the private flag at the installer entry point.
+        else if (
+          error?.code === 1 &&
+          stderr.includes("Invalid executor installation")
+        )
+          reject(unsupported());
+        else if (error) reject(readerError(error.code));
         else resolve(output);
       },
     );
@@ -82,7 +104,10 @@ const localReader: SnapshotReader = async (params, signal, receive) => {
       active = undefined;
       released.abort();
     });
-    child.stdin?.on("error", reject);
+    child.stdin?.on("error", (error: NodeJS.ErrnoException) => {
+      // An old or failed worker may exit before reading. Let its exit decide.
+      if (error.code !== "EPIPE") reject(readerError(error.code));
+    });
     child.stdin?.end(JSON.stringify(params));
   });
   signal.throwIfAborted();

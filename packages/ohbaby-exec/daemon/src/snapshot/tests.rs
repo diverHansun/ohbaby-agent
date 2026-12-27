@@ -149,7 +149,12 @@ fn blocked_reader() {
 #[tokio::test]
 async fn cancellation_and_timeout_kill_blocked_readers_and_reap_before_reuse() {
     static SLOT: Semaphore = Semaphore::const_new(1);
-    for prefix in [b"".as_slice(), b"45", b"45"] {
+    for (prefix, cancel) in [
+        (b"".as_slice(), true),
+        (b"", false),
+        (b"45", true),
+        (b"45", false),
+    ] {
         let dir = tempfile::tempdir().unwrap();
         let mut command = Command::new(std::env::current_exe().unwrap());
         command
@@ -191,19 +196,12 @@ async fn cancellation_and_timeout_kill_blocked_readers_and_reap_before_reuse() {
         let chunk = decode(&rx.recv().await.unwrap());
         assert_eq!(chunk[0]["id"], 3);
         assert_eq!(chunk[0]["data"]["base64"], "b2s=");
-        if !prefix.is_empty() {
+        if cancel {
             ctx.cancel_for_test();
         }
         let error = task.await.unwrap_err();
-        assert_eq!(
-            error.code,
-            if prefix.is_empty() {
-                "TIMEOUT"
-            } else {
-                "CANCELLED"
-            }
-        );
-        if prefix.is_empty() {
+        assert_eq!(error.code, if !cancel { "TIMEOUT" } else { "CANCELLED" });
+        if !cancel {
             assert!(
                 start.elapsed() >= DEADLINE && start.elapsed() < DEADLINE + Duration::from_secs(2)
             );
@@ -220,4 +218,47 @@ async fn cancellation_and_timeout_kill_blocked_readers_and_reap_before_reuse() {
         drop(slot);
         assert!(rx.try_recv().is_err());
     }
+}
+
+#[tokio::test]
+async fn spawn_errors_keep_their_io_classification() {
+    static SLOT: Semaphore = Semaphore::const_new(1);
+    let (ctx, _rx) = Request::test_channel();
+    for (errno, code) in [
+        (libc::EAGAIN, "BUSY"),
+        (libc::EMFILE, "EIO"),
+        (libc::EACCES, "EACCES"),
+    ] {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        // Only construct an OS error after fork. No allocating or locking.
+        unsafe {
+            command.pre_exec(move || Err(io::Error::from_raw_os_error(errno)));
+        }
+        let error = deliver(&ctx, &SLOT, &mut command, b"", DEADLINE)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, code);
+        assert_eq!(SLOT.available_permits(), 1);
+    }
+}
+
+#[tokio::test]
+async fn cancelled_after_reader_exit_while_output_queue_is_full() {
+    static SLOT: Semaphore = Semaphore::const_new(1);
+    let (ctx, mut rx) = Request::test_channel();
+    ctx.out.try_send(b"busy".to_vec()).unwrap();
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command.args(["--exact", "snapshot::tests::blocked_reader"]);
+    let task = deliver(&ctx, &SLOT, &mut command, b"", DEADLINE);
+    tokio::pin!(task);
+    // Poll the reader first. It releases the slot before reserving output.
+    tokio::select! {
+        biased;
+        result = &mut task => panic!("output should be blocked: {result:?}"),
+        permit = SLOT.acquire() => drop(permit.unwrap()),
+    }
+    ctx.cancel_for_test();
+    assert_eq!(task.await.unwrap_err().code, "CANCELLED");
+    assert_eq!(rx.try_recv().unwrap(), b"busy");
+    assert!(rx.try_recv().is_err());
 }
