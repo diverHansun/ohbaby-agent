@@ -609,7 +609,7 @@ export async function writeWithFileHistory(
   if (approved || (environment.workspace && files.id !== "local")) {
     if (
       !approved ||
-      JSON.stringify(approved.version) !== JSON.stringify(previous)
+      JSON.stringify(approved.scope.version) !== JSON.stringify(previous)
     )
       throw new Error(
         "Approved version changed. Read the original file again.",

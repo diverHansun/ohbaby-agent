@@ -98,9 +98,6 @@ export interface ToolExecutionEnvironment extends ExecutionBoundary {
   readonly approvedWrite?: {
     readonly progress: RemoteWriteProgress;
     readonly scope: FileWriteScope;
-    readonly scopedParents?: boolean;
-    readonly version?: FileVersion;
-    readonly missingParents: readonly string[];
     readonly check: () => Promise<void>;
   };
   readonly disconnected?: AbortSignal;

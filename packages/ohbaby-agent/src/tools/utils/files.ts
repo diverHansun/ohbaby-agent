@@ -22,8 +22,8 @@ export async function ensureWritableParent(
   const path = pathFor(environment.fs.paths);
   const approved = environment.approvedWrite;
   const local = environment.fs.id === "local";
-  if (approved && (local || approved.scopedParents)) {
-    for (const dir of approved.missingParents) {
+  if (approved && (local || approved.scope.parent)) {
+    for (const dir of approved.scope.missingParents) {
       signal.throwIfAborted();
       await approved.check();
       signal.throwIfAborted();

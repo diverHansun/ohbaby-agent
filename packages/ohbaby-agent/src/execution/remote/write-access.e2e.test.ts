@@ -500,6 +500,24 @@ describe.each(["local", "pipe"])("S4 file access via %s", (transport) => {
       },
     );
 
+    it("accepts a sibling write filling a deeper local parent", async () => {
+      const next = join(w1, "a", "b");
+      const create = localFiles.mkdir.bind(localFiles);
+      vi.spyOn(localFiles, "mkdir").mockImplementationOnce(async (...args) => {
+        await create(...args);
+        await mkdir(next);
+        await writeFile(join(next, "two"), "other", { flag: "wx" });
+      });
+      const { execute } = createToolHost(w1, targets);
+      const result = await execute("sibling", "write", {
+        file_path: "a/b/one",
+        content: "first",
+      });
+      expect(result.status).toBe("success");
+      expect(await readFile(join(next, "one"), "utf8")).toBe("first");
+      expect(await readFile(join(next, "two"), "utf8")).toBe("other");
+    });
+
     it("refuses a replacement of the directory just created for an external file", async () => {
       const parent = join(x, "new");
       const discard = vi.fn().mockResolvedValue(undefined);

@@ -63,7 +63,7 @@ export function createWriteTool(versions = new FileVersions()): Tool {
         assertWellFormedUnicode(content, "Write content");
         const environment = requireEnvironment(context);
         const dryRun = getDryRunParam(params);
-        const missing = environment.approvedWrite?.missingParents;
+        const missing = environment.approvedWrite?.scope.missingParents;
         let directoriesCreated = false;
         try {
           if (!dryRun && (!missing || missing.length)) {

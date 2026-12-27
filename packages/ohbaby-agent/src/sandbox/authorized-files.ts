@@ -11,7 +11,6 @@ import {
   inspectBoundary,
   authorizationDependencies,
   coveringRoots,
-  grantsCurrent,
   recheckBoundary,
   assertSupportedTargets,
   type BoundaryFacts,
@@ -29,7 +28,6 @@ export interface FileAccess {
   readonly facts: BoundaryFacts;
   readonly write?: {
     readonly progress: RemoteWriteProgress;
-    readonly initial: ReadonlyMap<string, string>;
     grants: BoundaryFacts["grants"];
     scope: FileWriteScope;
   };
@@ -134,7 +132,6 @@ export async function inspectFileAccess(
     write = {
       progress: {},
       grants: facts.grants,
-      initial,
       scope: {
         sent: false,
         get targetRevoked(): AbortSignal | undefined {
@@ -161,12 +158,7 @@ export async function inspectFileAccess(
             : undefined,
         assertCurrent: (): void => {
           env.assertCurrent?.();
-          if (
-            !write ||
-            grantsCurrent(env, { ...facts, grants: write.grants }) ||
-            retained(env, write.grants)
-          )
-            return;
+          if (!write || retained(env, write.grants)) return;
           // Before the first mutation only, a still-selected outer root can
           // cover a removed nested grant. Never change the starting grant.
           const current = authorizationDependencies(env, [op.realpath]);
@@ -208,13 +200,24 @@ export async function reviewFileAccess(
     const before = facts.operations[0],
       now = review.current.operations[0];
     const parent = write.scope.parent;
+    let identity = now.parent?.identity;
+    if (parent && now.parent?.path !== parent.path) {
+      // A local sibling can fill a deeper layer. Verify our own directory
+      // at its original path. Remote writes must advance by receipt only.
+      const dir =
+        env.fs.id === "local"
+          ? await env.fs.stat(parent.path, { noFollow: true })
+          : undefined;
+      identity = dir?.isDirectory()
+        ? [dir.version[0], dir.version[1]]
+        : undefined;
+    }
     if (
       review.changed.length ||
       JSON.stringify(before.version) !== JSON.stringify(now.version) ||
       (parent &&
-        (now.parent?.path !== parent.path ||
-          now.parent.identity[0] !== parent.identity.dev ||
-          now.parent.identity[1] !== parent.identity.ino))
+        (identity?.[0] !== parent.identity.dev ||
+          identity[1] !== parent.identity.ino))
     )
       throw new Error(
         "File write target or approved version changed since the last check. Read it again before modifying it.",
@@ -330,9 +333,6 @@ export function authorizedFiles(
           approvedWrite: {
             progress: access.write.progress,
             scope: access.write.scope,
-            version: op.version,
-            missingParents: op.missingParents,
-            scopedParents: op.crossRoot,
             check: async (): Promise<void> => {
               await reviewFileAccess(env, access);
               access.write?.scope.assertCurrent();
