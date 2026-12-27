@@ -256,7 +256,7 @@ fn target_batch_matches_single_queries_and_fails_whole_only_on_shape_or_size() {
     };
     let item = |path: &Path| json!({"root":root,"path":path});
     let file = item(&root.join("file"));
-    let mut items = vec![
+    let items = vec![
         file.clone(),
         json!({"root":inner,"path":root.join("file")}),
         item(&root.join("missing").join("tail")),
@@ -266,10 +266,14 @@ fn target_batch_matches_single_queries_and_fails_whole_only_on_shape_or_size() {
         file.clone(),
     ];
     #[cfg(unix)]
-    for (name, target) in [("link", "file"), ("dangling", "gone"), ("loop", "loop")] {
-        std::os::unix::fs::symlink(target, root.join(name)).unwrap();
-        items.push(item(&root.join(name)));
-    }
+    let items = {
+        let mut items = items;
+        for (name, target) in [("link", "file"), ("dangling", "gone"), ("loop", "loop")] {
+            std::os::unix::fs::symlink(target, root.join(name)).unwrap();
+            items.push(item(&root.join(name)));
+        }
+        items
+    };
     let single: Vec<Value> = items
         .iter()
         .map(|item| {
