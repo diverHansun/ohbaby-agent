@@ -115,7 +115,13 @@ export function createGlobTool(options: FileReadOptions = {}): Tool {
             (scan.partial
               ? "\nGlob incomplete: some descendants could not be accessed."
               : "") +
-            (restricted ? "\nRestricted search scope." : ""),
+            (restricted
+              ? "\nRestricted search scope."
+              : !matches.length &&
+                  environment.fs.id === "local" &&
+                  filter.excludeNames.length
+                ? "\nSearch scope excludes protected names."
+                : ""),
           metadata: (displayLimited) => ({
             count: matches.length,
             truncated: !scanComplete,

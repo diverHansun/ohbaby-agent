@@ -136,7 +136,11 @@ export async function sensitiveResources(
               throw failure;
             });
           if (entry && entry.isSymbolicLink?.() !== false) throw error;
-        } else if (error.code !== "ENOENT" && error.code !== "ENOTDIR")
+        } else if (
+          error.code !== "ENOENT" &&
+          error.code !== "ENOTDIR" &&
+          error.code !== "ELOOP"
+        )
           throw error;
       }
     }
@@ -166,9 +170,11 @@ export async function sensitiveResources(
     )
       trees.push([root.path, "session-data"]);
   }
+  // Keep each call well below the shared client's pending-request limit.
+  const aliases: [string, DenylistReason, boolean][] = [];
   for (const [name, reason] of directories) {
     const dir = p.join(paths.home, name);
-    if (fs.sensitiveLocations) await add(dir, reason, true);
+    if (fs.sensitiveLocations) aliases.push([dir, reason, true]);
     else trees.push([dir, reason]);
   }
   for (const name of [
@@ -181,8 +187,10 @@ export async function sensitiveResources(
   ]) {
     const value = p.join(paths.home, name);
     files.set(pathKey(value, paths), "credential");
-    if (fs.sensitiveLocations) await add(value, "credential");
+    if (fs.sensitiveLocations) aliases.push([value, "credential", false]);
   }
+  for (let i = 0; i < aliases.length; i += 4)
+    await Promise.all(aliases.slice(i, i + 4).map((args) => add(...args)));
   for (const value of locations.credentials ?? [])
     await add(value, "credential");
   return { paths, roots, trees, files };
@@ -192,7 +200,7 @@ export function isTrustedProductPath(
   path: string,
 ): boolean {
   return (
-    !isSessionSystemPath(roots, path) &&
+    !isSessionSystemPath(roots, path, paths) &&
     roots.some(
       (r) =>
         ["active-skill", "session-scratch", "skill-output"].includes(r.kind) &&

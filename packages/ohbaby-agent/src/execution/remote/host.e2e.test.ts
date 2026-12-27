@@ -2153,6 +2153,20 @@ it("managed SSH tools and Files share only the owning session's scratch", async 
       }),
     ).toString(),
   ).toBe("hello");
+  if (process.platform !== "win32") {
+    manager.state.setLevel("default");
+    await writeFile(join(scratch, ".env"), "hello-secret");
+    for (const tool of ["list", "glob", "grep"]) {
+      const owned = await execute("own-" + tool, tool, {
+        workspace: "pi",
+        path: scratch,
+        ...(tool !== "list" && { pattern: tool === "glob" ? "**" : "hello" }),
+      });
+      expect(owned.status, owned.error?.message).toBe("success");
+      expect(owned.output).toContain("result.txt");
+      expect(owned.output).not.toContain("hello-secret");
+    }
+  }
   const other = await sshFiles(lease, { sessionId: "other" }, signal);
   await expect(other.files.stat(file_path)).rejects.toMatchObject({
     code: "EACCES",
@@ -2437,9 +2451,13 @@ it.skipIf(process.platform === "win32")(
 
 it
   .skipIf(process.platform === "win32")
-  .each(["read", "view_image", "list", "glob", "grep", "single"])(
-  "S2 fails closed when %s target changes after host review",
-  async (tool) => {
+  .each(
+    ["read", "view_image", "list", "glob", "grep", "single"].flatMap((tool) =>
+      [false, true].map((link) => ({ tool, link })),
+    ),
+  )(
+  "S2 fails closed when $tool target changes after host review (link=$link)",
+  async ({ tool, link }) => {
     const x = join(pipes.root, "x");
     await mkdir(x);
     const target = ["list", "glob", "grep"].includes(tool)
@@ -2458,7 +2476,15 @@ it
         ) {
           expect(args.root).toBe(target);
           await rename(target, target + ".old");
-          if (target === x || tool === "single") {
+          if (link) {
+            const keys = join(pipes.root, ".ssh");
+            await mkdir(keys);
+            await writeFile(join(keys, "substitute"), "substitute");
+            await symlink(
+              target === x ? keys : join(keys, "substitute"),
+              target,
+            );
+          } else if (target === x || tool === "single") {
             await mkdir(target);
             await writeFile(join(target, "substitute"), "substitute");
           } else await writeFile(target, "substitute");
@@ -2558,5 +2584,116 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
       (await execute("old-file", "read", { file_path: join(x, "file") }))
         .output,
     ).toBe("1: ok");
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "S2 uses Linux metadata for virtual and process files without sending a static read",
+  async () => {
+    Object.assign(client.info, { platform: "linux" });
+    const intercepted = vi
+      .spyOn(client, "request")
+      .mockImplementation((op, args, options) => {
+        if (
+          typeof args.path === "string" &&
+          /^\/(?:proc|sys)\//u.test(args.path)
+        ) {
+          if (op === "fs.path") return Promise.resolve({ path: args.path });
+          if (op === "fs.stat")
+            return Promise.resolve({
+              kind: "file",
+              version: ["1", "2", "0", "0", "0"],
+            });
+          return Promise.reject(new Error("Unexpected virtual file operation"));
+        }
+        return original(op, args, options);
+      });
+    const review = vi.fn(() => Promise.resolve(false));
+    const { execute, manager } = createToolHost(
+      host,
+      { defaultId: "pi", list: () => [selected[1]] },
+      { review },
+    );
+    manager.state.setLevel("auto-review");
+    for (const file_path of [
+      "/proc/cpuinfo",
+      "/sys/devices/virtual/thermal/thermal_zone2/temp",
+      "/sys/firmware/devicetree/base/model",
+    ]) {
+      const result = await execute(file_path, "read", { file_path });
+      expect(result.status).toBe("error");
+      expect(result.error?.message).toMatch(/snapshot/i);
+    }
+    expect(review).not.toHaveBeenCalled();
+    for (const file_path of [
+      "/proc/self/environ",
+      "/proc/1/environ",
+      "/proc/2/task/3/environ",
+    ]) {
+      expect((await execute(file_path, "read", { file_path })).status).not.toBe(
+        "success",
+      );
+    }
+    expect(review).toHaveBeenCalledTimes(3);
+    expect(
+      intercepted.mock.calls.every(
+        ([op]) => op === "fs.path" || op === "fs.stat",
+      ),
+    ).toBe(true);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "S2 discards a read whose workspace grant expired before returning",
+  async () => {
+    const { execute } = createToolHost(host, {
+      defaultId: "pi",
+      list: () => [selected[1]],
+    });
+    vi.spyOn(client, "request").mockImplementation(
+      async (op, args, options) => {
+        const result = await original(op, args, options);
+        if (op === "fs.read") grant.abort();
+        return result;
+      },
+    );
+    const result = await execute("revoked", "read", { file_path: "note.txt" });
+    expect(result.status).not.toBe("success");
+    expect(result.output ?? "").not.toContain("1: pi");
+  },
+);
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "S2 lists names without requiring per-entry stat permission",
+  async () => {
+    const x = join(pipes.root, "x");
+    await mkdir(x);
+    await writeFile(join(x, "visible"), "ok");
+    const { execute } = createToolHost(host, {
+      defaultId: "pi",
+      list: () => [selected[1]],
+    });
+    await chmod(x, 0o444);
+    try {
+      const result = await execute("names", "list", { path: x });
+      expect(result.status, result.error?.message).toBe("success");
+      expect(result.output).toContain("visible");
+    } finally {
+      await chmod(x, 0o700);
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "S2 a looping config alias cannot make an unrelated file unreadable",
+  async () => {
+    await symlink(".aws", join(pipes.root, ".aws"));
+    const { execute } = createToolHost(host, {
+      defaultId: "pi",
+      list: () => [selected[1]],
+    });
+    const result = await execute("normal", "read", { file_path: "note.txt" });
+    expect(result.status, result.error?.message).toBe("success");
+    expect(result.output).toContain("1: pi");
   },
 );

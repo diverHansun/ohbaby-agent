@@ -74,7 +74,7 @@ export async function localGrep(input: GrepRequest): Promise<SearchCompletion> {
           !(
             error instanceof Error &&
             "code" in error &&
-            error.code === "EACCES"
+            (error.code === "EACCES" || error.code === "EPERM")
           )
         )
           throw error;

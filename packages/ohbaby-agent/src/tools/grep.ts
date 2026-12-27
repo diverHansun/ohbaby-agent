@@ -264,6 +264,12 @@ export function createGrepTool(options: FileReadOptions = {}): Tool {
           notices.push(
             "Restricted search scope. Sensitive files or excluded paths were skipped.",
           );
+        else if (
+          !matches.length &&
+          environment.fs.id === "local" &&
+          filter?.excludeNames.length
+        )
+          notices.push("Search scope excludes protected names.");
         if (result.partial)
           notices.push(
             "Search incomplete: some descendants could not be accessed.",

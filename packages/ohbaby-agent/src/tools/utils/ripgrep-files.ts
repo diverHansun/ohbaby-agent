@@ -79,7 +79,7 @@ async function deniedSubdirectories(
   if (lines.pop() !== "") return false;
   for (const line of lines) {
     const relative =
-      /^rg: \.\/(.+?)(?:: IO error for operation on \.\/\1)?: Permission denied \(os error 13\)$/u.exec(
+      /^rg: \.\/(.+?)(?:: IO error for operation on \.\/\1)?: (?:Permission denied \(os error 13\)|Operation not permitted \(os error 1\))$/u.exec(
         line,
       )?.[1];
     if (
@@ -98,7 +98,11 @@ async function deniedSubdirectories(
       return false;
     } catch (error) {
       if (
-        !(error instanceof Error && "code" in error && error.code === "EACCES")
+        !(
+          error instanceof Error &&
+          "code" in error &&
+          (error.code === "EACCES" || error.code === "EPERM")
+        )
       )
         throw error;
     }
@@ -309,7 +313,7 @@ export async function listFilesWithRipgrep(
         if (failure) throw failure;
         const partial =
           !!options.filter &&
-          code === 2 &&
+          (code === 2 || !!stopReason) &&
           !!stderr.length &&
           (await deniedSubdirectories(options.cwd, stderr));
         options.signal.throwIfAborted();

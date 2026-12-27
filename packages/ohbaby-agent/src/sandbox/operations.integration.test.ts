@@ -9,6 +9,7 @@ import {
 } from "../execution/testing.js";
 import { createGlobTool } from "../tools/glob.js";
 import { createListTool } from "../tools/list.js";
+import { authorizedFiles, inspectFileAccess } from "./authorized-files.js";
 import { verifiedToolResultsRoot } from "./tool-results-read.js";
 import { preflightSandboxCommand } from "./preflight.js";
 import { sensitiveResources, classifyResources } from "./denylist.js";
@@ -247,6 +248,12 @@ it("prunes nested project config before List pagination and Glob traversal", asy
     );
     expect(result.metadata?.count).toBe(1);
     expect(result.output).toContain("nested/.ohbaby-backup/settings.json");
+    const hidden = await glob.execute(
+      { pattern: "**/.ohbaby/**", include_ignored: true },
+      context,
+    );
+    expect(hidden.metadata).toMatchObject({ count: 0, scanComplete: true });
+    expect(hidden.output).toContain("excludes protected names");
     const approved = await glob.execute(
       { pattern: "**/.ohbaby/**", include_ignored: true },
       {
@@ -564,3 +571,72 @@ it("S2 keeps a known inaccessible exclusion but stops on an unresolved credentia
     inspectBoundary(env, [{ operation: "read", original: "file" }]),
   ).rejects.toBe(denied);
 });
+
+it.each(["list", "glob", "grep"])(
+  "S2 rejects a same-name local directory swap during %s",
+  async (tool) => {
+    const root = await fs.realpath(
+      await fs.mkdtemp(path.join(os.tmpdir(), "local-swap-")),
+    );
+    const x = path.join(root, "x");
+    const change = async (): Promise<void> => {
+      await fs.rename(x, x + ".old");
+      await fs.mkdir(x);
+      await fs.writeFile(path.join(x, "replacement"), "unexpected");
+    };
+    try {
+      await fs.mkdir(x);
+      const env = createTestEnvironment({
+        workdir: root,
+        fs: {
+          ...localFiles,
+          readdir: async () => {
+            await change();
+            return [];
+          },
+        },
+        search: {
+          ...localExecution.search,
+          grep: async () => {
+            await change();
+            return { processExited: true, binaryFileCount: 0 };
+          },
+          glob: async () => {
+            await change();
+            return { processExited: true };
+          },
+        },
+      });
+      const access = await inspectFileAccess(env, x, "search", false);
+      if (!access) throw new Error("unstable test setup");
+      const bound = authorizedFiles(env, access, false);
+      const request = {
+        cwd: x,
+        pattern: "**",
+        signal: new AbortController().signal,
+      };
+      await expect(
+        tool === "list"
+          ? bound.fs.readdir(x)
+          : tool === "glob"
+            ? bound.search.glob({
+                ...request,
+                includeIgnored: false,
+                onPath: () => undefined,
+              })
+            : bound.search.grep({
+                ...request,
+                target: x,
+                fileOnly: false,
+                before: 0,
+                after: 0,
+                ignoreCase: false,
+                firstMatchPerFile: false,
+                onMatch: () => undefined,
+              }),
+      ).rejects.toThrow(/changed/iu);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  },
+);

@@ -208,6 +208,7 @@ export function remoteSearch(
         error.sent &&
         (error.code === "CANCELLED" || error.code === "LIMIT_EXCEEDED")
       ) {
+        binding.check?.();
         return {
           processExited: true,
           stopReason: stop,

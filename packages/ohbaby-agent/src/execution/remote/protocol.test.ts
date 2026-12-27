@@ -149,6 +149,10 @@ it("keeps the workspace available without using an ambiguous scratch root", () =
   };
   expect(validateHello(info, target).ohbabyHome).toBeUndefined();
   const ohbabyHome = "D:\\data dir";
+  expect(
+    validateHello({ ...info, ohbabyHome: ohbabyHome + "\\" }, target)
+      .ohbabyHome,
+  ).toBe(ohbabyHome);
   expect(validateHello({ ...info, ohbabyHome }, target).ohbabyHome).toBe(
     ohbabyHome,
   );

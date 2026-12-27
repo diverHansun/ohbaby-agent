@@ -279,7 +279,7 @@ export function remoteFiles(
         throw new ExecError("EACCES", "Path outside selected workspace");
       if (selected === scratch) await ensureScratch?.();
     }
-    return client.request(
+    const result = await client.request(
       op,
       { ...params, root: selected, path },
       {
@@ -292,6 +292,14 @@ export function remoteFiles(
             : (disconnected ?? options?.signal),
       },
     );
+    // A grant may expire after the final frame and before tool delivery.
+    if (access) {
+      check?.();
+      revoked?.throwIfAborted();
+      disconnected?.throwIfAborted();
+      options?.signal?.throwIfAborted();
+    }
+    return result;
   }
 
   async function query(path: string, mode: string): Promise<string> {

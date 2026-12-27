@@ -100,6 +100,42 @@ export async function reviewFileAccess(
   return review;
 }
 
+// Local rg takes a directory name. Reject a replaced root before publishing
+// its results. The remote adapter additionally pins an opened directory.
+function localDirectory(
+  env: ToolExecutionEnvironment,
+  target: ReadTarget,
+): Pick<ToolExecutionEnvironment, "fs" | "search"> {
+  async function verify(path: string): Promise<void> {
+    env.assertCurrent?.();
+    if (path !== target.path) throw new Error("Unapproved directory");
+    const info = await env.fs.stat(path, { noFollow: true });
+    if (
+      !info.isDirectory() ||
+      info.version[0] !== target.identity.dev ||
+      info.version[1] !== target.identity.ino
+    )
+      throw new Error("Approved directory changed");
+  }
+  async function run<T>(path: string, action: () => Promise<T>): Promise<T> {
+    await verify(path);
+    const value = await action();
+    await verify(path);
+    return value;
+  }
+  return {
+    fs: {
+      ...env.fs,
+      readdir: (path, limit) => run(path, () => env.fs.readdir(path, limit)),
+    },
+    search: {
+      ...env.search,
+      glob: (input) => run(input.cwd, () => env.search.glob(input)),
+      grep: (input) => run(input.target, () => env.search.grep(input)),
+    },
+  };
+}
+
 export function authorizedFiles(
   env: ToolExecutionEnvironment,
   access: FileAccess,
@@ -134,8 +170,12 @@ export function authorizedFiles(
       : undefined;
   return {
     ...env,
+    bindRead: undefined,
     approvedRead,
-    ...(approvedRead && env.bindRead?.(approvedRead)),
+    ...(approvedRead &&
+      (fs.id === "local" && approvedRead.kind === "directory"
+        ? localDirectory(env, approvedRead)
+        : env.bindRead?.(approvedRead))),
     ...(op.operation === "write" && env.workspace && fs.id !== "local"
       ? {
           approvedWrite: {
