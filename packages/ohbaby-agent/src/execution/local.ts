@@ -69,6 +69,7 @@ export const localFiles: WorkspaceFiles = {
       input.signal,
       input.mode,
       input.beforePublish,
+      input.progress,
     ),
 };
 

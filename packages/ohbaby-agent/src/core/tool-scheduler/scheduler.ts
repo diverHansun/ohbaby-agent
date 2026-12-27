@@ -214,8 +214,7 @@ function writeFacts(
   const progress = env?.approvedWrite?.progress;
   if (
     !progress ||
-    !env.workspace ||
-    !prepared.target ||
+    (env.fs.id !== "local" && (!env.workspace || !prepared.target)) ||
     trustedToolAdmission(prepared.tool)?.fileOpKind !== "modified" ||
     prepared.call.params.dry_run === true ||
     prepared.call.startedAt === undefined
@@ -256,7 +255,12 @@ function writeFacts(
       notes.push(progress.metadataWarning);
       metadata.metadataWarning = progress.metadataWarning;
     }
-  } else if (status === "submitted" && id) {
+  } else if (status === "submitted" && env.fs.id === "local") {
+    metadata.outcomeUnknown = true;
+    notes.push(
+      "Outcome unknown. The file may have been committed. Check the file. Do not replay the write.",
+    );
+  } else if (status === "submitted" && id && env.workspace && prepared.target) {
     metadata.remoteWriteId = id;
     metadata.outcomeUnknown = true;
     notes.push(

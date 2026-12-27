@@ -18,6 +18,7 @@ import path from "node:path";
 import type { ToolExecutionContext } from "../../core/tool-scheduler/index.js";
 import type {
   ToolExecutionEnvironment,
+  RemoteWriteProgress,
   WorkspaceFiles,
 } from "../../execution/types.js";
 import { requireEnvironment, resolvePath } from "./context.js";
@@ -639,9 +640,10 @@ export async function writeWithFileHistory(
     if (pending) await approved?.check();
     context.signal.throwIfAborted();
     environment.assertCurrent?.();
-    if (approved) approved.dispatch.sent = true;
+    if (approved) approved.scope.sent = true;
     written = await files.writeAtomic({
       beforePublish: approved?.check,
+      progress: approved?.progress,
       filePath,
       content,
       previous,
@@ -651,6 +653,8 @@ export async function writeWithFileHistory(
     await pending?.discard();
     throw error;
   }
+  if (approved && written.metadataWarning)
+    approved.progress.metadataWarning = written.metadataWarning;
   await pending?.commit(content);
   return written;
 }
@@ -662,6 +666,7 @@ export async function writeTextFileAtomic(
   signal?: AbortSignal,
   mode?: number,
   beforePublish?: () => Promise<void>,
+  progress?: RemoteWriteProgress,
 ): Promise<{
   version: FileVersion;
   mtimeMs?: number;
@@ -676,25 +681,47 @@ export async function writeTextFileAtomic(
     `.ohbaby-tmp-${randomUUID()}-${path.basename(filePath)}`,
   );
   const sizeBytes = Buffer.byteLength(content);
-  let staged: FileVersion;
-  let publishedByRename = false;
+  const parent = await fs.lstat(directory, { bigint: true });
   const temp = await fs.open(tempPath, "wx");
+  let opened: BigIntStats | undefined;
+  let staged: FileVersion;
+  const checkStage = async (): Promise<void> => {
+    const dir = await fs.lstat(directory, { bigint: true });
+    const file = await fs.lstat(tempPath, { bigint: true });
+    if (
+      dir.dev !== parent.dev ||
+      dir.ino !== parent.ino ||
+      file.dev !== opened?.dev ||
+      file.ino !== opened.ino
+    )
+      throw new Error("Temporary file or its parent changed.");
+  };
+  const cleanup = async (): Promise<boolean> => {
+    try {
+      await checkStage();
+      await fs.unlink(tempPath);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const warning = "Temporary file cleanup is unconfirmed.";
   try {
     try {
+      opened = await temp.stat({ bigint: true });
       await temp.writeFile(content, "utf8");
+      if (previous) {
+        const target = await fs.stat(filePath, { bigint: true });
+        assertFileVersion(filePath, fileVersion(target), previous);
+        const currentMode = Number(target.mode);
+        await temp.chmod(
+          Buffer.isBuffer(content) ? currentMode & 0o777 : currentMode,
+        );
+      } else if (mode !== undefined) {
+        await temp.chmod(mode & 0o777);
+      }
     } finally {
       await temp.close();
-    }
-    if (previous) {
-      const target = await fs.stat(filePath, { bigint: true });
-      assertFileVersion(filePath, fileVersion(target), previous);
-      const currentMode = Number(target.mode);
-      await fs.chmod(
-        tempPath,
-        Buffer.isBuffer(content) ? currentMode & 0o777 : currentMode,
-      );
-    } else if (mode !== undefined) {
-      await fs.chmod(tempPath, mode & 0o777);
     }
     staged = fileVersion(await fs.stat(tempPath, { bigint: true }));
     if (previous) {
@@ -705,23 +732,35 @@ export async function writeTextFileAtomic(
       );
     }
     if (beforePublish) await beforePublish();
+    await checkStage();
     signal?.throwIfAborted();
-    if (previous) {
-      await fs.rename(tempPath, filePath);
-      publishedByRename = true;
-    } else {
-      // Publish only if the name is still free, even when another process created it.
-      await fs.link(tempPath, filePath);
-    }
-  } finally {
-    if (!publishedByRename)
-      await fs.rm(tempPath, { force: true }).catch(() => undefined);
+    if (progress) progress.status = "submitted";
+    if (previous) await fs.rename(tempPath, filePath);
+    else await fs.link(tempPath, filePath);
+    if (progress) progress.status = "committed";
+  } catch (error) {
+    if (progress) progress.status = "rejected";
+    if (!(await cleanup()))
+      throw Object.assign(
+        new Error("The file was not committed. " + warning, { cause: error }),
+        {
+          metadata: { stagingCleanupUnconfirmed: true },
+        },
+      );
+    throw error;
   }
+  // A successful hard link leaves a second name for the same inode.
+  const leftover = !previous && !(await cleanup());
   try {
     const current = fileVersion(await fs.stat(filePath, { bigint: true }));
     // Publishing changes ctime. The inode, size and mtime must still be ours.
     if (staged.slice(0, 4).every((field, i) => field === current[i]))
-      return { version: current, sizeBytes, mtimeMs: Number(current[3]) / 1e6 };
+      return {
+        version: current,
+        sizeBytes,
+        mtimeMs: Number(current[3]) / 1e6,
+        ...(leftover && { metadataWarning: warning }),
+      };
   } catch {
     // The commit already succeeded even if metadata is no longer available.
   }
@@ -729,6 +768,8 @@ export async function writeTextFileAtomic(
     // Retain our staged identity so another writer cannot become an unseen first write.
     version: staged,
     sizeBytes,
-    metadataWarning: "Change committed; post-write metadata unavailable.",
+    metadataWarning:
+      "Change committed; post-write metadata unavailable." +
+      (leftover ? " " + warning : ""),
   };
 }

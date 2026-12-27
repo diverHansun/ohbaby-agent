@@ -9,6 +9,8 @@ import type {
 import { pathKey, resolveToolPath } from "../utils/path-canonicalize.js";
 import {
   inspectBoundary,
+  authorizationDependencies,
+  coveringRoots,
   grantsCurrent,
   recheckBoundary,
   assertSupportedTargets,
@@ -83,12 +85,12 @@ export async function inspectFileAccess(
   // Do not ask about a target that already moved while collecting metadata.
   if ((await env.fs.targetPath(op.lexical)) !== op.realpath) return undefined;
   if (initial) {
-    const current = new Map(facts.grants);
+    const current = captureWriteGrants(env, "current");
     const paths = env.fs.paths;
     const origin = pathKey(env.workdir, paths);
     if (
       (initial.has(origin) && initial.get(origin) !== current.get(origin)) ||
-      [...current].some(
+      facts.grants?.some(
         ([dir, id]) => initial.has(dir) && initial.get(dir) !== id,
       )
     )
@@ -160,10 +162,25 @@ export async function inspectFileAccess(
         assertCurrent: (): void => {
           env.assertCurrent?.();
           if (
-            !grantsCurrent(env, { ...facts, grants: write?.grants }) &&
-            !retained(env, write?.grants)
+            !write ||
+            grantsCurrent(env, { ...facts, grants: write.grants }) ||
+            retained(env, write.grants)
+          )
+            return;
+          // Before the first mutation only, a still-selected outer root can
+          // cover a removed nested grant. Never change the starting grant.
+          const current = authorizationDependencies(env, [op.realpath]);
+          const origin = pathKey(env.workdir, env.fs.paths);
+          if (
+            write.scope.sent ||
+            !op.roots.length ||
+            !coveringRoots(env, op.realpath, "write").length ||
+            new Map(facts.grants).get(origin) !==
+              new Map(current).get(origin) ||
+            !current.every(([key, id]) => initial.get(key) === id)
           )
             throw new Error("File write authorization changed.");
+          write.grants = current;
         },
       },
     };
@@ -203,25 +220,7 @@ export async function reviewFileAccess(
         "File write target or approved version changed since the last check. Read it again before modifying it.",
       );
     if (review.grantsChanged) {
-      const current = review.current.grants ?? [];
-      const origin = pathKey(env.workdir, env.fs.paths);
-      const original = new Map(facts.grants);
-      // Only an already selected ancestor may replace a removed inner
-      // directory. Never turn revocation into a fresh external approval.
-      if (
-        JSON.stringify(current) !== JSON.stringify(write.grants) &&
-        !retained(env, write.grants)
-      ) {
-        if (
-          write.scope.sent ||
-          !before.roots.length ||
-          !now.roots.length ||
-          original.get(origin) !== new Map(current).get(origin) ||
-          !current.every(([key, id]) => write.initial.get(key) === id)
-        )
-          throw new Error("File write authorization changed.");
-        write.grants = current;
-      }
+      write.scope.assertCurrent();
       return { ...review, grantsChanged: false };
     }
   }
@@ -330,7 +329,7 @@ export function authorizedFiles(
           assertCurrent: access.write.scope.assertCurrent,
           approvedWrite: {
             progress: access.write.progress,
-            dispatch: access.write.scope,
+            scope: access.write.scope,
             version: op.version,
             missingParents: op.missingParents,
             scopedParents: op.crossRoot,

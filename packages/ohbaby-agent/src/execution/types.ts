@@ -97,7 +97,7 @@ export interface ToolExecutionEnvironment extends ExecutionBoundary {
   readonly workspaceGrant?: string;
   readonly approvedWrite?: {
     readonly progress: RemoteWriteProgress;
-    readonly dispatch: { sent: boolean };
+    readonly scope: FileWriteScope;
     readonly scopedParents?: boolean;
     readonly version?: FileVersion;
     readonly missingParents: readonly string[];

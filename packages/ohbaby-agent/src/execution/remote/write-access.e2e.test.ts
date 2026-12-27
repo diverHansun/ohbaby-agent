@@ -500,6 +500,98 @@ describe.each(["local", "pipe"])("S4 file access via %s", (transport) => {
       },
     );
 
+    it("refuses a replacement of the directory just created for an external file", async () => {
+      const parent = join(x, "new");
+      const discard = vi.fn().mockResolvedValue(undefined);
+      const { execute } = createToolHost(w1, targets, {
+        permission: { ask: () => Promise.resolve("once" as const) },
+        fileHistory: {
+          prepare: async () => {
+            await rename(parent, join(x, "moved"));
+            await mkdir(parent);
+            return { commit: vi.fn(), discard };
+          },
+        },
+      });
+      const result = await execute("replacement", "write", {
+        file_path: join(parent, "note"),
+        content: "no",
+      });
+      expect(result.status).toBe("error");
+      expect(discard).toHaveBeenCalledOnce();
+      expect(result.metadata?.directoriesCreatedCount).toBe(1);
+      expect(await readdir(parent)).toEqual([]);
+      expect(await readdir(join(x, "moved"))).toEqual([]);
+    });
+
+    it("keeps a local commit if cancellation arrives during history recording", async () => {
+      const stop = new AbortController();
+      const { scheduler, request } = createToolHost(w1, targets, {
+        fileHistory: {
+          prepare: () =>
+            Promise.resolve({
+              commit: (): Promise<void> => {
+                stop.abort();
+                return Promise.resolve();
+              },
+              discard: vi.fn(),
+            }),
+        },
+      });
+      const result = await scheduler.execute({
+        ...request("late", "write", { file_path: "note", content: "written" }),
+        signal: stop.signal,
+      });
+      expect(result.output).toContain("File committed");
+      expect(result.output).not.toContain("not committed");
+      expect(await readFile(join(w1, "note"), "utf8")).toBe("written");
+    });
+
+    it.each(["mkdir", "rename"])(
+      "retains local facts without a workspace ID when cancellation races %s",
+      async (phase) => {
+        const { request, scheduler } = createToolHost(w1, targets);
+        const stop = new AbortController();
+        const file_path = phase === "mkdir" ? "new/more/file" : "note";
+        const input = request("cancel", "write", { file_path, content: "new" });
+        if (!input.environment) throw new Error("Missing local environment");
+        if (phase === "mkdir") {
+          const stat = localFiles.stat.bind(localFiles);
+          vi.spyOn(localFiles, "stat").mockImplementation(
+            async (path, opts) => {
+              const info = await stat(path, opts);
+              if (path === join(w1, "new") && info.isDirectory()) stop.abort();
+              return info;
+            },
+          );
+        } else {
+          const rename = fs.rename.bind(fs);
+          vi.spyOn(fs, "rename").mockImplementation(async (...args) => {
+            await rename(...args);
+            stop.abort();
+            // Let cancellation settle before the publication promise resolves.
+            await new Promise<void>((resolve) => setImmediate(resolve));
+          });
+        }
+        const result = await scheduler.execute({
+          ...input,
+          environment: { ...input.environment, targets: undefined },
+          signal: stop.signal,
+        });
+        expect(result.status).toBe("cancelled");
+        expect(result.metadata?.remoteWriteId).toBeUndefined();
+        if (phase === "mkdir") {
+          expect(result.metadata?.directoriesCreatedCount).toBe(1);
+          expect(result.output).toContain("not committed");
+          expect(await readdir(join(w1, "new"))).toEqual([]);
+        } else {
+          expect(result.output).toContain("Outcome unknown");
+          expect(result.output).not.toContain("verify_write");
+          expect(await readFile(join(w1, "note"), "utf8")).toBe("new");
+        }
+      },
+    );
+
     it.each(["revoked", "blocked"])(
       "reports a partial local mkdir without publishing after %s",
       async (change) => {
@@ -547,6 +639,7 @@ describe.each(["local", "pipe"])("S4 file access via %s", (transport) => {
       "batch plan",
       "nested origin",
       "nested target",
+      "added",
       "fallback",
     ])(
       "checks the original local grants through the first lookup (%s)",
@@ -555,7 +648,11 @@ describe.each(["local", "pipe"])("S4 file access via %s", (transport) => {
         const { request, scheduler } = createToolHost(w1, targets, {
           permission: { ask },
         });
-        const file = join(w2, "note");
+        if (change === "added") {
+          await mkdir(join(w2, "more"));
+          await writeFile(join(w2, "more/note"), "original");
+        }
+        const file = join(w2, change === "added" ? "more/note" : "note");
         const call = request("lookup", "write", { file_path: file, ...write });
         if (!call.environment) throw new Error("Missing local environment");
         const dirs = [w1, w2, x].map((path) => ({
@@ -581,6 +678,12 @@ describe.each(["local", "pipe"])("S4 file access via %s", (transport) => {
                 if (change === "remove" || change === "fallback")
                   dirs.splice(1, 1);
                 else if (change === "nested origin") dirs.splice(0, 1);
+                else if (change === "added")
+                  dirs.push({
+                    path: join(w2, "more"),
+                    fsId: "local",
+                    grant: "new",
+                  });
                 else if (change === "origin") dirs[0].grant = "replacement";
                 else if (change === "unrelated") dirs[2].grant = "replacement";
                 else dirs[1].grant = "replacement";
@@ -596,7 +699,8 @@ describe.each(["local", "pipe"])("S4 file access via %s", (transport) => {
             : await scheduler.execute(input);
         expect(changed).toBe(true);
         expect(ask).not.toHaveBeenCalled();
-        const allowed = change === "unrelated" || change === "fallback";
+        const allowed =
+          change === "unrelated" || change === "fallback" || change === "added";
         expect(result.status === "success", result.error?.message).toBe(
           allowed,
         );

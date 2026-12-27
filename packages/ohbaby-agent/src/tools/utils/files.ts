@@ -28,16 +28,22 @@ export async function ensureWritableParent(
       await approved.check();
       signal.throwIfAborted();
       environment.assertCurrent?.();
-      if (local) approved.dispatch.sent = true;
+      if (local) approved.scope.sent = true;
       try {
         await environment.fs.mkdir(dir, {
           recursive: false,
           signal,
           progress: approved.progress,
         });
-        if (local)
+        if (local) {
           approved.progress.createdCount =
             (approved.progress.createdCount ?? 0) + 1;
+          const info = await environment.fs.stat(dir, { noFollow: true });
+          const [dev, ino] = info.version;
+          if (!info.isDirectory() || ino === "0")
+            throw new Error("Created directory identity unavailable.");
+          approved.scope.parent = { path: dir, identity: { dev, ino } };
+        }
       } catch (error) {
         // Another local writer may have filled a shared parent. Recheck it
         // before advancing, never count it as our own.

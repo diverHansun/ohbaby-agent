@@ -4040,6 +4040,38 @@ it.each([false, true])(
   },
 );
 
+it("S4 recalculates the covering grant before sending when the nested root goes away during resolution", async () => {
+  const { execute, path } = siblingWrite();
+  const nested = join(path, "nested");
+  await mkdir(nested);
+  const revoked = new AbortController();
+  selected.push({
+    ...selected[2],
+    id: "nested",
+    root: nested,
+    revoked: revoked.signal,
+  });
+  const file = join(nested, "note");
+  let lookups = 0;
+  vi.spyOn(client, "request").mockImplementation((op, args, options) => {
+    if (
+      op === "fs.path" &&
+      args.path === file &&
+      args.mode === "targetPath" &&
+      ++lookups === 3
+    )
+      revoked.abort();
+    return original(op, args, options);
+  });
+  const result = await execute("covered", "write", {
+    file_path: file,
+    content: "yes",
+  });
+  expect(revoked.signal.aborted).toBe(true);
+  expect(result.status, result.error?.message).toBe("success");
+  expect(await readFile(file, "utf8")).toBe("yes");
+});
+
 it("S4 invalidates an outstanding sensitive target approval on removal", async () => {
   const { execute, manager, path, sibling } = siblingWrite();
   const waiting = execute("wait", "write", {

@@ -39,6 +39,37 @@ describe("mutation regular-file readers", () => {
     await fs.rm(root, { recursive: true, force: true });
   });
 
+  it.each(["parent", "file"])(
+    "never publishes or cleans up a substitute after a %s swap",
+    async (swap) => {
+      const dir = path.join(root, "dir");
+      await fs.mkdir(dir);
+      let replacement = "";
+      const write = writeTextFileAtomic(
+        path.join(dir, "new"),
+        "original",
+        undefined,
+        undefined,
+        undefined,
+        async () => {
+          const [name] = await fs.readdir(dir);
+          replacement = path.join(dir, name);
+          if (swap === "parent") {
+            await fs.rename(dir, path.join(root, "moved"));
+            await fs.mkdir(dir);
+          } else await fs.rename(replacement, path.join(root, "moved"));
+          await fs.writeFile(replacement, "substitute", { flag: "wx" });
+          if (swap === "parent") throw new Error("parent changed");
+        },
+      );
+      await expect(write).rejects.toThrow(/cleanup is unconfirmed/u);
+      expect(await fs.readFile(replacement, "utf8")).toBe("substitute");
+      await expect(fs.stat(path.join(dir, "new"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    },
+  );
+
   it("hashes raw bytes with a reusable buffer and checks the version for reads and deletes", async () => {
     const file = path.join(root, "target");
     const content = Buffer.alloc(154321, 0xff);

@@ -328,10 +328,17 @@ describe("write file tool", () => {
   it("honors cancellation before rename and removes temporary files", async () => {
     const target = await writeFile(tempRoot, "cancel.txt", "old");
     const controller = new AbortController();
-    const actualChmod = fs.chmod.bind(fs);
-    vi.spyOn(fs, "chmod").mockImplementation(async (...args) => {
-      await actualChmod(...args);
-      controller.abort();
+    const open = fs.open.bind(fs);
+    vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+      const handle = await open(...args);
+      if (args[1] === "wx") {
+        const chmod = handle.chmod.bind(handle);
+        vi.spyOn(handle, "chmod").mockImplementation(async (mode) => {
+          await chmod(mode);
+          controller.abort();
+        });
+      }
+      return handle;
     });
     await expect(
       createWriteTool().execute(

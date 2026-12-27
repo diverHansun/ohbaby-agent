@@ -1949,7 +1949,13 @@ export async function createUiRuntimeComposition(
       const outside = !roots.some((root) => containsOrEqualPath(root, file));
       return restoreAccess(options.permissionState, sessionId, file, outside, {
         ...createHostLocalEnvironment(workdir),
-        workspaces: outside ? await workspaces?.bind(sessionId) : undefined,
+        // Match RunManager's scratch grant without reauthorizing a removed root.
+        workspaces: outside
+          ? await workspaces?.bind(
+              sessionId,
+              roots.includes(workdir) ? workdir : undefined,
+            )
+          : undefined,
       });
     },
     setSessionWorkdir(sessionId, workdir): Promise<void> {
