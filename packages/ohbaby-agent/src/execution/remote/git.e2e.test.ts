@@ -10,6 +10,7 @@ import { preflightSandboxShellAnalysis } from "../../sandbox/preflight.js";
 import { analyzeShellCommand } from "../../shell/analysis/index.js";
 import { createTestEnvironment } from "../testing.js";
 import { remoteExecution } from "./environment.js";
+import { createToolHost } from "./host.test-utils.js";
 import { PipeFixture } from "./pipe.test-utils.js";
 
 it.skipIf(process.platform === "win32")(
@@ -253,4 +254,93 @@ it.skipIf(process.platform === "win32").each([
       await pipe.close();
     }
   },
+);
+
+it.skipIf(process.platform === "win32").each(["local", "remote"])(
+  "S3 remembers a Git hook only for the same target and live grant on %s",
+  async (side) => {
+    const pipe = await PipeFixture.create();
+    for (const key of Object.keys(process.env))
+      if (key.startsWith("GIT_")) vi.stubEnv(key, undefined);
+    vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+    vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
+    vi.stubEnv("PATH", "/usr/bin:/bin");
+    try {
+      const root = join(pipe.root, "repo");
+      execFileSync("/usr/bin/git", ["init", "-q", root]);
+      const config = join(root, ".git", "config");
+      const base = await readFile(config, "utf8");
+      for (const name of ["one", "two"]) {
+        await mkdir(join(root, name));
+        await writeFile(join(root, name, "pre-commit"), "#!/bin/sh\nexit 1\n", {
+          mode: 0o755,
+        });
+      }
+      const hooks = (name: string): Promise<void> =>
+        writeFile(config, base + "\n[core]\nhooksPath = " + name + "\n");
+      await hooks("one");
+      const caps =
+        side === "remote"
+          ? remoteExecution(await pipe.connect(), {
+              fsId: "device",
+              root,
+              rootFor: (file) => (file === "/usr/bin/git" ? "/usr/bin" : root),
+            })
+          : {};
+      const h = createToolHost(root, { list: () => [] });
+      const remember = vi.spyOn(h.manager.state, "rememberGrant");
+      const launches = vi.fn();
+      vi.spyOn(h.registry, "start").mockImplementation(async (input) => {
+        await input.beforeSpawn?.();
+        launches();
+        throw new Error("Intercepted before Git launch");
+      });
+      let id = 0,
+        grant = "initial";
+      const run = (): ReturnType<typeof h.scheduler.execute> =>
+        h.scheduler.execute({
+          ...h.request(String(++id), "bash", {
+            command: "/usr/bin/git commit -m fixture",
+          }),
+          environment: createTestEnvironment({
+            ...caps,
+            workdir: root,
+            directoryGrants: () => [{ path: root, grant }],
+          }),
+        });
+      async function respond(
+        name: string,
+        type: "always" | "reject",
+      ): Promise<void> {
+        await expect.poll(() => h.manager.listPending().length).toBe(1);
+        const pending = h.manager.listPending()[0];
+        expect(pending.metadata.summary).toContain(
+          join(root, name, "pre-commit"),
+        );
+        expect(pending.metadata.rememberable).toBe(true);
+        h.manager.respond("host", pending.id, { type });
+      }
+      const first = run();
+      await respond("one", "always");
+      await first;
+      await run();
+      expect(launches).toHaveBeenCalledTimes(2);
+      expect(remember).toHaveBeenCalledOnce();
+      await hooks("two");
+      const moved = run();
+      await respond("two", "reject");
+      expect((await moved).status).toBe("rejected");
+      await hooks("one");
+      grant = "readded";
+      const revoked = run();
+      await respond("one", "reject");
+      expect((await revoked).status).toBe("rejected");
+      expect(launches).toHaveBeenCalledTimes(2);
+      expect(remember).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllEnvs();
+      await pipe.close();
+    }
+  },
+  20000,
 );
