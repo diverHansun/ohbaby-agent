@@ -830,6 +830,64 @@ it.each(
     }
   },
 );
+it.each([
+  { name: "plain target", input: "C:\\w\\a", reused: true },
+  { name: "target relative to cwd", input: "a", reused: true },
+  { name: "other spelling", input: "C:\\W\\A", real: "C:\\w\\a" },
+  { name: "link", input: "C:\\w\\link", real: "C:\\w\\a" },
+  { name: "host file", input: "C:\\w\\a", id: "local" },
+  { name: "system file", input: "/proc/cpuinfo", platform: "linux" },
+  { name: "other file type", input: "C:\\w\\a", type: "pipe" },
+  { name: "directory for Read", input: "C:\\w\\a", type: "directory" },
+])(
+  "P3 reuses only a settled remote target ($name)",
+  async ({ input, real, id = "ssh", platform = "win32", type, reused }) => {
+    const windows = platform === "win32";
+    const realpath = vi.fn((path: string) => Promise.resolve(real ?? path));
+    const assertCurrent = vi.fn();
+    const env = createTestEnvironment({
+      workdir: windows ? "C:\\w" : "/w",
+      platform,
+      fs: {
+        ...localFiles,
+        id,
+        paths: {
+          home: windows ? "C:\\home" : "/home",
+          platform: windows ? "win32" : "posix",
+          caseSensitive: !windows,
+        },
+        sensitiveLocations: () => ({}),
+        realpath,
+        targetPath: (path) =>
+          Promise.resolve(path === input ? (real ?? path) : path),
+        stat: vi.fn().mockResolvedValue({
+          isFile: () => !type,
+          isDirectory: () => type === "directory",
+          version: ["1", "2", "0", "0", "0"],
+        }),
+      },
+    });
+    const access = await inspectFileAccess(env, input, "read", false);
+    if (!access) throw new Error("Missing facts");
+    const bound = authorizedFiles({ ...env, assertCurrent }, access, false);
+    const target = access.accessIdentity;
+    expect(await bound.resolvePathForExisting(input)).toBe(target);
+    expect(realpath).toHaveBeenCalledTimes(reused ? 0 : 1);
+    if (!reused) return;
+    await bound.resolvePathForExisting(input, { fresh: true });
+    expect(realpath).toHaveBeenCalledOnce();
+    // Case-insensitive systems still ask about another spelling.
+    expect(await bound.resolvePathForExisting("C:\\W\\A")).toBe(target);
+    expect(realpath).toHaveBeenCalledTimes(2);
+    assertCurrent.mockImplementation(() => {
+      throw new Error("revoked");
+    });
+    await expect(bound.resolvePathForExisting(input)).rejects.toThrow(
+      "revoked",
+    );
+  },
+);
+
 it.each(["constraint", "os", undefined])(
   "S2 distinguishes Windows credential alias constraints from unrelated OS denial (%s)",
   async (origin) => {

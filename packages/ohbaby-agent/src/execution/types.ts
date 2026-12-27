@@ -36,7 +36,11 @@ export interface ExecutionBoundary {
   containsTrustedPath?(absolutePath: string, original?: string): boolean;
   expectedReadIdentity?(resolvedPath: string): { dev: number; ino: number };
   resolvePath(inputPath: string): string;
-  resolvePathForExisting(inputPath: string): Promise<string>;
+  /** fresh asks the filesystem again even if this call already knows the target. */
+  resolvePathForExisting(
+    inputPath: string,
+    options?: { readonly fresh?: boolean },
+  ): Promise<string>;
   resolvePathForWrite(inputPath: string): Promise<string>;
   resolveCommandContext(
     options?: ToolCommandContextOptions,
@@ -71,6 +75,8 @@ export interface ReadTarget {
   readonly kind: "file" | "directory";
   readonly identity: { readonly dev: string; readonly ino: string };
   readonly external: boolean;
+  /** The request named this exact target, so its path and kind are already known. */
+  readonly settled?: boolean;
 }
 
 /** The single target given to a remote file mutation. A parent is required
@@ -200,6 +206,8 @@ export type WriteResult = Awaited<ReturnType<typeof writeTextFileAtomic>>;
 
 /** Non-local implementations must preserve the same Node error codes as ExecutionBoundary. */
 export interface WorkspaceFiles {
+  /** Directory listing and search verify the approved root when opening it. */
+  readonly verifiesSearchIdentity?: boolean;
   sensitiveLocations?(): import("../sandbox/denylist.js").SensitiveLocations;
   readonly id: string;
   readonly paths: import("../utils/path-canonicalize.js").TargetPaths;

@@ -1,5 +1,9 @@
 import { searchFilter } from "../sandbox/search.js";
-import { withFileAccess, type FileReadOptions } from "./utils/file-access.js";
+import {
+  targetKind,
+  withFileAccess,
+  type FileReadOptions,
+} from "./utils/file-access.js";
 import type {
   Tool,
   ToolExecutionResult,
@@ -65,7 +69,7 @@ export function createGlobTool(options: FileReadOptions = {}): Tool {
         });
         const resolvedPath =
           await environment.resolvePathForExisting(inputPath);
-        if (!(await environment.fs.stat(resolvedPath)).isDirectory())
+        if ((await targetKind(environment, resolvedPath)) !== "directory")
           throw new ToolParameterError("Glob search root must be a directory.");
         const filter = await searchFilter(environment, resolvedPath);
         if (!environment.search.supportsFilter)

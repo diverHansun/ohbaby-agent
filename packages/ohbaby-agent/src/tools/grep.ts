@@ -1,6 +1,10 @@
 import { searchFilter } from "../sandbox/search.js";
 import { pathFor } from "../utils/path-canonicalize.js";
-import { withFileAccess, type FileReadOptions } from "./utils/file-access.js";
+import {
+  targetKind,
+  withFileAccess,
+  type FileReadOptions,
+} from "./utils/file-access.js";
 
 import type {
   Tool,
@@ -159,21 +163,21 @@ export function createGrepTool(options: FileReadOptions = {}): Tool {
         const environment = requireEnvironment(context);
         const resolvedPath =
           await environment.resolvePathForExisting(inputPath);
-        const stats = await environment.fs.stat(resolvedPath);
-        if (context.singleFileSearch && !stats.isFile())
+        const kind = await targetKind(environment, resolvedPath);
+        if (context.singleFileSearch && kind !== "file")
           throw new Error("Search target is no longer a regular file.");
-        if (!stats.isDirectory() && !stats.isFile())
+        if (kind === "other")
           throw new Error(
             "Search failed: path must be a regular file or directory.",
           );
         const scope = await searchFilter(environment, resolvedPath, "content");
         if (
-          stats.isFile() &&
+          kind === "file" &&
           environment.searchScope &&
           !(await scope.allowFile(resolvedPath))
         )
           throw new Error("Excluded search file");
-        const filter = stats.isDirectory() ? scope : undefined;
+        const filter = kind === "directory" ? scope : undefined;
         if (filter && !environment.search.supportsFilter)
           throw new Error("Target cannot enforce search scope");
         const matches: string[] = [];
@@ -193,11 +197,12 @@ export function createGrepTool(options: FileReadOptions = {}): Tool {
         }
         const result = await environment.search.grep({
           filter,
-          cwd: stats.isDirectory()
-            ? resolvedPath
-            : pathFor(environment.fs.paths).dirname(resolvedPath),
+          cwd:
+            kind === "directory"
+              ? resolvedPath
+              : pathFor(environment.fs.paths).dirname(resolvedPath),
           target: resolvedPath,
-          fileOnly: stats.isFile(),
+          fileOnly: kind === "file",
           identity: environment.approvedRead?.identity,
           pattern,
           include,

@@ -540,12 +540,13 @@ export async function resolveWritableFile(
   }
 }
 
+/** Presence can change after approval, so this always queries the filesystem. */
 export async function resolveExistingFileIfPresent(
   environment: ToolExecutionEnvironment,
   inputPath: string,
 ): Promise<string | undefined> {
   try {
-    return await environment.resolvePathForExisting(inputPath);
+    return await environment.resolvePathForExisting(inputPath, { fresh: true });
   } catch (error) {
     if (isNodeErrorCode(error, "ENOENT")) {
       return undefined;

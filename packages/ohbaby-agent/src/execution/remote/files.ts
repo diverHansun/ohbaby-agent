@@ -546,6 +546,8 @@ export function remoteFiles(
 
   return {
     id: fsId,
+    verifiesSearchIdentity:
+      client.info.capabilities?.includes("fs.readIdentity"),
     paths,
     ...(access && {
       sensitiveLocations: () => ({
