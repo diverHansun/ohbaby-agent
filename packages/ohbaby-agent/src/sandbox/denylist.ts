@@ -2,6 +2,7 @@ import {
   localPaths,
   pathFor,
   pathKey,
+  type TargetPathResult,
   type TargetPaths,
   type PathQueries,
 } from "../utils/path-canonicalize.js";
@@ -88,7 +89,7 @@ export interface SensitiveResources {
 export async function sensitiveResources(
   fs: Pick<
     PathQueries,
-    "paths" | "targetPath" | "id" | "sensitiveLocations"
+    "paths" | "targetPath" | "targetPaths" | "id" | "sensitiveLocations"
   > & {
     stat?(
       path: string,
@@ -102,10 +103,14 @@ export async function sensitiveResources(
     p = pathFor(paths);
   const trees: [string, DenylistReason][] = [];
   const files = new Map<string, DenylistReason>();
-  const resolve = async (value: string): Promise<Set<string>> => {
+  const resolve = async (
+    value: string,
+    result?: TargetPathResult,
+  ): Promise<Set<string>> => {
     const names = new Set([value]);
     try {
-      names.add(await fs.targetPath(value));
+      if (result && "error" in result) throw result.error;
+      names.add(result ? result.path : await fs.targetPath(value));
     } catch (error) {
       // A missing config is harmless. A known redirect whose destination
       // cannot be resolved must not silently disappear from the filter.
@@ -156,12 +161,14 @@ export async function sensitiveResources(
       else files.set(pathKey(name, paths), reason);
     }
   };
+  const batch: [string, DenylistReason, boolean][] = [];
   const add = async (
     value: string,
     reason: DenylistReason,
     tree = false,
   ): Promise<void> => {
-    merge(await resolve(value), reason, tree);
+    if (fs.targetPaths) batch.push([value, reason, tree]);
+    else merge(await resolve(value), reason, tree);
   };
   if (locations.config) await add(locations.config, "ohbaby-config", true);
   if (locations.data) await add(locations.data, "ohbaby-data", true);
@@ -184,11 +191,9 @@ export async function sensitiveResources(
     )
       trees.push([root.path, "session-data"]);
   }
-  // Keep each call well below the shared client's pending-request limit.
-  const aliases: [string, DenylistReason, boolean][] = [];
   for (const [name, reason] of directories) {
     const dir = p.join(paths.home, name);
-    if (fs.sensitiveLocations) aliases.push([dir, reason, true]);
+    if (fs.sensitiveLocations) batch.push([dir, reason, true]);
     else trees.push([dir, reason]);
   }
   for (const name of [
@@ -201,18 +206,28 @@ export async function sensitiveResources(
   ]) {
     const value = p.join(paths.home, name);
     files.set(pathKey(value, paths), "credential");
-    if (fs.sensitiveLocations) aliases.push([value, "credential", false]);
+    if (fs.sensitiveLocations) batch.push([value, "credential", false]);
   }
-  for (let i = 0; i < aliases.length; i += 4) {
-    const group = aliases.slice(i, i + 4);
-    const pending = group.map(([value]) => resolve(value));
-    // Reply order must not decide the order of hits or which failure is reported.
-    await Promise.allSettled(pending);
-    for (const [j, [, reason, tree]] of group.entries())
-      merge(await pending[j], reason, tree);
+  if (!fs.targetPaths) {
+    // Keep each call well below the shared client's pending-request limit.
+    for (let i = 0; i < batch.length; i += 4) {
+      const group = batch.slice(i, i + 4);
+      const pending = group.map(([value]) => resolve(value));
+      // Reply order must not decide the order of hits or which failure is reported.
+      await Promise.allSettled(pending);
+      for (const [j, [, reason, tree]] of group.entries())
+        merge(await pending[j], reason, tree);
+    }
   }
   for (const value of locations.credentials ?? [])
     await add(value, "credential");
+  if (fs.targetPaths && batch.length) {
+    // The home directory can itself be a workspace. Match by position so a
+    // second .ohbaby lookup can't hide an earlier error for the same path.
+    const answers = await fs.targetPaths(batch.map(([value]) => value));
+    for (const [i, [value, reason, tree]] of batch.entries())
+      merge(await resolve(value, answers[i]), reason, tree);
+  }
   return { paths, roots, trees, files };
 }
 export function isTrustedProductPath(

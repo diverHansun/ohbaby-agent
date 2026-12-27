@@ -29,6 +29,13 @@ export class ExecError extends Error {
 const id = z.number().int().safe().positive();
 const size = z.number().int().safe().nonnegative();
 const fields = z.record(z.unknown());
+const failure = {
+  code: z.string().min(1),
+  message: z.string(),
+  path: z.string().optional(),
+  syscall: z.string().optional(),
+  origin: z.enum(["os", "constraint"]).optional().catch(undefined),
+};
 const reply = z.discriminatedUnion("type", [
   z.object({ type: z.literal("ping") }).strict(),
   z.object({ type: z.literal("event"), id, kind: z.string(), data: fields }),
@@ -36,15 +43,27 @@ const reply = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("error"),
     id,
-    code: z.string().min(1),
-    message: z.string(),
-    path: z.string().optional(),
-    syscall: z.string().optional(),
+    ...failure,
     protocol: id.optional(),
-    origin: z.enum(["os", "constraint"]).optional().catch(undefined),
   }),
 ]);
 export type Reply = z.infer<typeof reply>;
+
+/** A failure reported by the executor, for a whole request or one batch item. */
+export function reportedError(
+  error: z.infer<z.ZodObject<typeof failure>> & { protocol?: number },
+): ExecError {
+  return new ExecError(
+    error.code,
+    error.message,
+    true,
+    false,
+    error.path,
+    error.syscall,
+    error.protocol,
+    error.origin,
+  );
+}
 
 const info = z.object({
   protocol: z.literal(1),
@@ -185,6 +204,18 @@ export const directoryReceipt = z.object({
     ino: z.string().regex(/^[1-9]\d{0,39}$/u),
   }),
 });
+export const MAX_TARGET_PATHS = 16;
+/** One entry per requested item, in order. Never both a path and an error. */
+const targetPathResults = z
+  .array(
+    z.union([
+      z.object({ path: z.string(), error: z.undefined() }),
+      z.object({ path: z.undefined(), error: z.object(failure) }),
+    ]),
+  )
+  .min(1)
+  .max(MAX_TARGET_PATHS);
+export type TargetPathReplies = z.infer<typeof targetPathResults>;
 const version = z.array(z.string().regex(/^-?\d+$/)).length(5);
 const kind = z.enum(["file", "directory", "symlink", "other"]);
 const exit = z.object({
@@ -240,7 +271,8 @@ export class ResponseState {
   constructor(
     private readonly op: string,
     private readonly mode: unknown,
-    private readonly mkdirPath?: unknown,
+    /** The created directory, or how many targets must be answered. */
+    private readonly expected?: unknown,
   ) {}
 
   event(name: string, data: Fields): void {
@@ -301,6 +333,12 @@ export class ResponseState {
       case "fs.path":
         z.string().parse(value.path);
         break;
+      case "fs.targetPaths": {
+        const results = targetPathResults.parse(value.results);
+        check(results.length === this.expected);
+        value.results = results;
+        break;
+      }
       case "fs.stat":
         kind.parse(value.kind);
         version.parse(value.version);
@@ -336,8 +374,8 @@ export class ResponseState {
         check(value.count === this.count);
         break;
       case "fs.mkdir":
-        if (this.mkdirPath !== undefined)
-          check(directoryReceipt.parse(value).path === this.mkdirPath);
+        if (this.expected !== undefined)
+          check(directoryReceipt.parse(value).path === this.expected);
         break;
       case "fs.writeAtomic": {
         written.parse(value);

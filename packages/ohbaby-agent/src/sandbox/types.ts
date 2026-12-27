@@ -84,7 +84,12 @@ export interface SandboxPreflightInput {
   readonly env?: Record<string, string>;
   readonly files?: Pick<
     PathQueries,
-    "targetPath" | "stat" | "paths" | "id" | "sensitiveLocations"
+    | "targetPath"
+    | "targetPaths"
+    | "stat"
+    | "paths"
+    | "id"
+    | "sensitiveLocations"
   >;
   readonly command: string;
   readonly shellKind: ShellKind;
@@ -105,7 +110,12 @@ export interface SandboxShellAnalysisPreflightInput {
   readonly env?: Record<string, string>;
   readonly files?: Pick<
     PathQueries,
-    "targetPath" | "stat" | "paths" | "id" | "sensitiveLocations"
+    | "targetPath"
+    | "targetPaths"
+    | "stat"
+    | "paths"
+    | "id"
+    | "sensitiveLocations"
   >;
   readonly shellAnalysis: ShellAnalysisResult;
   readonly sessionRoots?: readonly TrustedRoot[];

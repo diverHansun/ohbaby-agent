@@ -18,6 +18,7 @@ import {
 import {
   pathFor,
   pathKey,
+  type TargetPathResult,
   type TargetPaths,
 } from "../../utils/path-canonicalize.js";
 import type {
@@ -38,7 +39,13 @@ import {
   type ExecClient,
   type ExecRequestOptions,
 } from "./client.js";
-import { directoryReceipt, type Fields } from "./protocol.js";
+import {
+  directoryReceipt,
+  type Fields,
+  MAX_TARGET_PATHS,
+  reportedError,
+  type TargetPathReplies,
+} from "./protocol.js";
 
 type Client = Pick<ExecClient, "request" | "protocolError"> & {
   readonly info: Pick<
@@ -266,18 +273,22 @@ export function remoteFiles(
     );
   }
 
+  function assertTarget(path: string): void {
+    if (!p.isAbsolute(path))
+      throw new ExecError("EINVAL", "Expected an absolute target path");
+    if (access && platform === "win32" && !/^[a-z]:[\\/]/iu.test(path))
+      throw new ExecError("EINVAL", "Expected a local drive");
+  }
+
   async function request(
     op: string,
     path: string,
     params: Fields,
     options?: ExecRequestOptions,
   ): Promise<Fields> {
-    if (!p.isAbsolute(path))
-      throw new ExecError("EINVAL", "Expected an absolute target path");
+    assertTarget(path);
     let selected = rootFor?.(path) ?? root;
     if (access) {
-      if (platform === "win32" && !/^[a-z]:[\\/]/iu.test(path))
-        throw new ExecError("EINVAL", "Expected a local drive");
       if (op === "fs.path" || op === "fs.stat") {
         // Only planning a direct scratch operation may prepare that directory.
         if (
@@ -349,25 +360,29 @@ export function remoteFiles(
         throw new ExecError("EACCES", "Path outside selected workspace");
       if (selected === scratch) await ensureScratch?.();
     }
+    return send(op, { ...params, root: selected, path }, options);
+  }
+
+  async function send(
+    op: string,
+    params: Fields,
+    options?: ExecRequestOptions,
+  ): Promise<Fields> {
     const targetRevoked = write?.targetRevoked;
-    const result = await client.request(
-      op,
-      { ...params, root: selected, path },
-      {
-        ...options,
-        dispatch:
-          op === "fs.mkdir" || op === "fs.writeAtomic" ? write : undefined,
-        check,
-        revoked:
-          targetRevoked && revoked
-            ? AbortSignal.any([revoked, targetRevoked])
-            : (targetRevoked ?? revoked),
-        signal:
-          disconnected && options?.signal
-            ? AbortSignal.any([options.signal, disconnected])
-            : (disconnected ?? options?.signal),
-      },
-    );
+    const result = await client.request(op, params, {
+      ...options,
+      dispatch:
+        op === "fs.mkdir" || op === "fs.writeAtomic" ? write : undefined,
+      check,
+      revoked:
+        targetRevoked && revoked
+          ? AbortSignal.any([revoked, targetRevoked])
+          : (targetRevoked ?? revoked),
+      signal:
+        disconnected && options?.signal
+          ? AbortSignal.any([options.signal, disconnected])
+          : (disconnected ?? options?.signal),
+    });
     // A grant may expire after the final frame and before tool delivery.
     if (access && op !== "fs.writeAtomic" && op !== "fs.mkdir") {
       check?.();
@@ -380,6 +395,10 @@ export function remoteFiles(
 
   async function query(path: string, mode: string): Promise<string> {
     const result = (await request("fs.path", path, { mode })).path as string;
+    return verified(path, result);
+  }
+
+  function verified(path: string, result: string): string {
     if (
       access &&
       (!p.isAbsolute(result) ||
@@ -390,6 +409,54 @@ export function remoteFiles(
     )
       throw new ExecError("EINVAL", "Unverified drive transition");
     return result;
+  }
+
+  async function settle(
+    lookup: () => string | Promise<string>,
+  ): Promise<TargetPathResult> {
+    try {
+      return { path: await lookup() };
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      return { error };
+    }
+  }
+
+  async function targetPaths(
+    targets: readonly string[],
+  ): Promise<TargetPathResult[]> {
+    if (targets.length <= 1)
+      return Promise.all(
+        targets.map((path) => settle(() => query(path, "targetPath"))),
+      );
+    let size = MAX_TARGET_PATHS;
+    if (targets.length <= size) {
+      const items = targets.map((path) => {
+        assertTarget(path);
+        return { root: p.parse(path).root, path };
+      });
+      try {
+        const reply = await send("fs.targetPaths", { items });
+        const results = reply.results as TargetPathReplies;
+        return await Promise.all(
+          results.map((result, i) =>
+            settle(() => {
+              if (result.error) throw reportedError(result.error);
+              return verified(targets[i], result.path);
+            }),
+          ),
+        );
+      } catch (error) {
+        // Only an oversized batch frame, in either direction, reports this.
+        if (!(error instanceof ExecError) || error.code !== "LIMIT_EXCEEDED")
+          throw error;
+        size = Math.ceil(targets.length / 2);
+      }
+    }
+    return [
+      ...(await targetPaths(targets.slice(0, size))),
+      ...(await targetPaths(targets.slice(size))),
+    ];
   }
 
   async function read(
@@ -484,6 +551,9 @@ export function remoteFiles(
       sensitiveLocations: () => ({
         config: p.join(home, ".ohbaby"),
         data: client.info.ohbabyHome,
+      }),
+      ...(client.info.capabilities?.includes("fs.targetPaths") && {
+        targetPaths,
       }),
     }),
     realpath: (path) => query(path, "realpath"),

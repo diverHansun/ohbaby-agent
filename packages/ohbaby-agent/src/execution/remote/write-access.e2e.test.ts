@@ -143,7 +143,8 @@ describe.each(["local", "pipe"])("S4 file access via %s", (transport) => {
         .toHaveBeenCalledTimes(policyLevel === "auto-review" ? 1 : 0);
       expect(
         requests.filter(
-          (op) => !["fs.path", "fs.stat", "fs.read"].includes(op),
+          (op) =>
+            !["fs.path", "fs.targetPaths", "fs.stat", "fs.read"].includes(op),
         ),
       ).toEqual([]);
       expect(create).not.toHaveBeenCalled();

@@ -1,5 +1,6 @@
 import { remoteFailure } from "./diagnostics.js";
 import { readRemoteSnapshot } from "../snapshot.js";
+import { remoteFiles } from "./files.js";
 import { PassThrough, Writable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -1078,3 +1079,44 @@ it.each([
     await client.close();
   },
 );
+
+it("P2 sends an item alone when only the batch envelope is too large", async () => {
+  const peer = fakePeer();
+  const client = await peer.start({
+    capabilities: ["fs.path", "fs.targetPaths"],
+  });
+  const files = remoteFiles(client, {
+    root: "/app",
+    fsId: "ssh:pi",
+    read: "metadata",
+  });
+  const single = { root: "/", path: "/", mode: "targetPath" };
+  const envelope = encodeFrame({
+    type: "request",
+    id: 99,
+    op: "fs.path",
+    params: single,
+  }).length;
+  const long = "/" + "x".repeat(SEND_BYTES - envelope);
+  const pending = files.targetPaths?.([long, "/b"]);
+  await setImmediate();
+  expect(peer.frames.at(-1)).toMatchObject({
+    op: "fs.path",
+    params: { ...single, path: long },
+  });
+  peer.result(peer.frames.at(-1)?.id as number, { path: "/long" });
+  await setImmediate();
+  peer.result(peer.frames.at(-1)?.id as number, { path: "/b" });
+  expect(await pending).toEqual([{ path: "/long" }, { path: "/b" }]);
+  expect(peer.frames.map((frame) => frame.op)).toEqual([
+    "hello",
+    "fs.path",
+    "fs.path",
+  ]);
+
+  const batch = files.targetPaths?.(["/a", "/b"]);
+  await setImmediate();
+  peer.result(peer.frames.at(-1)?.id as number, { results: [{ path: "/a" }] });
+  await expect(batch).rejects.toMatchObject({ code: "PROTOCOL_ERROR" });
+  await client.closed;
+});

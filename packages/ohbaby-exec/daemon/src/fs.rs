@@ -1,7 +1,7 @@
 use crate::{Error, Request, Result, paths};
 use serde_json::{Value, json};
 use std::fs::{self, File, Metadata};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub type Version = [String; 5];
 
@@ -325,7 +325,52 @@ fn list(
     Ok(json!({"count":count,"skipped":skipped}))
 }
 
+fn target_path(root: &Path, path: &Path) -> Result<Value> {
+    Ok(json!({"path":paths::text(&paths::target(root, path)?)?}))
+}
+
+const MAX_TARGET_PATHS: usize = 16;
+
+#[derive(serde::Deserialize)]
+struct TargetItem {
+    root: PathBuf,
+    path: PathBuf,
+}
+
+// Each item keeps its own root and failure. Only a cancelled or malformed
+// request, or a reply over the frame budget, fails the batch as a whole.
+fn target_paths(ctx: &Request, mut params: Value) -> Result<Value> {
+    let items: Vec<TargetItem> =
+        serde_json::from_value(params["items"].take()).map_err(|_| Error::invalid())?;
+    if !(1..=MAX_TARGET_PATHS).contains(&items.len()) {
+        return Err(Error::invalid());
+    }
+    let mut results = Vec::with_capacity(items.len());
+    for TargetItem { root, path } in items {
+        ctx.check()?;
+        results.push(
+            target_path(&root, &path).unwrap_or_else(|error| json!({"error":error.fields()})),
+        );
+    }
+    Ok(json!({"results":results}))
+}
+
+#[cfg(all(unix, test))]
+#[test]
+fn target_batch_stops_when_cancelled() {
+    let (ctx, _rx) = Request::test_channel();
+    let params = json!({"items":[{"root":"/","path":"/"}]});
+    let reply = run(&ctx, "fs.targetPaths", params.clone()).unwrap();
+    assert_eq!(reply, json!({"results":[{"path":"/"}]}));
+    ctx.cancel_for_test();
+    let error = run(&ctx, "fs.targetPaths", params).unwrap_err();
+    assert_eq!(error.code, "CANCELLED");
+}
+
 pub fn run(ctx: &Request, op: &str, params: Value) -> Result<Value> {
+    if op == "fs.targetPaths" {
+        return target_paths(ctx, params);
+    }
     let root = Path::new(params["root"].as_str().ok_or_else(Error::invalid)?);
     let path = Path::new(params["path"].as_str().ok_or_else(Error::invalid)?);
     let flag = |key: &str| match params.get(key) {
@@ -336,7 +381,7 @@ pub fn run(ctx: &Request, op: &str, params: Value) -> Result<Value> {
         "fs.path" => {
             let path = match params["mode"].as_str() {
                 Some("realpath") => paths::existing(root, path)?,
-                Some("targetPath") => paths::target(root, path)?,
+                Some("targetPath") => return target_path(root, path),
                 Some("resourcePath") => {
                     return Ok(json!({"path":paths::key(&paths::target(root,path)?)?}));
                 }

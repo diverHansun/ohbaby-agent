@@ -619,6 +619,97 @@ it.each([
   },
 );
 
+it.each([
+  "aliases",
+  "constraint",
+  "unresolved",
+  "early failure",
+  "without capability",
+])("P2 judges batched lookups like separate ones (%s)", async (scenario) => {
+  const fail = (code: string, origin?: string): Error =>
+    Object.assign(new Error(code + String(origin)), { code, origin });
+  const outcomes = new Map<string, string | Error>([
+    ["/home/.ssh", "/shared"],
+    ["/home/.aws", "/shared"],
+    ["/home/.gnupg", fail("ELOOP", "os")],
+    ["/home/.docker/config.json", fail("EACCES", "os")],
+    ["/home/.netrc", "/secrets/netrc"],
+    ["/x/.ohbaby", fail("ENOENT", "os")],
+  ]);
+  if (scenario === "constraint")
+    outcomes.set("/home/.kube/config", fail("EACCES", "constraint"));
+  if (scenario === "unresolved") outcomes.set("/home/.npmrc", fail("EIO"));
+  if (scenario === "early failure") {
+    outcomes.set("/config", fail("EIO", "first"));
+    outcomes.set("/home/.ssh", fail("EIO", "second"));
+  }
+  const lookup = (value: string): Promise<string> => {
+    const outcome = outcomes.get(value) ?? value;
+    return typeof outcome === "string"
+      ? Promise.resolve(outcome)
+      : Promise.reject(outcome);
+  };
+  const targetPath = vi.fn(lookup);
+  const targetPaths = vi.fn((values: readonly string[]) =>
+    Promise.all(
+      values.map((value) =>
+        lookup(value).then(
+          (path) => ({ path }),
+          (error: unknown) => ({ error: error as Error }),
+        ),
+      ),
+    ),
+  );
+  const stat = vi.fn(() =>
+    Promise.resolve({ isDirectory: () => false, isSymbolicLink: () => false }),
+  );
+  const load = async (batch: boolean): Promise<unknown> => {
+    stat.mockClear();
+    const table = await sensitiveResources(
+      {
+        id: "ssh",
+        paths: { home: "/home", platform: "posix", caseSensitive: true },
+        sensitiveLocations: () => ({ config: "/config", data: "/data" }),
+        targetPath,
+        ...(batch && { targetPaths }),
+        stat,
+      },
+      [{ kind: "workspace", path: "/x" }],
+    ).then(
+      ({ trees, files }) => ({ trees, files: [...files] }),
+      (error: unknown) => ({ error }),
+    );
+    return { table, stats: stat.mock.calls };
+  };
+  const separate = structuredClone(await load(false));
+  expect(targetPaths).not.toHaveBeenCalled();
+  if (scenario === "without capability") {
+    expect(targetPath).toHaveBeenCalledTimes(12);
+    return;
+  }
+  targetPath.mockClear();
+  expect(structuredClone(await load(true))).toEqual(separate);
+  expect(targetPath).not.toHaveBeenCalled();
+  expect(targetPaths.mock.calls).toEqual([
+    [
+      [
+        "/config",
+        "/data",
+        "/x/.ohbaby",
+        "/home/.ssh",
+        "/home/.aws",
+        "/home/.gnupg",
+        "/home/.config/gh/hosts.yml",
+        "/home/.docker/config.json",
+        "/home/.kube/config",
+        "/home/.netrc",
+        "/home/.npmrc",
+        "/home/.git-credentials",
+      ],
+    ],
+  ]);
+});
+
 it("P1 builds the sensitive table only for a search that filters with it", async () => {
   const failed = Object.assign(new Error("alias query failed"), {
     code: "EIO",
@@ -874,4 +965,28 @@ it("S2 asks for a retry if entries change while listing an approved directory", 
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
+});
+
+it("keeps the first failure when a home workspace repeats the config path", async () => {
+  const failure = Object.assign(new Error("Drive constraint"), {
+    code: "EACCES",
+    origin: "constraint",
+  });
+  await expect(
+    sensitiveResources(
+      {
+        id: "ssh",
+        paths: { home: "/home", platform: "posix", caseSensitive: true },
+        sensitiveLocations: () => ({ config: "/home/.ohbaby" }),
+        targetPath: (path) => Promise.resolve(path),
+        targetPaths(paths) {
+          expect(paths.slice(0, 2)).toEqual(["/home/.ohbaby", "/home/.ohbaby"]);
+          return Promise.resolve(
+            paths.map((path, i) => (i === 0 ? { error: failure } : { path })),
+          );
+        },
+      },
+      [{ kind: "workspace", path: "/home" }],
+    ),
+  ).rejects.toBe(failure);
 });

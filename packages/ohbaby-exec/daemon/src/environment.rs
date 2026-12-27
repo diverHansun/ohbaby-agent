@@ -46,6 +46,7 @@ pub fn hello(ohbaby_home: Option<&std::path::Path>) -> Value {
     let shell = shell();
     let mut caps = vec![
         "fs.path",
+        "fs.targetPaths",
         "fs.stat",
         "fs.mkdir",
         "fs.readdir",
