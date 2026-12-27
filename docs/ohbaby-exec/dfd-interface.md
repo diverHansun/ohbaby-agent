@@ -139,7 +139,13 @@
 - 已发字节减去已确认字节不得超过 `writeWindowBytes`。剩余额度不足一块时缩小下一块，额度为零才等进度。执行器写完当前已接收的块就回报进度，不能等下一块到达才反馈。最后一次进度可以由最终结果代替。
 - 写满后执行器在锁内复查取消状态、目标路径和完整版本或仅新建条件，再[原子提交](./architecture.md#大文件如何分块写入)，无额外提交帧。原子操作开始后只按实际结果收尾，迟到的取消或数据块不能改变提交结果。进度达到总长也不代表提交成功。已发布后读取元数据失败，沿用[现有警告语义](../../packages/ohbaby-agent/src/tools/utils/text-files.ts#L680)，不能把已提交改报为写入失败。
 
+**读取身份。** 工具的正文请求以获准的规范文件或目录为 `root`，`path` 或 `target` 与它相同。`fs.read` 沿用 `noFollow` 和 `expectedDeviceInode`，其中 `dev`、`ino` 直接取自版本的前两个十进制字符串。执行器声明 `fs.readIdentity` 时，`fs.readdir`、`search.glob`、`search.grep` 也接收 `expectedDeviceInode`。Linux 和 macOS 在打开后核对身份，按目录句柄逐级访问子项，不跟随递归途中的链接。未声明能力时，目录枚举和搜索保留原有范围，禁止扩大到工作区外重试。
+
 **搜索。** 宿主传递可序列化的[搜索范围和排除规则](../../packages/ohbaby-agent/src/sandbox/search.ts#L12)。执行器在遍历和读取前检查实际目标。无法表达或落实过滤条件时拒绝请求。Grep 搜索目录时先排除二进制文件，再发布该文件的命中。[Grep](../../packages/ohbaby-agent/src/tools/utils/ripgrep-search.ts#L52) 返回 `binaryFileCount` 和可选的 `restricted`。[Glob](../../packages/ohbaby-agent/src/tools/utils/ripgrep-files.ts#L57) 只匹配路径，无需读取文件内容。
+
+宿主下发 `excludeTrees`、`excludeFiles` 和 `excludeNames`，支持读取身份的新端还可接收 `excludedFileNames` 中的文件名、前缀、例外和后缀。Grep 的正文、文件名、计数三种模式都先过滤再打开文件。旧宿主没有传文件名规则时，执行器沿用原有排除项。
+
+执行器声明 `search.partial` 且宿主递归搜索时传入 `allowPartial: true`，最终回执才会带布尔值 `partial`。例如 `{"binaryFileCount":0,"restricted":true,"partial":true}` 表示策略限制了范围，范围内还有无法访问的后代。即使没有命中，工具也要提示未扫完，此时 `scanComplete` 为假。没有触及展示上限时，`displayLimited` 仍为假。只有策略过滤时，允许范围内的扫描仍可完整。明确请求的目录或文件被拒、目标变化、取消、协议错误都会结束请求。未协商部分结果时，拒访仍报错。
 
 两类搜索达到匹配数或输出预算时，都在 `result` 中用 `stopReason` 说明提前结束的原因。批量结果按[分块预算](#31-帧和消息)拆批。目录项或搜索记录若不可拆分且单条仍超过发送预算，首轮只给当前请求返回 `LIMIT_EXCEEDED`，不发送半条记录或关闭通道。没有完成扫描时不能以零命中代替错误或截断说明。
 

@@ -1025,7 +1025,7 @@ it.each([
     "fs.readSnapshot",
     "The snapshot target changed. Read it again for a new sample.",
   ],
-  ["fs.read", "The remote file changed. Read it again before editing."],
+  ["fs.read", "The remote target changed. Read it again without a cursor."],
 ] as const)(
   "uses the correct VERSION_CONFLICT advice for %s",
   async (op, advice) => {

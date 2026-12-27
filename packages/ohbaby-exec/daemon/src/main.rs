@@ -1,3 +1,5 @@
+#[cfg(unix)]
+mod directory;
 mod dispatch;
 mod environment;
 mod fs;

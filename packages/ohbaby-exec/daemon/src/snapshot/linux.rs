@@ -1,8 +1,5 @@
 use super::{Page, lines, model};
-use crate::{
-    Error, Result, paths,
-    read_file::{Identity, MAX_SCAN},
-};
+use crate::{Error, Result, fs::Identity, paths, read_file::MAX_SCAN};
 use serde::Deserialize;
 use std::{
     ffi::CString,
@@ -129,14 +126,14 @@ pub(super) fn read(input: Input) -> Result<Page> {
         .read(true)
         .custom_flags(libc::O_NONBLOCK)
         .open(fd)?;
-    verify(&file.metadata()?, &id)?;
+    id.check(&file)?;
     check_mount(&file, &kind)?;
     let result = if kind == Kind::Model {
         model(&file)?
     } else {
         lines(&file, start_line, line_limit, MAX_SCAN)?
     };
-    verify(&file.metadata()?, &id)?;
+    id.check(&file)?;
     paths::existing(&root, &path)?;
     verify(&path.symlink_metadata()?, &id)?;
     Ok(result)

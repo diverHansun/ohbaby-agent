@@ -1,3 +1,5 @@
+import path from "node:path";
+import { access, constants, lstat, realpath } from "node:fs/promises";
 import { exclusionArgs, type SearchFilter } from "../../sandbox/search.js";
 import { sliceHeadSafe } from "../../utils/truncate.js";
 import { spawn } from "node:child_process";
@@ -55,6 +57,8 @@ interface GlobProcessOptions {
   readonly reportCleanupError?: (error: unknown) => void;
 }
 export interface GlobProcessCompletion {
+  readonly partial?: boolean;
+  readonly restricted?: boolean;
   readonly stopReason?: SearchStopReason;
   readonly processExited: true;
 }
@@ -63,6 +67,75 @@ function abortError(signal: AbortSignal): Error {
     ? signal.reason
     : new Error("Glob cancelled.");
 }
+export function isAccessDenied(error: unknown): error is NodeJS.ErrnoException {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    (error.code === "EACCES" || error.code === "EPERM")
+  );
+}
+
+// A directory may allow readdir but deny lookup of its children. In that
+// case rg reports the child. Verify the nearest resolvable directory, never
+// the requested root, before accepting a partial scan.
+export async function deniedDescendant(
+  root: string,
+  child: string,
+): Promise<boolean> {
+  const relative = path.relative(root, child);
+  if (path.isAbsolute(relative) || relative.split(path.sep).includes(".."))
+    return false;
+  while (child !== root) {
+    try {
+      if (
+        (await realpath(child)) !== child ||
+        !(await lstat(child)).isDirectory()
+      )
+        return false;
+    } catch (error) {
+      if (!isAccessDenied(error)) throw error;
+      const parent = path.dirname(child);
+      if (parent === child) return false;
+      child = parent;
+      continue;
+    }
+    try {
+      await access(child, constants.R_OK | constants.X_OK);
+      return false;
+    } catch (error) {
+      if (!isAccessDenied(error)) throw error;
+      return true;
+    }
+  }
+  return false;
+}
+
+// rg emits no structured traversal errors. Accept only complete diagnostics
+// for a confirmed, still inaccessible subdirectory beneath this exact root.
+async function deniedSubdirectories(
+  root: string,
+  stderr: Buffer,
+): Promise<boolean> {
+  const lines = new TextDecoder("utf-8", { fatal: true })
+    .decode(stderr)
+    .split("\n");
+  if (lines.pop() !== "") return false;
+  for (const line of lines) {
+    const relative =
+      /^rg: \.\/(.+?)(?:: IO error for operation on \.\/\1)?: (?:Permission denied \(os error 13\)|Operation not permitted \(os error 1\))$/u.exec(
+        line,
+      )?.[1];
+    if (
+      !relative ||
+      relative.split("/").some((part) => !part || part === ".." || part === ".")
+    )
+      return false;
+    if (!(await deniedDescendant(root, path.join(root, relative))))
+      return false;
+  }
+  return lines.length > 0;
+}
+
 /** NUL-framed paths are independent from Grep's JSON match protocol. */
 export async function listFilesWithRipgrep(
   options: GlobProcessOptions,
@@ -264,11 +337,17 @@ export async function listFilesWithRipgrep(
             );
         }
         if (failure) throw failure;
-        if (stderr.length)
+        const partial =
+          !!options.filter &&
+          (code === 2 || !!stopReason) &&
+          !!stderr.length &&
+          (await deniedSubdirectories(options.cwd, stderr));
+        options.signal.throwIfAborted();
+        if (stderr.length && !partial)
           throw new Error(
             `${options.grepCandidates ? "Search" : "Glob"} failed: ${sliceHeadSafe(stderr.toString("utf8"), 8000)}`,
           );
-        if (!stopReason && code !== 0 && code !== 1)
+        if (!partial && !stopReason && code !== 0 && code !== 1)
           throw new Error(
             `Glob failed: ripgrep exited with ${code === null ? `signal ${String(signal)}` : `code ${String(code)}`}.`,
           );
@@ -276,7 +355,11 @@ export async function listFilesWithRipgrep(
           throw new Error(
             "Glob failed: ripgrep ended before a complete NUL path frame.",
           );
-        resolve({ stopReason, processExited: true });
+        resolve({
+          stopReason,
+          processExited: true,
+          ...(partial && { partial }),
+        });
       })().catch(reject);
     });
   });

@@ -42,7 +42,8 @@ type Client = Pick<ExecClient, "request" | "protocolError"> & {
   readonly info: Pick<
     ExecClient["info"],
     "platform" | "home" | "caseSensitive"
-  >;
+  > &
+    Partial<Pick<ExecClient["info"], "ohbabyHome" | "capabilities">>;
 };
 
 function fileType(kind: unknown): FileType {
@@ -59,16 +60,19 @@ function identity(
 ): Fields | undefined {
   if (!expected) return undefined;
   const { dev, ino } = expected;
-  if (version) {
-    if (Number(version[0]) !== dev || Number(version[1]) !== ino)
-      throw new ExecError("VERSION_CONFLICT", "File identity changed");
-    return { dev: version[0], ino: version[1] };
-  }
-  if (!Number.isSafeInteger(dev) || !Number.isSafeInteger(ino))
+  if (
+    [dev, ino].some((part) =>
+      typeof part === "number"
+        ? !Number.isSafeInteger(part)
+        : !field.safeParse(part).success,
+    )
+  )
     throw new ExecError(
       "EINVAL",
       "Cannot represent the expected file identity exactly",
     );
+  if (version && (String(dev) !== version[0] || String(ino) !== version[1]))
+    throw new ExecError("VERSION_CONFLICT", "File identity changed");
   return { dev: String(dev), ino: String(ino) };
 }
 
@@ -205,6 +209,8 @@ export function remoteFiles(
     fsId,
     root,
     rootFor,
+    scratch,
+    read: access,
     ensureScratch,
     workspace,
     workspaceGrant,
@@ -234,11 +240,46 @@ export function remoteFiles(
   ): Promise<Fields> {
     if (!p.isAbsolute(path))
       throw new ExecError("EINVAL", "Expected an absolute target path");
-    const selected = rootFor?.(path) ?? root;
-    if (!containsOrEqualPath(selected, path, paths))
-      throw new ExecError("EACCES", "Path outside selected workspace");
-    if (selected !== root) await ensureScratch?.();
-    return client.request(
+    let selected = rootFor?.(path) ?? root;
+    if (access) {
+      if (platform === "win32" && !/^[a-z]:[\\/]/iu.test(path))
+        throw new ExecError("EINVAL", "Expected a local drive");
+      if (op === "fs.path" || op === "fs.stat") {
+        // Only planning a direct scratch operation may prepare that directory.
+        if (selected === scratch && params.mode === "resourcePath")
+          await ensureScratch?.();
+        selected = p.parse(path).root;
+      } else {
+        if (access === "metadata" || access.path !== path)
+          throw new ExecError("EACCES", "Unapproved read");
+        selected = path;
+        if (op === "fs.readdir" && access.kind === "directory") {
+          if (client.info.capabilities?.includes("fs.readIdentity"))
+            params = { ...params, expectedDeviceInode: access.identity };
+          else if (access.external)
+            throw new ExecError(
+              "READ_IDENTITY_UNSUPPORTED",
+              "External directory identity unavailable",
+            );
+        } else if (
+          op !== "fs.read" ||
+          access.kind !== "file" ||
+          params.mode === "writeTarget" ||
+          !params.noFollow ||
+          (params.expectedDeviceInode as Fields | undefined)?.dev !==
+            access.identity.dev ||
+          (params.expectedDeviceInode as Fields | undefined)?.ino !==
+            access.identity.ino
+        ) {
+          throw new ExecError("EACCES", "Unapproved operation");
+        }
+      }
+    } else {
+      if (!containsOrEqualPath(selected, path, paths))
+        throw new ExecError("EACCES", "Path outside selected workspace");
+      if (selected === scratch) await ensureScratch?.();
+    }
+    const result = await client.request(
       op,
       { ...params, root: selected, path },
       {
@@ -251,10 +292,28 @@ export function remoteFiles(
             : (disconnected ?? options?.signal),
       },
     );
+    // A grant may expire after the final frame and before tool delivery.
+    if (access) {
+      check?.();
+      revoked?.throwIfAborted();
+      disconnected?.throwIfAborted();
+      options?.signal?.throwIfAborted();
+    }
+    return result;
   }
 
   async function query(path: string, mode: string): Promise<string> {
-    return (await request("fs.path", path, { mode })).path as string;
+    const result = (await request("fs.path", path, { mode })).path as string;
+    if (
+      access &&
+      (!p.isAbsolute(result) ||
+        (platform === "win32" &&
+          (!/^[a-z]:[\\/]/iu.test(result) ||
+            p.parse(result).root.toLowerCase() !==
+              p.parse(path).root.toLowerCase())))
+    )
+      throw new ExecError("EINVAL", "Unverified drive transition");
+    return result;
   }
 
   async function read(
@@ -291,6 +350,12 @@ export function remoteFiles(
       throw err;
     }
     const version = result.version as FileVersion;
+    const expectedId = params.expectedDeviceInode as Fields | undefined;
+    if (
+      expectedId &&
+      (expectedId.dev !== version[0] || expectedId.ino !== version[1])
+    )
+      throw new ExecError("VERSION_CONFLICT", "File identity changed");
     const size = Number(version[2]);
     const startByte = result.startByte as number;
     const eof = result.eof === true;
@@ -339,6 +404,12 @@ export function remoteFiles(
   return {
     id: fsId,
     paths,
+    ...(access && {
+      sensitiveLocations: () => ({
+        config: p.join(home, ".ohbaby"),
+        data: client.info.ohbabyHome,
+      }),
+    }),
     realpath: (path) => query(path, "realpath"),
     targetPath: (path) => query(path, "targetPath"),
     resourcePath: (path) => query(path, "resourcePath"),
@@ -368,7 +439,7 @@ export function remoteFiles(
     },
     async readdir(path, limit = Infinity): Promise<DirectoryEntry[]> {
       const entries: DirectoryEntry[] = [];
-      await request(
+      const result = await request(
         "fs.readdir",
         path,
         {},
@@ -384,7 +455,9 @@ export function remoteFiles(
           },
         },
       );
-      return entries;
+      return result.skipped
+        ? Object.assign(entries, { skipped: result.skipped as number })
+        : entries;
     },
     async digest(path, expected, signal): Promise<string> {
       const hash = createHash("sha256");

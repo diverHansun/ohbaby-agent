@@ -185,6 +185,43 @@ describe("Glob uncertain cleanup through existing resource ownership", () => {
     await expect(pending).rejects.toThrow("cleanup is unconfirmed");
     expect(cleanup).toEqual(["in-progress", "unconfirmed"]);
   });
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "S2 retains a confirmed descendant refusal when rg stops at the display limit",
+    async () => {
+      const cwd = await fs.realpath(root);
+      const locked = path.join(cwd, "denied");
+      await fs.mkdir(locked, { mode: 0 });
+      try {
+        boundary.kill.mockResolvedValue({ status: "confirmed" });
+        const pending = listFilesWithRipgrep({
+          executablePath: "rg",
+          cwd,
+          pattern: "**",
+          signal: new AbortController().signal,
+          filter: {
+            restricted: false,
+            excludeNames: [],
+            excludeTrees: [],
+            caseSensitive: true,
+            allowFile: () => Promise.resolve(true),
+          },
+          onPath: () => "match-limit",
+        });
+        boundary.child.stderr.emit(
+          "data",
+          Buffer.from("rg: ./denied: Permission denied (os error 13)\n"),
+        );
+        boundary.child.stdout.emit("data", Buffer.from("shown\0"));
+        boundary.child.emit("close", null, "SIGTERM");
+        await expect(pending).resolves.toMatchObject({
+          partial: true,
+          stopReason: "match-limit",
+        });
+      } finally {
+        await fs.chmod(locked, 0o700);
+      }
+    },
+  );
   it.each([true, false])(
     "Windows leaf cleanup waits for close when kill returns %s",
     async (killResult) => {

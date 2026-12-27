@@ -129,7 +129,7 @@ export class TargetBinding {
     }
   }
 
-  async acquire(): Promise<ToolExecutionEnvironment> {
+  async acquire(readOnly = false): Promise<ToolExecutionEnvironment> {
     const {
       host,
       target,
@@ -163,6 +163,8 @@ export class TargetBinding {
     const workspaceGrant = lease ? grantId(revoked) : undefined;
     const ownerId = target.sessionOwnerId;
     const scratch = lease && remoteScratchPath(lease.client.info, ownerId);
+    const rootFor = (path: string): string =>
+      scratch && containsOrEqualPath(scratch, path, fs.paths) ? scratch : root;
     let prepared: Promise<string> | undefined;
     const capabilities = lease
       ? remoteExecution(lease.client, {
@@ -171,10 +173,9 @@ export class TargetBinding {
           workspaceGrant,
           disconnected: target.disconnected,
           root,
-          rootFor: (path): string =>
-            scratch && containsOrEqualPath(scratch, path, fs.paths)
-              ? scratch
-              : root,
+          scratch,
+          read: readOnly ? "metadata" : undefined,
+          rootFor,
           ensureScratch: ownerId
             ? (): Promise<string> =>
                 (prepared ??= ensureRemoteScratch(lease.client, ownerId, {
@@ -222,18 +223,25 @@ export class TargetBinding {
         : []),
       ...workspaces().map(({ path }) => ({ kind: "workspace" as const, path })),
     ];
-    const contains = (path: string): boolean =>
-      containsTrustedPath(trustedRoots(), path, fs.paths);
+    const contains = (path: string, original?: string): boolean =>
+      containsTrustedPath(trustedRoots(), path, fs.paths) &&
+      // Legacy requests resolved the original spelling under a single root.
+      (local ||
+        original === undefined ||
+        containsOrEqualPath(rootFor(original), path, fs.paths));
     const checked = (path: string): string => {
       if (!contains(path)) throw new Error("Path escapes workspace " + id);
       return path;
     };
     const resolvePath = (path: string): string =>
-      checked(resolveToolPath(root, path, fs.paths));
+      readOnly
+        ? resolveToolPath(root, path, fs.paths)
+        : checked(resolveToolPath(root, path, fs.paths));
     return {
       fs,
       process: capabilities.process,
       search: capabilities.search,
+      bindRead: capabilities.bindRead,
       retain: capabilities.retain?.bind(capabilities),
       workspaces,
       workspace: id,
@@ -252,7 +260,9 @@ export class TargetBinding {
       trustedRoots,
       resolvePath,
       resolvePathForExisting: async (path) =>
-        checked(await fs.realpath(resolvePath(path))),
+        readOnly
+          ? fs.realpath(resolvePath(path))
+          : checked(await fs.realpath(resolvePath(path))),
       resolvePathForWrite: async (path) =>
         checked(await fs.targetPath(resolvePath(path))),
       resolveCommandContext: (options) =>

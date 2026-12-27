@@ -1,3 +1,4 @@
+import { ExecError } from "../execution/remote/client.js";
 import { verifyRemoteWrite } from "../services/remote-writes.js";
 import { withFileAccess, type FileReadOptions } from "./utils/file-access.js";
 import type {
@@ -98,9 +99,24 @@ export function createReadTool(
         }
         const resolvedPath =
           await environment.resolvePathForExisting(inputPath);
+        // S5 supplies the snapshot protocol. Static length is unreliable for these nodes.
+        if (
+          (environment.platform ??
+            (environment.fs.id === "local" ? process.platform : undefined)) ===
+            "linux" &&
+          (/^\/proc\/cpuinfo$/u.test(resolvedPath) ||
+            /^\/sys\/(?:.*\/)?thermal_zone\d+\/temp$/u.test(resolvedPath) ||
+            resolvedPath === "/sys/firmware/devicetree/base/model")
+        ) {
+          const reason = "Linux system text requires snapshot support.";
+          if (environment.fs.id === "local") throw new Error(reason);
+          throw new ExecError("SNAPSHOT_UNSUPPORTED", reason);
+        }
         const page = await environment.fs.readPage({
           filePath: resolvedPath,
-          expectedDeviceInode: environment.expectedReadIdentity?.(resolvedPath),
+          expectedDeviceInode:
+            environment.expectedReadIdentity?.(resolvedPath) ??
+            environment.approvedRead?.identity,
           offset,
           limit,
           cursor,

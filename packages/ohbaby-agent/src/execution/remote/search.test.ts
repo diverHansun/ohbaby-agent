@@ -205,3 +205,64 @@ describe("remote search", () => {
     expect(onPath).not.toHaveBeenCalled();
   });
 });
+
+it.each([
+  [],
+  ["search.partial"],
+  ["fs.readIdentity"],
+  ["fs.readIdentity", "search.partial"],
+])(
+  "S2 negotiates identity and partial receipts independently (%#)",
+  async (...capabilities: string[]) => {
+    const request = vi
+      .fn<ExecClient["request"]>()
+      .mockResolvedValue({
+        binaryFileCount: 0,
+        ...(capabilities.includes("search.partial") && { partial: true }),
+      });
+    const client = {
+      ...channel(request),
+      info: { platform: "linux" as const, capabilities },
+    };
+    const read = {
+      path: root,
+      identity: { dev: "11", ino: "9007199254740993" },
+      kind: "directory" as const,
+      external: true,
+    };
+    const input = { ...grep, filter: await filter() };
+    const pending = remoteSearch(client, { ...binding, read }).grep(input);
+    if (!capabilities.includes("fs.readIdentity")) {
+      await expect(pending).rejects.toMatchObject({
+        code: "READ_IDENTITY_UNSUPPORTED",
+      });
+      expect(request).not.toHaveBeenCalled();
+    } else {
+      const result = await pending;
+      expect(request.mock.calls[0][1].expectedDeviceInode).toEqual(
+        read.identity,
+      );
+      expect(request.mock.calls[0][1].allowPartial).toBe(
+        capabilities.includes("search.partial") ? true : undefined,
+      );
+      expect(result.partial).toBe(
+        capabilities.includes("search.partial") ? true : undefined,
+      );
+    }
+    await remoteSearch(client, {
+      ...binding,
+      read: { ...read, external: false },
+    }).grep(input);
+    if (!capabilities.includes("fs.readIdentity"))
+      expect(request.mock.calls.at(-1)?.[1]).not.toHaveProperty(
+        "expectedDeviceInode",
+      );
+    request.mockResolvedValue({
+      binaryFileCount: 0,
+      ...(!capabilities.includes("search.partial") && { partial: true }),
+    });
+    await expect(
+      remoteSearch(client, binding).grep(input),
+    ).rejects.toMatchObject({ code: "PROTOCOL_ERROR" });
+  },
+);
