@@ -5,6 +5,7 @@ use crate::{
 };
 use serde::Deserialize;
 use std::{
+    ffi::CString,
     fs::{File, Metadata},
     os::{
         fd::AsRawFd,
@@ -71,11 +72,18 @@ fn verify(meta: &Metadata, expected: &Identity) -> Result<()> {
     Ok(())
 }
 
+fn descriptor_path(file: &File) -> String {
+    format!("/proc/self/fd/{}", file.as_raw_fd())
+}
+
 fn check_mount(file: &File, kind: &Kind) -> Result<()> {
+    // Linux before 3.12 rejects fstatfs on O_PATH. Follow the pinned handle
+    // through procfs, just as we do to open it, never the original path.
+    let path = CString::new(descriptor_path(file)).map_err(|_| Error::invalid())?;
     let mut stat = std::mem::MaybeUninit::uninit();
-    // fstatfs writes the structure on success. The descriptor remains open.
+    // statfs writes the structure on success. The descriptor remains open.
     let magic = unsafe {
-        if libc::fstatfs(file.as_raw_fd(), stat.as_mut_ptr()) != 0 {
+        if libc::statfs(path.as_ptr(), stat.as_mut_ptr()) != 0 {
             return Err(std::io::Error::last_os_error().into());
         }
         stat.assume_init().f_type
@@ -114,9 +122,9 @@ pub(super) fn read(input: Input) -> Result<Page> {
         .read(true)
         .custom_flags(libc::O_PATH | libc::O_NOFOLLOW)
         .open(&path)?;
-    verify(&pinned.metadata()?, &id)?;
+    let fd = descriptor_path(&pinned);
+    verify(&std::fs::metadata(&fd)?, &id)?;
     check_mount(&pinned, &kind)?;
-    let fd = format!("/proc/self/fd/{}", pinned.as_raw_fd());
     let file = File::options()
         .read(true)
         .custom_flags(libc::O_NONBLOCK)
