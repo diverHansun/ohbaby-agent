@@ -4,11 +4,27 @@
 
 ## S1 · 会话、诊断与错误处理
 
-2026-12-27 在 macOS arm64 复验。**S1 后端部分通过。** 现有用例通过，补测发现取消或超时后仍可能新建目录，另有四处结果交付或提示偏差。S2、S5 可并行开发。S1 仍需修复和复验，当前不能签收整轮。原始树莓派问题仍要等 S2、S3、S5 联验。
+2026-12-27 在 macOS arm64 复验。**S1 后端的五个遗留问题均已修复，针对性测试通过。** 本轮没有扩大工作区权限。原始树莓派问题仍要等 S2、S3、S5 联验。
+
+### 五项修复复验
+
+基线为 `c0f0d363`。[合并后独立验收](#合并后独立验收)记录当时的缺陷和对照结果，已在 `6c872a27` 原样保存。以下是 `temp/remote-workspace-permissions-s1-fixes` 修复后的结果。
+
+| 原问题 | 复测证据 | 结果 |
+| --- | --- | --- |
+| 1 · 取消后新建目录 | [路径解析暂停用例](../../../../packages/ohbaby-agent/src/execution/remote/host.e2e.test.ts#L1493)在取消或超时结果交付后才放行，等原操作释放资源再读取真实目录 | 两种情况下都只有 `note.txt`。未发送 mkdir 和写入请求。排队取消不会误报已发送。已经发出但未收到回执时，目录状态仍待确认 |
+| 2 · 停止时丢失命令输出 | [前台调用](../../../../packages/ohbaby-agent/src/execution/remote/host.e2e.test.ts#L565)分别在登记完成前、等待最终回执时、输出关闭后和退出前取消 | 原结果保留 cancelled、已收到的输出和退出码。未知退出码不猜测。输出与清理分开说明。超长中文经限长后，结果和模型内容都未超过 64 KiB。迟到回执未改变原结果 |
+| 3 · 断线后核查编号只在错误正文 | [真实提交后丢回执](../../../../packages/ohbaby-agent/src/execution/remote/host.e2e.test.ts#L1121)检查磁盘和日志，另用[会话夹具](../../../../packages/ohbaby-agent/src/execution/remote/session.e2e.test.ts#L345)注入失联 | 同一调用的实时事件、历史和模型结果都有核查编号和禁止重放说明。独立 output 保留说明，错误正文不重复。只发起一次写入 |
+| 4 · 工作区错误范围过大 | [目录选择](../../../../packages/ohbaby-agent/src/execution/remote/host.e2e.test.ts#L199)保留 pi，显式传入已移除的目录编号，再省略编号重试 | 目录失效只影响本次调用，不连接、不回退、不回显参数。省略编号后仍可读取 pi。无默认目录或列表已清空时提示选择目录 |
+| 5 · 已提交文件移走后只报 ENOENT | [原路径核查](../../../../packages/ohbaby-agent/src/execution/remote/host.e2e.test.ts#L1278)分别覆盖已提交与待核查记录、换路径、换会话及核查时拒绝访问 | 先过当前读取权限，按原编号、根会话、起点、文件系统和路径精确匹配。文件移走后保留原结论，待核查记录不被核销。核查阶段遇到 EACCES 仍保留已获准的历史事实，预检拒绝不透露提交结论。普通 Read 仍报 ENOENT |
+
+**代码与审查。** `8819f6ba` 修正目录创建和工作区提示，`eae6d7d0` 修正核查输出与缺失路径，`772dcd3a` 保留前台命令快照，`1a6b93dc` 补齐异常核查和跨层回归。通过 Pi 请 Gemini 4 Carbon High 核查设计，再由 Opus 5.6 High 对抗审查并复核完整差异。模型只读审查，主会话执行测试。复核没有遗留阻塞项。
+
+**验证范围。** 使用本机执行器 0.1.26 和模拟 SSH。相关回归 1,891 项通过，12 项依赖 Windows 或实机的测试跳过。调试版和解包后的 macOS arm64 原生版分别通过同一组 91 项管道测试。Rust 37 项通过，fmt、Clippy、TypeScript 和 ESLint 检查通过。未连接真实树莓派或 Windows 主机，客户端展示留给 S6。
 
 ### 合并后独立验收
 
-对照 `1bb5b55a..c0f0d363` 的完整差异和合并前的 [S1 约定](stages/S1-session-diagnostics.md)。合并提交的产品代码与 `19f49797` 相同。下方保留实施时的测试记录，本节给出合并后的结论。
+对照 `1bb5b55a..c0f0d363` 的完整差异和合并前的 [S1 约定](stages/S1-session-diagnostics.md)。合并提交的产品代码与 `19f49797` 相同。本节和下方五个场景保留修复前的验收结论。修复结果见[五项修复复验](#五项修复复验)。
 
 | 约定 | 验收结论 | 证据与剩余工作 |
 | --- | --- | --- |
@@ -28,9 +44,9 @@
 | 顺序与归属 | 复现方法和观察结果 | 修复后的通过条件 |
 | --- | --- | --- |
 | 1 · P16，S1-7，优先修 | 写入 `fresh/new.txt`。在 [ensureWritableParent](../../../../packages/ohbaby-agent/src/tools/utils/files.ts#L18) 等待 `targetPath` 时暂停返回，分别取消或让调度器超时，再等原调用交付后放行。交付时只有 `note.txt`，随后发出 `fs.mkdir`，多出空目录 `fresh`。两次均未发出 `fs.writeAtomic` | 在异步解析后、创建下一层前检查本次停止信号，复用现有请求取消机制。停止发生在发出前，不能再创建目录。已发出才按实际回执说明已建或未知。S4 逐层创建时复用此用例 |
-| 2 · P02、P18，S1-6 | 沿用 B2 模拟前台 Bash，交付 12 字节 stdout 和 `exit(1)`，暂缓最终回执，再停止。任务记录保留退出码 1 和字节数，原调用经 [cancelExecution](../../../../packages/ohbaby-agent/src/core/tool-scheduler/scheduler.ts#L1273) 后模型只收到 `Tool execution aborted by user` | 保留取消终态，用原任务中已确认的退出码和限长输出补齐原调用。输出完整性和清理结果单列。未知时不虚构退出码，不无限等待尾部事件 |
-| 3 · P16、P18，S1-7 | 在 [C3](../../../../packages/ohbaby-agent/src/execution/remote/host.e2e.test.ts#L985) 里让执行器真正提交后丢回执，不同时取消。编号和禁止重放说明仍在错误正文，但 [executionFailure](../../../../packages/ohbaby-agent/src/core/tool-scheduler/scheduler.ts#L283) 没有返回独立的安全 `output`，历史的 `state.output` 也为空 | 普通断线与取消、超时共用同一份写入事实。模型、实时及历史均能找到编号和禁止重放说明，避免同一段在卡片中出现两次 |
-| 4 · P01，S1-5 | SSH 仍有有效的 `pi`，显式指定一个已移除的 ID。[prepareCall](../../../../packages/ohbaby-agent/src/core/tool-scheduler/scheduler.ts#L1741) 拒绝且未获取连接，但提示没有有效 SSH 工作区。随即省略 ID 读取成功，返回 `1: pi` | 只说明本次请求的工作区不可用。全部清空时才提示先选择工作区。不要回显未经核实的参数，也不能自动换目录执行 |
+| 2 · P02、P18，S1-6 | 沿用 B2 模拟前台 Bash，交付 12 字节 stdout 和 `exit(1)`，暂缓最终回执，再停止。任务记录保留退出码 1 和字节数，原调用经 [cancelExecution](../../../../packages/ohbaby-agent/src/core/tool-scheduler/scheduler.ts#L1307) 后模型只收到 `Tool execution aborted by user` | 保留取消终态，用原任务中已确认的退出码和限长输出补齐原调用。输出完整性和清理结果单列。未知时不虚构退出码，不无限等待尾部事件 |
+| 3 · P16、P18，S1-7 | 在 [C3](../../../../packages/ohbaby-agent/src/execution/remote/host.e2e.test.ts#L1121) 里让执行器真正提交后丢回执，不同时取消。编号和禁止重放说明仍在错误正文，但 [executionFailure](../../../../packages/ohbaby-agent/src/core/tool-scheduler/scheduler.ts#L260) 没有返回独立的安全 `output`，历史的 `state.output` 也为空 | 普通断线与取消、超时共用同一份写入事实。模型、实时及历史均能找到编号和禁止重放说明，避免同一段在卡片中出现两次 |
+| 4 · P01，S1-5 | SSH 仍有有效的 `pi`，显式指定一个已移除的 ID。[prepareCall](../../../../packages/ohbaby-agent/src/core/tool-scheduler/scheduler.ts#L1785) 拒绝且未获取连接，但提示没有有效 SSH 工作区。随即省略 ID 读取成功，返回 `1: pi` | 只说明本次请求的工作区不可用。全部清空时才提示先选择工作区。不要回显未经核实的参数，也不能自动换目录执行 |
 | 5 · P16，S1-7 与 S4-8 联验 | 在 `late-success` 用例中确认原记录已提交，再把目标移到同一夹具内的其他路径。按原编号、原路径核查，[Read](../../../../packages/ohbaby-agent/src/tools/read.ts#L86) 在进入 [verifyRemoteWrite](../../../../packages/ohbaby-agent/src/services/remote-writes.ts#L154) 前返回 ENOENT，缺少核查结论和禁止重放说明 | 先执行当前读权限与原绑定校验。能匹配原记录时分开说明当时的提交和当前路径不存在。证据不足时明确当前无法核查、不要重放。不能按新路径迁移编号 |
 
 **对照结果。** 保持同一执行器和测试输入，将 Agent 改动模块切回 `1bb5b55a` 的内容。第 1 项的手动取消和第 2 项在原版本也能复现。第 4 项原本只报告请求的工作区不可用，本轮提示扩大了结论。第 3 项仍能通过错误正文找到编号，不能据此认定写入记录丢失。第 5 项涉及后续核查，原提交没有被撤销。
@@ -90,7 +106,7 @@
 
 ### 后续阶段
 
-第 1 项在 S4 接入父目录创建前修复，第 2、3、4 项随 S1 补测。第 5 项可随 S4-8 一起修复。S6 用同一批反例检查实际显示，全部问题关闭后再签收。
+五个反例已纳入常规测试。S4 在跨目录写入和逐层创建父目录时复用取消、撤权与核查用例。S6 用同一批反例检查实际显示。
 
 S2、S3、S5 可沿用 [remoteFailure](../../../../packages/ohbaby-agent/src/execution/remote/diagnostics.ts) 和主机夹具。S4 继续验证跨目录撤权、并发写入和重连。子代理与根会话的运行编号不同时，根会话可能提前看到一条尚未确认的写入提醒，需在并发用例中复核。
 
