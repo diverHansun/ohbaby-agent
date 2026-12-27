@@ -45,6 +45,7 @@ import {
 import { DIFF_INPUT_MAX_BYTES } from "../../tools/utils/mutation-budgets.js";
 import { TargetBinding } from "../targets.js";
 import { currentRoots } from "../../sandbox/facts.js";
+import { TOOL_OUTPUT_MAX_BYTES } from "../../utils/truncate.js";
 
 let execParams: Record<string, unknown> | undefined;
 let client: ExecClient;
@@ -211,6 +212,13 @@ it("S1 distinguishes an unavailable selection from an empty SSH workspace list",
   expect(acquired).toEqual([]);
   expect(calls).toEqual([]);
   expect((await execute("default", "read", note)).output).toBe("1: pi");
+  const unpinned = createToolHost(host, {
+    list: () => selected,
+    ssh: () => ({ disconnected: false }),
+  });
+  const choose = await unpinned.execute("unpinned", "read", note);
+  expect(choose.error?.message).toContain("Select a workspace");
+  expect(choose.metadata?.sshCode).toBeUndefined();
   selected = [];
   const empty = await execute("empty", "read", note);
   expect(empty.error?.message).toContain("Select a workspace");
@@ -636,6 +644,12 @@ it.each([
     expect(model).toContain("Tool execution aborted by user");
     if (exitCode === 1) expect(model).toContain("Exit code: 1");
     if (eof) {
+      expect(Buffer.byteLength(result.output ?? "")).toBeLessThanOrEqual(
+        TOOL_OUTPUT_MAX_BYTES,
+      );
+      expect(Buffer.byteLength(model)).toBeLessThanOrEqual(
+        TOOL_OUTPUT_MAX_BYTES,
+      );
       expect(model).toContain("begin");
       expect(result.metadata?.truncated).toBe(true);
     }
@@ -1419,6 +1433,49 @@ it.each([
           retained: 1,
           pending: 0,
         });
+        let checking = false;
+        const retry = createToolHost(host, targets, {
+          onExecutionFact(fact) {
+            if (fact.phase === "started") checking = true;
+          },
+        });
+        let denyPreflight = false;
+        vi.spyOn(client, "request").mockImplementation(
+          (op, params, options) => {
+            calls.push(op);
+            if (
+              denyPreflight
+                ? op === "fs.path" && params.path !== root
+                : op === "fs.stat" && checking
+            )
+              return Promise.reject(
+                new ExecError(
+                  "EACCES",
+                  "SECRET",
+                  true,
+                  false,
+                  undefined,
+                  undefined,
+                  undefined,
+                  "os",
+                ),
+              );
+            return original(op, params, options);
+          },
+        );
+        const denied = await retry.execute("denied", "read", verify);
+        expect(denied.status).toBe("error");
+        expect(denied.error?.message).toContain("EACCES");
+        expect(denied.output).toContain("confirmed committed");
+        expect(denied.output).toContain("Do not replay");
+        expect(JSON.stringify(denied)).not.toMatch(/SECRET|does not exist/);
+        denyPreflight = true;
+        const preflight = await retry.execute("denied-before", "read", verify);
+        expect(preflight.status).toBe("error");
+        expect(preflight.output).toContain("Do not replay");
+        expect(JSON.stringify(preflight)).not.toMatch(
+          /SECRET|confirmed committed/,
+        );
         expect(calls).not.toContain("fs.read");
       } else {
         expect(reminder?.text).toContain("Unconfirmed remote write " + row.id);

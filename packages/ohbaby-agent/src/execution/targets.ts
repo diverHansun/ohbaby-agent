@@ -33,7 +33,7 @@ export class SshDisconnected extends Error {
 export class NoSshWorkspace extends Error {
   constructor() {
     super(
-      "No SSH workspace is selected.\nSelect a workspace on the original device. The requested operation did not run.",
+      "No default SSH workspace is selected.\nSelect a workspace on the original device. The requested operation did not run.",
     );
   }
 }
@@ -46,7 +46,10 @@ export function selectTarget(
   if (targets?.ssh?.().disconnected) throw new SshDisconnected();
   const explicit = Object.hasOwn(params, "workspace");
   const id = explicit ? params.workspace : targets?.defaultId;
-  if (!explicit && id === undefined && !targets?.ssh) return;
+  if (!explicit && id === undefined) {
+    if (targets?.ssh) throw new NoSshWorkspace();
+    return;
+  }
   const available = targets?.list();
   if (targets?.ssh && !available?.length) throw new NoSshWorkspace();
   if (typeof id !== "string" || !id.trim())
@@ -58,7 +61,7 @@ export function selectTarget(
     !selected[0].fsId ||
     !selected[0].root
   )
-    throw new Error("Unavailable workspace " + id);
+    throw new Error("The requested workspace is unavailable.");
   // Snapshot identity even when a mutable workspace store updates its row in place.
   const grant = selected[0];
   return {

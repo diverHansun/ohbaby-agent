@@ -1,5 +1,8 @@
 import { ExecError } from "../../execution/remote/protocol.js";
-import { remoteFailure } from "../../execution/remote/diagnostics.js";
+import {
+  remoteFailure,
+  WriteVerificationError,
+} from "../../execution/remote/diagnostics.js";
 import { SshLoginError } from "../../execution/ssh/identity.js";
 import {
   NoSshWorkspace,
@@ -287,16 +290,27 @@ function executionFailure(
         : remoteFailure(cause, env.workspace, prepared.tool.name, stage);
     // The model's error envelope already includes output. Keep the verification
     // instructions in one place for both the live result and persisted history.
-    if (write?.metadata.outcomeUnknown === true)
-      return {
-        ...diagnostic(env.workspace, message, write.metadata),
-        output: write.output,
-      };
-    return diagnostic(
+    const verify =
+      prepared.call.params.verify_write !== undefined &&
+      trustedToolAdmission(prepared.tool)?.fileOpKind === "read";
+    const result = diagnostic(
       env.workspace,
-      write ? message + " " + write.output : message,
+      write && !write.metadata.outcomeUnknown
+        ? message + " " + write.output
+        : message,
       write?.metadata ?? hostResultMetadata(prepared, undefined, false),
     );
+    if (verify)
+      return {
+        ...result,
+        output:
+          error instanceof WriteVerificationError
+            ? error.message
+            : "Current contents could not be verified. Do not replay the write.",
+      };
+    if (write?.metadata.outcomeUnknown === true)
+      return { ...result, output: write.output };
+    return result;
   }
   const metadata =
     isRecord(error) && isRecord(error.metadata)

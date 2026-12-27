@@ -1,4 +1,5 @@
 import { ExecError } from "../execution/remote/protocol.js";
+import { WriteVerificationError } from "../execution/remote/diagnostics.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { ToolExecutionContext } from "../core/tool-scheduler/types.js";
 import type {
@@ -171,22 +172,23 @@ export async function verifyRemoteWrite(
       "Cannot verify this write for the selected workspace and path. Check the original file. Do not replay the write.",
     );
   env.assertCurrent?.();
+  const original =
+    row.status === "committed"
+      ? "The original write was confirmed committed."
+      : row.status === "verified"
+        ? "The contents were previously verified to match. The original write outcome remains unknown."
+        : "The original write outcome remains unknown.";
   const stat = await env.fs
     .stat(filePath, { noFollow: true })
     .catch((error: unknown) => {
-      if (error instanceof ExecError && error.code === "ENOENT")
-        return undefined;
-      throw error;
+      if (!(error instanceof ExecError)) throw error;
+      if (error.code === "ENOENT") return undefined;
+      env.assertCurrent?.();
+      throw new WriteVerificationError(error, original);
     });
   context.signal.throwIfAborted();
   env.assertCurrent?.();
   if (!stat || row.status !== "pending") {
-    const original =
-      row.status === "committed"
-        ? "The original write was confirmed committed."
-        : row.status === "verified"
-          ? "The contents were previously verified to match. The original write outcome remains unknown."
-          : "The original write outcome remains unknown.";
     const current = stat
       ? "Current contents were not checked."
       : "The original path does not exist now. Current contents cannot be verified.";

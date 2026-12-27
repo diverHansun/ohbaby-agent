@@ -1,5 +1,16 @@
 import { ExecError } from "./protocol.js";
 
+/** A journal match can outlive a failed check of the file's current state. */
+export class WriteVerificationError extends Error {
+  constructor(cause: ExecError, prior: string) {
+    super(
+      prior +
+        " Current contents could not be verified. Do not replay the write.",
+      { cause },
+    );
+  }
+}
+
 // Only these codes have public wording. A peer can put arbitrary text in
 // every string field, including code, path and syscall.
 const reasons = new Map([
