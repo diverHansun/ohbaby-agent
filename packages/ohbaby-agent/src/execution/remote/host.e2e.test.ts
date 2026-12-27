@@ -3842,8 +3842,138 @@ it.skipIf(process.platform === "win32")(
   15000,
 );
 
+it
+  .skipIf(process.platform === "win32")
+  .each(["default", "auto-review"] as const)(
+  "P09 uses the sibling SSH grant only for ordinary Shell outputs in %s",
+  async (level) => {
+    await connectShellDevice();
+    const w2 = join(pipes.root, "w2");
+    await mkdir(w2);
+    await symlink(host, join(w2, "link"), "dir");
+    await writeFile(join(w2, "task.sh"), "# fixture");
+    const start = { ...selected[1], sessionOwnerId: "main" };
+    const sibling = {
+      ...start,
+      id: "w2",
+      root: w2,
+      revoked: new AbortController().signal,
+    };
+    selected = [start, sibling];
+    const ask = vi.fn(() => Promise.resolve("reject" as const));
+    const review = vi.fn(() => Promise.resolve(false));
+    const { execute } = createToolHost(
+      host,
+      { defaultId: "pi", list: () => selected },
+      { permission: { ask }, review, policyLevel: level },
+    );
+    const observed = vi.spyOn(client, "request");
+    const command = "pwd > ../w2/out";
+    const result = await execute("ordinary", "bash", { command });
+    expect(result.status, result.error?.message).toBe("success");
+    expect(result.metadata).toMatchObject({ workspace: "pi", exitCode: 0 });
+    expect(await readFile(join(w2, "out"), "utf8")).toBe(root + "\n");
+    expect(
+      (await execute("copy", "bash", { command: "cp note.txt ../w2/copied" }))
+        .status,
+    ).toBe("success");
+    expect(await readFile(join(w2, "copied"), "utf8")).toBe("pi");
+    expect(ask).not.toHaveBeenCalled();
+    expect(review).not.toHaveBeenCalled();
+    expect(
+      observed.mock.calls.find(
+        ([op, args]) => op === "exec" && args.file === client.info.shellPath,
+      )?.[1],
+    ).toMatchObject({ root, cwd: root });
+    expect(
+      (await execute("next", "bash", { command: "pwd" })).output,
+    ).toContain(root);
+    for (const denied of [
+      "pwd > ../w2/.env",
+      "pwd > ../w2/link/out",
+      "sh ../w2/task.sh",
+    ]) {
+      expect((await execute(denied, "bash", { command: denied })).status).toBe(
+        "rejected",
+      );
+    }
+    for (const other of [
+      { ...sibling, fsId: "another-account" },
+      { ...sibling, sessionOwnerId: "another-root" },
+    ]) {
+      selected = [start, other];
+      expect((await execute(other.fsId, "bash", { command })).status).toBe(
+        "rejected",
+      );
+    }
+    await expect(stat(join(host, "out"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect(level === "default" ? ask : review).toHaveBeenCalledTimes(5);
+  },
+);
+
+it.skipIf(process.platform === "win32").each(["reservation", "dispatch"])(
+  "P09 rechecks the original SSH output grant at Shell %s",
+  async (phase) => {
+    await connectShellDevice();
+    const w2 = join(pipes.root, "w2");
+    await mkdir(w2);
+    const target = new AbortController();
+    const sibling = {
+      ...selected[1],
+      id: "w2",
+      root: w2,
+      revoked: target.signal,
+    };
+    selected.push(sibling);
+    const ask = vi.fn(() => Promise.resolve("reject" as const));
+    const { execute, registry } = createToolHost(
+      host,
+      { defaultId: "pi", list: () => selected },
+      { permission: { ask } },
+    );
+    const replace = vi.fn(() => {
+      selected = selected.filter((t) => t !== sibling);
+      target.abort();
+      selected.push({ ...sibling, revoked: new AbortController().signal });
+    });
+    if (phase === "reservation") {
+      const start = registry.start.bind(registry);
+      vi.spyOn(registry, "start").mockImplementationOnce((input) => {
+        replace();
+        return start(input);
+      });
+    } else {
+      const request = client.request.bind(client);
+      vi.spyOn(client, "request").mockImplementation((op, params, options) => {
+        if (
+          op === "exec" &&
+          params.file === client.info.shellPath &&
+          !target.signal.aborted
+        )
+          replace();
+        return request(op, params, options);
+      });
+    }
+    const command = "pwd > ../w2/out";
+    expect((await execute("old", "bash", { command })).status).not.toBe(
+      "success",
+    );
+    expect(replace).toHaveBeenCalledOnce();
+    await expect(stat(join(w2, "out"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect((await execute("fresh", "bash", { command })).status).toBe(
+      "success",
+    );
+    expect(await readFile(join(w2, "out"), "utf8")).toBe(root + "\n");
+    expect(ask).not.toHaveBeenCalled();
+  },
+);
+
 it.skipIf(process.platform === "win32")(
-  "S3 checks same-device program roots without granting writes to a second directory",
+  "S3 checks same-device program roots even with a permitted Shell output",
   async () => {
     const w2 = join(pipes.root, "w2"),
       bin = join(w2, "bin");
@@ -3865,11 +3995,16 @@ it.skipIf(process.platform === "win32")(
     const launch = vi
       .spyOn(registry, "start")
       .mockRejectedValue(new Error("intercepted"));
-    for (const command of ["ls -la", "pwd > ../w2/out"]) {
+    for (const command of ["ls -la", "ls -la > ../w2/out"]) {
       const result = await execute(command, "bash", { command });
       expect(result.status, result.error?.message).toBe("rejected");
     }
-    expect(ask).toHaveBeenCalledTimes(2);
+    selected[1] = { ...selected[1], env: { PATH: bin + ":/usr/bin:/bin" } };
+    expect(
+      (await execute("override", "bash", { command: "pwd > ../w2/out" }))
+        .status,
+    ).toBe("rejected");
+    expect(ask).toHaveBeenCalledTimes(3);
     expect(launch).not.toHaveBeenCalled();
     await expect(stat(join(w2, "out"))).rejects.toMatchObject({
       code: "ENOENT",

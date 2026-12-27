@@ -107,7 +107,9 @@ export interface ToolExecutionEnvironment extends ExecutionBoundary {
   readonly commandEnv?: Readonly<Record<string, string | undefined>>;
   readonly platform?: string;
   retain?(): () => void | Promise<void>;
-  workspaces?(): readonly { fsId: string; path: string; grant?: string }[];
+  workspaces?(
+    purpose?: "write",
+  ): readonly { fsId: string; path: string; grant?: string }[];
   /** Identity only. Does not grant additional filesystem access. */
   directoryGrants?(when?: "before-acquire"): readonly {
     path: string;
