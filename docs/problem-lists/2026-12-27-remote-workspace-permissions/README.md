@@ -2,20 +2,20 @@
 
 用户选了远程项目，Agent 应能直接查看同一设备的普通系统信息。修改文件时，再按实际写入位置判断授权。
 
-第一轮的 [问题、模块和验收编号对照表](improve-1/01-problem-analysis-and-current-state.md#问题对照表) 记录权限行为。第二轮讨论 [文件查询耗时](improve-2/01-problem-analysis-and-current-state.md)。P1、P2 是第二轮的两个实施阶段，与第一轮的 P01、P02 问题编号分开。
+第一轮的 [问题、模块和验收编号对照表](improve-1/01-problem-analysis-and-current-state.md#问题对照表) 记录权限行为。第二轮讨论 [文件查询耗时](improve-2/01-problem-analysis-and-current-state.md)。P1、P2、P3 是第二轮的实施阶段，与第一轮的 P01、P02 问题编号分开。
 
 ## 轮次
 
 | 轮次 | 开始日期 | 起因 | 状态 |
 | --- | --- | --- | --- |
 | improve-1 | 2026-12-27 | 树莓派工作区外读取被拦截，放宽读取后又发现虚拟文件误读 | S1 至 S6 已合入本地开发分支，双机联验及合并后复验完成，未发布 |
-| improve-2 | 2026-12-27 | 首轮验收后用真实模型复测，发现普通文件操作重复查询远端路径 | P1 和 P2 已合入本地开发分支，双机复验完成，未发布 |
+| improve-2 | 2026-12-27 | 首轮验收后用真实模型复测，发现普通文件操作重复查询远端路径 | P1 至 P3 已合入本地开发分支，双机复验完成，未发布 |
 
 ## 第二轮 · 远程文件查询性能
 
 [00 讨论边界](improve-2/00-discussion.md) · [01 现状与实测](improve-2/01-problem-analysis-and-current-state.md) · [02 分阶段方案](improve-2/02-optimization-plan-and-change-scope.md) · [03 同类项目与双模型意见](improve-2/03-reference-projects.md) · [04 测试和验收](improve-2/04-test-and-acceptance.md)
 
-沿用首轮审批规则。Opus 主写，Neon 主持分支和独立验收，Codex 加固、双机复测并合并。详见 [05 实施和验收](improve-2/05-implementation-acceptance.md)。
+沿用首轮审批规则。Opus 主写，Neon 主持分支和独立验收，Codex 加固、双机复测并合并。详见 [05 实施和验收](improve-2/05-implementation-acceptance.md) 和 [06 P3 七工具共享查询](improve-2/06-p3-read-round-trips.md)。
 
 ## 第一轮 · 权限与工具行为
 

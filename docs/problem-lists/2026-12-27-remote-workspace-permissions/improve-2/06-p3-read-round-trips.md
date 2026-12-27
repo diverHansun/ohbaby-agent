@@ -2,11 +2,13 @@
 
 [返回议题](../README.md) · [P1、P2 实测](05-implementation-acceptance.md) · [原有验收要求](04-test-and-acceptance.md) · [首轮读取规则](../improve-1/stages/S2-read-and-search.md)
 
-P3 覆盖 Read、ViewImage、List、Glob、Grep、Write 和 Edit。先用普通 Read 验证方案，再让其他工具在同一阶段复用符合条件的改动。Bash 只做关联回归。本文记录设计和验收条件，尚未实施。
+P3 覆盖 Read、ViewImage、List、Glob、Grep、Write 和 Edit。先用普通 Read 验证方案，再让其他工具在同一阶段复用符合条件的改动。Bash 只做关联回归。本页保留决策过程与验收条件，已实施范围见下。
+
+**最终取舍。** 采用 A 和 C 的元数据合并，保留原位工作区检查和远端验锁。未实施 B、本地验锁或新的锁凭证。双机普通 Read 均为 11 条。[实测和合并记录](05-implementation-acceptance.md#p3-共享文件查询验收)包含七工具对照、真实模型请求与兼容性结果。
 
 **验收看七个工具共用的代码和实际耗时。** 9 条只是普通 Read 的推算。为了少发一条请求而增加一套缓存、锁凭证或工具专属分支，不符合本轮目标。范围覆盖七个工具，允许单项保持原样，交付时说明理由。
 
-七个工具都经过 [withFileAccess](../../../../packages/ohbaby-agent/src/tools/utils/file-access.ts#L54)。优先在公共层消除重复查询。同一阶段已经查过的目标、类型和身份，直接传给使用它们的下游。经过审批、排队或文件修改后，需要重新确认的事实仍要重新查。
+七个工具都经过 [withFileAccess](../../../../packages/ohbaby-agent/src/tools/utils/file-access.ts#L65)。优先在公共层消除重复查询。同一阶段已经查过的目标、类型和身份，直接传给使用它们的下游。经过审批、排队或文件修改后，需要重新确认的事实仍要重新查。
 
 ## 1. 优化范围和性能基线
 
@@ -17,8 +19,8 @@ P3 覆盖 Read、ViewImage、List、Glob、Grep、Write 和 Edit。先用普通 
 | [Read](../../../../packages/ohbaby-agent/src/tools/read.ts#L108) | 批准路径、文件类型、身份和锁键核对 | 打开时核对身份，读取后记录版本。游标、快照和写入核验保留各自规则。 |
 | [ViewImage](../../../../packages/ohbaby-agent/src/tools/view-image.ts) | 与 Read 共用普通文件的路径和身份 | 保留有界读取、图像解码、媒体限制和交付前撤权检查。 |
 | [List](../../../../packages/ohbaby-agent/src/tools/list.ts#L58) | 已批准目录的路径和身份 | 按目录身份枚举，保留名称过滤、忽略规则和截断提示。 |
-| [Glob](../../../../packages/ohbaby-agent/src/tools/glob.ts#L67) | 复用目录类型，减少为判断目录而重复发出的 `stat` | 非目录仍报错。保留遍历范围、符号链接、排除规则和部分结果提示。 |
-| [Grep](../../../../packages/ohbaby-agent/src/tools/grep.ts#L161) | 调度器与工具共用已确认的文件或目录类型 | 单文件搜索不能扩大成目录搜索。保留敏感过滤、内容限制及权限受限提示。 |
+| [Glob](../../../../packages/ohbaby-agent/src/tools/glob.ts#L71) | 复用目录类型，减少为判断目录而重复发出的 `stat` | 非目录仍报错。保留遍历范围、符号链接、排除规则和部分结果提示。 |
+| [Grep](../../../../packages/ohbaby-agent/src/tools/grep.ts#L165) | 调度器与工具共用已确认的文件或目录类型 | 单文件搜索不能扩大成目录搜索。保留敏感过滤、内容限制及权限受限提示。 |
 | [Write](../../../../packages/ohbaby-agent/src/tools/write.ts#L69) | 工作区确认、同阶段写目标解析和已有元数据 | 分开处理新建、覆盖和预览。保留父目录身份、授权复核、原子提交与回执。 |
 | [Edit](../../../../packages/ohbaby-agent/src/tools/edit.ts#L92) | 工作区确认、同阶段已存在目标的路径和状态 | 读目标和写目标必须一致。保留版本冲突、历史记录、原子提交和撤权检查。 |
 
@@ -137,7 +139,7 @@ Permission 判断授权，允许后由现有 `authorizedFiles` 把 `FileAccess` 
 
 借鉴 OpenCode 的做法，复用 [authorizedFiles](../../../../packages/ohbaby-agent/src/sandbox/authorized-files.ts#L287) 已经生成的 `approvedRead`。以 Read 为例，只有本次调度的目标是已有普通文件、身份完整且请求与批准目标一致时，才省去 P2 的 09、16、18。原始路径始终留在事实记录中。审批前的数据不能代替执行前复核。
 
-对照 [runTool](../../../../packages/ohbaby-agent/src/core/tool-scheduler/scheduler.ts#L1366)、[withFileAccess.resolve](../../../../packages/ohbaby-agent/src/tools/utils/file-access.ts#L106)、[工具包装层](../../../../packages/ohbaby-agent/src/core/tool-scheduler/tool-admission.ts#L93) 和 [Read](../../../../packages/ohbaby-agent/src/tools/read.ts#L108)。保留直接调用时的解析、锁和参数检查。缺失、链接别名、特殊读取或不能证明目标一致时，继续走原流程。
+对照 [runTool](../../../../packages/ohbaby-agent/src/core/tool-scheduler/scheduler.ts#L1366)、[withFileAccess.resolve](../../../../packages/ohbaby-agent/src/tools/utils/file-access.ts#L117)、[工具包装层](../../../../packages/ohbaby-agent/src/core/tool-scheduler/tool-admission.ts#L93) 和 [Read](../../../../packages/ohbaby-agent/src/tools/read.ts#L108)。保留直接调用时的解析、锁和参数检查。缺失、链接别名、特殊读取或不能证明目标一致时，继续走原流程。
 
 [调度器](../../../../packages/ohbaby-agent/src/core/tool-scheduler/scheduler.ts#L1747) 为一次调用构造授权环境。优先在该环境的 `resolvePathForExisting`、`resolvePathForWrite` 内复用路径，调用者只请求它需要的路径或类型。类型取自已有的 `approvedRead.kind`，不要伪造包含版本、时间和大小的完整 `stat`。确实需要实时状态的调用仍查文件系统。禁止覆盖通用 `fs.realpath` 或把复用结果挂在共享 SSH 客户端上。
 
@@ -147,7 +149,7 @@ Permission 判断授权，允许后由现有 `authorizedFiles` 把 `FileAccess` 
 
 - **普通文件读取。** Read 和 ViewImage 共用批准目标，分别走原有的分页和图片有界读取。直接调用工具、路径不一致或缺少身份时，不得借用别的调用的批准。
 - **目录与搜索。** List、Glob、Grep 复用当前阶段的路径和类型。Grep 用已确认的类型区分单文件锁与目录锁，复核发现类型变化时停止沿用旧结果。[searchFilter](../../../../packages/ohbaby-agent/src/sandbox/search.ts#L58) 仍按 P2 决定是否建表。普通 Ask 下保留过滤阶段的敏感路径查询，Full access 等已允许敏感访问的场景不补查。不得因批准了搜索根就省去后代过滤。
-- **写入与预览。** 对照 [resolveWritableFile](../../../../packages/ohbaby-agent/src/tools/utils/text-files.ts#L527) 和 [resolveWritablePreview](../../../../packages/ohbaby-agent/src/tools/utils/text-files.ts#L557)，只合并同阶段、同目标、跟随链接语义相同的查询。创建父目录、等待批准、重新加锁或文件变化后必须重新核实。预览结束不产生提交权限。
+- **写入与预览。** 对照 [resolveWritableFile](../../../../packages/ohbaby-agent/src/tools/utils/text-files.ts#L527) 和 [resolveWritablePreview](../../../../packages/ohbaby-agent/src/tools/utils/text-files.ts#L558)，只合并同阶段、同目标、跟随链接语义相同的查询。创建父目录、等待批准、重新加锁或文件变化后必须重新核实。预览结束不产生提交权限。
 
 #### 用 P2 轨迹定位同类开销
 
@@ -155,28 +157,28 @@ Permission 判断授权，允许后由现有 `authorizedFiles` 把 `FileAccess` 
 
 | 路径 | 已观察到的调用 | 改动和停止条件 |
 | --- | --- | --- |
-| 目录 Grep，23 条 | 09～10、17～18、20～21 是三对解析和类型查询。22 是搜索过滤，23 才搜索 | [withFileAccess.resolve](../../../../packages/ohbaby-agent/src/tools/utils/file-access.ts#L106) 和 Grep 共用已核准类型。Glob 仍要拒绝文件，List 保留目录枚举。若类型不确定则用旧查询。不得把单文件搜索换成目录遍历 |
+| 目录 Grep，23 条 | 09～10、17～18、20～21 是三对解析和类型查询。22 是搜索过滤，23 才搜索 | [withFileAccess.resolve](../../../../packages/ohbaby-agent/src/tools/utils/file-access.ts#L117) 和 Grep 共用已核准类型。Glob 仍要拒绝文件，List 保留目录枚举。若类型不确定则用旧查询。不得把单文件搜索换成目录遍历 |
 | Write 新建，30 条 | 10、18、20 都是目标解析，11、19、22 都是锁键查询。第 23 条在锁内检查文件是否已经出现 | 先确认目标与批准的写入范围相符。没有缺失父目录时才考虑复用写路径。叶子不存在时保留存在性检查，不能把“允许创建”当成“文件仍缺失” |
 | Edit 实际提交，30 条 | 18～21 依次解析既有路径、解析写目标、查状态、再解析既有路径。10、17、22 查询锁键 | [Edit](../../../../packages/ohbaby-agent/src/tools/edit.ts#L92) 继续核对读写同一目标。仅对已核实的普通文件复用相同路径。保留读原文、确认版本与替换内容的校验 |
 
-对写路径，在授权环境内以 `approvedWrite.scope.path`、版本和本次输入为准。存在缺失父目录时保留 [ensureWritableParent](../../../../packages/ohbaby-agent/src/tools/utils/files.ts#L17) 前后的解析与复核。创建目录后不得继续使用创建前的目标或锁键。真实写入在 [writeWithFileHistory](../../../../packages/ohbaby-agent/src/tools/utils/text-files.ts#L599) 中还会执行 `approved.check()`，可受益于 C 的组合查询，但不能删除这一轮。预览按现有只读规则执行，不允许创建目录、上传或提交。
+对写路径，在授权环境内以 `approvedWrite.scope.path`、版本和本次输入为准。存在缺失父目录时保留 [ensureWritableParent](../../../../packages/ohbaby-agent/src/tools/utils/files.ts#L17) 前后的解析与复核。创建目录后不得继续使用创建前的目标或锁键。真实写入在 [writeWithFileHistory](../../../../packages/ohbaby-agent/src/tools/utils/text-files.ts#L600) 中还会执行 `approved.check()`，可受益于 C 的组合查询，但不能删除这一轮。预览按现有只读规则执行，不允许创建目录、上传或提交。
 
 ### C · 让执行器一次返回同一阶段所需的元数据
 
-**先合并往返。** 在 [TargetBinding.acquire](../../../../packages/ohbaby-agent/src/execution/targets.ts#L222) 原位置和 [inspectBoundary](../../../../packages/ohbaby-agent/src/sandbox/facts.ts#L171) 复用一项可选能力。沿用 [执行器接口约定](../../../ohbaby-exec/dfd-interface.md)，按已有查询语义区分两种结果。请求中不传工具名、审批模式或敏感分类，响应中不含正文或权限结论。
+**先合并往返。** 在 [TargetBinding.acquire](../../../../packages/ohbaby-agent/src/execution/targets.ts#L223) 原位置和 [inspectBoundary](../../../../packages/ohbaby-agent/src/sandbox/facts.ts#L186) 复用一项可选能力。沿用 [执行器接口约定](../../../ohbaby-exec/dfd-interface.md)，按已有查询语义区分两种结果。请求中不传工具名、审批模式或敏感分类，响应中不含正文或权限结论。
 
 | 用途 | 组合前的语义 | 组合后必须保持 |
 | --- | --- | --- |
 | 绑定、初查与复核工作区 | `realpath` 后检查路径，再 `stat(follow)` | 宿主仍核对原指定的规范目录和目录类型。路径已变时保持原先的短路行为与诊断，不能改为接受重定向后的目录 |
 | 初查和复核目标 | `targetPath` 后对已解析目标 `stat(noFollow)` | 返回解析路径和原有类型、版本，身份从版本取得。只有路径已解析、后续状态调用返回 `ENOENT` 时才表示缺失。若解析本身失败，包括悬空链接报 `ENOENT`，沿原路径错误处理，不得据此创建文件 |
 
-复用 Rust [paths::existing、target](../../../../packages/ohbaby-exec/daemon/src/paths.rs#L17) 和 [fs.stat](../../../../packages/ohbaby-exec/daemon/src/fs.rs#L382)。按 [远程适配层](../../../../packages/ohbaby-agent/src/execution/remote/files.ts#L292) 现有元数据规则选根，保留盘符、根目录约束、拒访来源、撤权与取消检查。若沿用 `fs.path`，也要按新能力协商，不能假设旧端认识新增字段。组合只减少往返，不保证两次文件系统操作原子完成。保留 04 的独立路径确认，不为省一次往返引入新的稳定性检查模式。
+复用 Rust [paths::existing、target](../../../../packages/ohbaby-exec/daemon/src/paths.rs#L17) 和 [fs.stat](../../../../packages/ohbaby-exec/daemon/src/fs.rs#L332)。按 [远程适配层](../../../../packages/ohbaby-agent/src/execution/remote/files.ts#L306) 现有元数据规则选根，保留盘符、根目录约束、拒访来源、撤权与取消检查。若沿用 `fs.path`，也要按新能力协商，不能假设旧端认识新增字段。组合只减少往返，不保证两次文件系统操作原子完成。保留 04 的独立路径确认，不为省一次往返引入新的稳定性检查模式。
 
 协议改动同时核对 Rust 的 `environment.rs`、`fs.rs`、`tests/stdio.rs` 和宿主的 `execution/remote/{protocol,client,files}.ts` 及 `execution/types.ts`，同步接口文档。仅在已获相应元数据访问权且对端声明能力时使用。旧端走原接口。已协商后字段损坏、错误来源不明、取消或拒访按原规则处理，不自动重发。新能力不能代替读身份、写父目录身份或 P2 批量查询能力。
 
-有宿主操作夹在两次查询之间时，保留原调用。例如 [Shell 写入监测](../../../../packages/ohbaby-agent/src/sandbox/facts.ts#L210) 在解析目标后、查询状态前调用 `watchWrite`，这对查询不合并。
+有宿主操作夹在两次查询之间时，保留原调用。例如 [Shell 写入监测](../../../../packages/ohbaby-agent/src/sandbox/facts.ts#L220) 在解析目标后、查询状态前调用 `watchWrite`，这对查询不合并。
 
-**再评估本地验锁。** 只在执行前持锁复核的 08，使用本次已解析路径和 [paths::key](../../../../packages/ohbaby-exec/daemon/src/paths.rs#L71) 生成键。沿用宿主原分隔符处理，不能自行折叠大小写。锁键是本次复核的附加结果，不改变审批身份或会话授权键。
+**本地验锁备选方案，本轮未采用。** 只在执行前持锁复核的 08，使用本次已解析路径和 [paths::key](../../../../packages/ohbaby-exec/daemon/src/paths.rs#L71) 生成键。沿用宿主原分隔符处理，不能自行折叠大小写。锁键是本次复核的附加结果，不改变审批身份或会话授权键。
 
 1. 05 仍由调度器申请锁。审批后、申请锁之前也可能执行 `reviewFileAccess`，那次的结果不能用于验锁。只在持锁后复核成功并经 `policy.covers` 接受后使用 08 的键。
 2. [工具包装层](../../../../packages/ohbaby-agent/src/core/tool-scheduler/tool-admission.ts#L93) 和写工具内部的 [withFileLock](../../../../packages/ohbaby-agent/src/tools/utils/file-locks.ts#L20) 都走 [withResources](../../../../packages/ohbaby-agent/src/core/tool-scheduler/resources.ts#L365)。优先通过现有 `resourcePath` 参数只为本次匹配的目标提供 08 的键，仍由 `leaseCoversResources` 核对存活锁、文件系统、规范键、文件或目录范围及读写模式。不能拿 05 已持有的键与自身比较。
@@ -185,9 +187,9 @@ Permission 判断授权，允许后由现有 `authorizedFiles` 把 `FileAccess` 
 
 **请求预算。** 普通 Read 的 A 可少 3 条，19 → 16。C 把绑定、两次工作区检查、两次目标检查共五对请求合并，16 → 11。能在宿主验锁再少 1 条，11 → 10。上述均为推算。旧端没有 C 时保留 A 的适用改进。若验锁要增加第二套持有者记录或长期状态，保留远程验锁。
 
-### B · 可选，默认保留绑定时的工作区检查
+### B · 已搁置，保留绑定时的工作区检查
 
-在 [prepareCall](../../../../packages/ohbaby-agent/src/core/tool-scheduler/scheduler.ts#L1765) 和 [TargetBinding.acquire](../../../../packages/ohbaby-agent/src/execution/targets.ts#L133) 区分连接授权与物理目录检查。保留绝对路径、规范格式、连接、授权、取消和断线检查。仅当首次依赖工作区的文件系统操作就是 [inspectBoundary](../../../../packages/ohbaby-agent/src/sandbox/facts.ts#L171) 的目录确认时，才把物理检查放到这里做一次。
+在 [prepareCall](../../../../packages/ohbaby-agent/src/core/tool-scheduler/scheduler.ts#L1765) 和 [TargetBinding.acquire](../../../../packages/ohbaby-agent/src/execution/targets.ts#L134) 区分连接授权与物理目录检查。保留绝对路径、规范格式、连接、授权、取消和断线检查。仅当首次依赖工作区的文件系统操作就是 [inspectBoundary](../../../../packages/ohbaby-agent/src/sandbox/facts.ts#L186) 的目录确认时，才把物理检查放到这里做一次。
 
 进入绑定时还不知道目标是否存在。此处只依据当时已知的工具、批次、路径及是否需要准备目录来分流，不预查文件。多调用批次、远端 scratch 初始化或存在其他前置操作的路径继续在绑定时确认。无效工作区沿用原来的错误分类和提示，不得先创建目录再检查。
 
@@ -214,7 +216,7 @@ Permission 判断授权，允许后由现有 `authorizedFiles` 把 `FileAccess` 
 | Opus 5.6 | 缺失的文件可能在排队时变成链接。04 只确认，08 要重查原路径，09 要验证打开的身份。 | 认可 14 → 9。保留 04，因为它在审批前避免询问已经变化的目标。锁不覆盖直接拒绝。 |
 | Gemini 4 Neon | 强调 scratch 初始化、父目录更换、Windows 路径别名，最初建议新增锁凭证。 | 认可使用已有锁和 08 的资源键，无需新增凭证。16、14 是中间提交的验收数字，不增加长期运行模式。 |
 
-**七工具扩围后的源码复审。** Opus 5.6 xhigh 和 Gemini 4 Neon High 阅读了 `fe5c851e` 的相关源码快照、新草案及 P2 的读、搜、写、改请求记录。两者均建议 A → C，默认不做 B，保留 04、搜索过滤所需的敏感表和提交前复核。Neon 建议提供按规范键验锁的入口，本文优先复用已有回调和覆盖判断。是否值得扩展入口，等 C 的反例和实测再定。本轮为静态审阅，尚无 P3 跑分。
+**七工具扩围后的源码复审。** Opus 5.6 xhigh 和 Gemini 4 Neon High 阅读了 `fe5c851e` 的相关源码快照、新草案及 P2 的读、搜、写、改请求记录。两者均建议 A → C，默认不做 B，保留 04、搜索过滤所需的敏感表和提交前复核。Neon 建议提供按规范键验锁的入口，本文优先复用已有回调和覆盖判断。这是实施前的静态审阅。实施后 Neon 复审建议维持已有验锁流程，未新增本地入口。
 
 ## 7. 按问题验收
 
