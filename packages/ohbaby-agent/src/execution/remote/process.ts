@@ -38,7 +38,13 @@ export function remoteProcess(
         args: ["-x", path],
         env: {},
       });
-      return result.code === 0 && !result.stdout && !result.stderr;
+      if (
+        result.stdout ||
+        result.stderr ||
+        (result.code !== 0 && result.code !== 1)
+      )
+        throw new Error("Remote executable check failed");
+      return result.code === 0;
     },
     searchPath: async (): Promise<string | undefined> => {
       try {

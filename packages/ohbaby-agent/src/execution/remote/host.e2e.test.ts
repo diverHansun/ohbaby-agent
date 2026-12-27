@@ -2426,8 +2426,17 @@ it.skipIf(process.platform === "win32")(
       await symlink(bin, alias);
       vi.stubEnv("PATH", alias + ":/usr/bin:/bin");
       expect((await run("alias")).status).toBe("rejected");
+      const first = join(pipes.root, "first");
+      await mkdir(first);
+      const entry = join(first, "ls");
+      vi.stubEnv("PATH", first + ":" + alias + ":/usr/bin:/bin");
+      await writeFile(entry, "# no execute bit", { mode: 0o600 });
+      expect((await run("file")).status).toBe("rejected");
+      await rm(entry);
+      await mkdir(entry);
+      expect((await run("directory")).status).toBe("rejected");
       expect(launch).not.toHaveBeenCalled();
-      vi.stubEnv("PATH", "/usr/bin:/bin");
+      vi.stubEnv("PATH", first + ":/usr/bin:/bin");
       await run("system");
       expect(launch).toHaveBeenCalledOnce();
       vi.stubEnv("PATH", bin);
@@ -2436,7 +2445,7 @@ it.skipIf(process.platform === "win32")(
         command: "free -h",
       });
       expect(launch).toHaveBeenCalledTimes(2);
-      expect(ask).toHaveBeenCalledTimes(2);
+      expect(ask).toHaveBeenCalledTimes(4);
     } finally {
       vi.unstubAllEnvs();
     }

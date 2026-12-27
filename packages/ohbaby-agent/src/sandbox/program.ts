@@ -8,9 +8,20 @@ import type {
   ShellProgram,
 } from "./types.js";
 
+async function localExecutable(candidate: string): Promise<boolean> {
+  try {
+    await access(candidate, constants.X_OK);
+    return true;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "EACCES")
+      return false;
+    throw error;
+  }
+}
+
 // Never start an extra login shell or run the candidate to find it. SSH must
 // use its own search path and file metadata, with no host fallback.
-// Null means every candidate was absent. Undefined means the lookup was inconclusive.
+// Null means no executable was found. Undefined means the lookup was inconclusive.
 export async function resolveProgram(
   files: NonNullable<SandboxShellAnalysisPreflightInput["files"]>,
   index: number,
@@ -29,6 +40,8 @@ export async function resolveProgram(
     dirs.some((dir) => !p.isAbsolute(dir))
   )
     return;
+  const canExecute = files.id === "local" ? localExecutable : executable;
+  if (!canExecute) return;
   for (const dir of dirs) {
     try {
       const candidate = await physicalShellPath(
@@ -38,10 +51,11 @@ export async function resolveProgram(
         p.resolve(dir, program),
       );
       const info: Partial<FileInfo> = await files.stat(candidate);
+      // The shell keeps searching past directories and non-executable files.
+      if (info.isDirectory?.()) continue;
       if (!info.isFile?.() || !info.version?.[1] || info.version[1] === "0")
         return;
-      if (files.id === "local") await access(candidate, constants.X_OK);
-      else if (!(await executable?.(candidate))) return;
+      if (!(await canExecute(candidate))) continue;
       return {
         index,
         candidate,
