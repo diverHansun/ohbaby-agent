@@ -723,6 +723,15 @@ mod pinned {
         batch: &mut Batch<'_>,
     ) -> Result<()> {
         let dir = directory::open(&search.target, search.expected_device_inode.as_ref())?;
+        // Reading names can succeed without directory search permission.
+        // Refusal on the explicit root must never look like a partial scan.
+        rustix::fs::accessat(
+            &dir,
+            ".",
+            rustix::fs::Access::EXEC_OK,
+            rustix::fs::AtFlags::EACCESS,
+        )
+        .map_err(io::Error::from)?;
         let overrides = overrides(search, matcher.is_some())
             .map_err(|_| Error::new("EINVAL", "Invalid search glob"))?;
         Walk {

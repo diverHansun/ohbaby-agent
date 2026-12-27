@@ -2666,9 +2666,11 @@ it.skipIf(process.platform === "win32")(
 it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   "S2 lists names without requiring per-entry stat permission",
   async () => {
-    const x = join(pipes.root, "x");
-    await mkdir(x);
+    const parent = join(pipes.root, "tree");
+    const x = join(parent, "x");
+    await mkdir(x, { recursive: true });
     await writeFile(join(x, "visible"), "ok");
+    await writeFile(join(parent, "sibling"), "ok");
     const { execute } = createToolHost(host, {
       defaultId: "pi",
       list: () => [selected[1]],
@@ -2678,6 +2680,23 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
       const result = await execute("names", "list", { path: x });
       expect(result.status, result.error?.message).toBe("success");
       expect(result.output).toContain("visible");
+      for (const tool of ["glob", "grep"]) {
+        const direct = await execute("direct-" + tool, tool, {
+          path: x,
+          pattern: tool === "glob" ? "**" : "ok",
+        });
+        expect(direct.status).toBe("error");
+        expect(direct.error?.message).toContain("EACCES");
+        const recursive = await execute("parent-" + tool, tool, {
+          path: parent,
+          pattern: tool === "glob" ? "**" : "ok",
+        });
+        expect(recursive.output, recursive.error?.message).toContain("sibling");
+        expect(recursive.metadata).toMatchObject({
+          scanComplete: false,
+          displayLimited: false,
+        });
+      }
     } finally {
       await chmod(x, 0o700);
     }
