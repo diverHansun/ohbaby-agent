@@ -1,3 +1,6 @@
+import * as outputGuard from "../../core/tool-scheduler/output-guard.js";
+import * as sessionStorage from "../../services/session-storage.js";
+import * as images from "../../services/prepare-image.js";
 import { createEnvironmentReminderProvider } from "../../services/reminder/environment.js";
 import type { ReminderContext } from "../../services/reminder/index.js";
 import {
@@ -2716,3 +2719,115 @@ it.skipIf(process.platform === "win32")(
     expect(result.output).toContain("1: pi");
   },
 );
+
+it("S2 revocation during image processing prevents media delivery and publication", async () => {
+  const storage = join(pipes.root, "session-output");
+  await mkdir(storage);
+  const { default: sharp } = await import("sharp");
+  const file_path = join(pipes.root, "sibling.png");
+  await writeFile(
+    file_path,
+    await sharp({
+      create: { width: 1, height: 1, channels: 3, background: "green" },
+    })
+      .png()
+      .toBuffer(),
+  );
+  const { scheduler, request } = createToolHost(host, {
+    defaultId: "pi",
+    list: () => [selected[1]],
+  });
+  const req = request("expired-image", "view_image", { file_path });
+  if (!req.environment) throw new Error("Missing environment");
+  const prepare = images.prepareImage;
+  const spy = vi
+    .spyOn(images, "prepareImage")
+    .mockImplementationOnce(async (...args) => {
+      const image = await prepare(...args);
+      grant.abort();
+      return image;
+    });
+  try {
+    const result = await scheduler.execute({
+      ...req,
+      environment: {
+        ...req.environment,
+        trustedRoots: () => [{ kind: "session-storage", path: storage }],
+      },
+    });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(result.status).not.toBe("success");
+    expect(result.media).toBeUndefined();
+    expect(await readdir(storage, { recursive: true })).toEqual([]);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it.each(["list", "glob"])(
+  "S2 revocation before %s output spill suppresses the file and result",
+  async (tool) => {
+    const storage = join(pipes.root, "session-output");
+    await mkdir(storage);
+    const { scheduler, request } = createToolHost(host, {
+      defaultId: "pi",
+      list: () => [selected[1]],
+    });
+    for (let i = 0; i < 340; i++)
+      await writeFile(
+        join(root, "entry-" + String(i) + "-" + "x".repeat(200)),
+        "",
+      );
+    const req = request("spill-" + tool, tool, {
+      path: ".",
+      limit: 500,
+      ...(tool === "glob" && { pattern: "**" }),
+    });
+    if (!req.environment) throw new Error("Missing environment");
+    const write = sessionStorage.writeToolOutput;
+    const spy = vi
+      .spyOn(sessionStorage, "writeToolOutput")
+      .mockImplementationOnce((input) => {
+        grant.abort();
+        return write(input);
+      });
+    try {
+      const result = await scheduler.execute({
+        ...req,
+        environment: {
+          ...req.environment,
+          trustedRoots: () => [{ kind: "session-storage", path: storage }],
+        },
+      });
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(result.status).not.toBe("success");
+      expect(result.output ?? "").not.toContain("entry-");
+      expect(await readdir(storage, { recursive: true })).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+  },
+);
+
+it("S2 rechecks a workspace grant after the final output guard", async () => {
+  const { execute } = createToolHost(host, {
+    defaultId: "pi",
+    list: () => [selected[1]],
+  });
+  const guard = outputGuard.guardToolOutput;
+  const spy = vi
+    .spyOn(outputGuard, "guardToolOutput")
+    .mockImplementationOnce(async (...args) => {
+      const bounded = await guard(...args);
+      grant.abort();
+      return bounded;
+    });
+  try {
+    const result = await execute("after-guard", "read", note);
+    expect(spy).toHaveBeenCalled();
+    expect(result.status).not.toBe("success");
+    expect(result.output ?? "").not.toContain("1: pi");
+  } finally {
+    spy.mockRestore();
+  }
+});

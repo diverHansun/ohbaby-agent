@@ -43,10 +43,19 @@ function mediaDirectory(mimeType: string): string {
 
 /** Write once. The caller records the returned reference only after the file is closed. */
 export async function writeSessionMedia(
-  environment: Pick<ToolExecutionEnvironment, "trustedRoots"> | undefined,
+  environment:
+    | Pick<
+        ToolExecutionEnvironment,
+        "trustedRoots" | "approvedRead" | "assertCurrent"
+      >
+    | undefined,
   bytes: Buffer,
   mimeType: string,
 ): Promise<SessionMediaRef> {
+  const check = (): void => {
+    if (environment?.approvedRead) environment.assertCurrent?.();
+  };
+  check();
   const parent = await prepareToolOutputDirectory(environment);
   if (!parent) throw new Error("Session media storage is unavailable");
   const directory = path.join(parent, mediaDirectory(mimeType));
@@ -57,10 +66,13 @@ export async function writeSessionMedia(
     directory,
     randomUUID() + "." + (extensions[mimeType] ?? "bin"),
   );
+  check();
   const file = await fs.open(filename, "wx", 0o600);
   try {
+    check();
     await file.writeFile(bytes);
     await file.close();
+    check();
   } catch (error) {
     await file.close().catch(() => undefined);
     await fs.rm(filename, { force: true }).catch(() => undefined);
