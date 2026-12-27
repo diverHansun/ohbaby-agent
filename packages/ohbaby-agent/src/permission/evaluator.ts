@@ -429,7 +429,9 @@ export function decideTool(
         ...o.missingParents.map((p) => "mkdir " + redactGit(p)),
       ].join(" "),
     ),
-    ...(facts?.programs ?? []).map((p) => "program " + redactGit(p.path)),
+    ...(facts?.programs ?? []).map(
+      (p) => (p.search ? "PATH candidate " : "program ") + redactGit(p.path),
+    ),
     ...(facts?.incompleteReasons ?? []).map(redactGit),
     ...(facts?.git ?? []).map((g) =>
       redactGit([g.repository, ...g.urls, ...g.refs].join(" ")),
@@ -565,7 +567,7 @@ export function decideTool(
         (c, index) =>
           !c.executedScript &&
           !["pwd", "cd", "printf", "echo"].includes(c.root) &&
-          !facts?.programs?.some((p) => p.index === index),
+          !facts?.programs?.some((p) => p.index === index && !p.search),
       )
     )
       return ask("Program identity could not be confirmed for reuse.", {

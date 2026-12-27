@@ -518,9 +518,9 @@ it.each(["default", "auto-review", "full-access"] as const)(
     await fs.writeFile(path.join(workspace, "package.json"), "{}");
     await fs.writeFile(path.join(workspace, "build.sh"), "echo build");
     for (const command of [
-      "git add file.txt",
-      "git commit -m first",
-      "git commit -m second",
+      "/usr/bin/git add file.txt",
+      "/usr/bin/git commit -m first",
+      "/usr/bin/git commit -m second",
       "echo ok > report.txt",
       "cp a.txt b.txt",
     ]) {
@@ -531,7 +531,7 @@ it.each(["default", "auto-review", "full-access"] as const)(
     }
     expect(f.ask).not.toHaveBeenCalled();
     expect(f.review).not.toHaveBeenCalled();
-    const next = await f.run("git push -u origin feature/docs");
+    const next = await f.run("/usr/bin/git push -u origin feature/docs");
     expect(next.status).toBe(level === "default" ? "rejected" : "success");
     expect(f.ask).toHaveBeenCalledTimes(level === "default" ? 1 : 0);
     expect(f.review).not.toHaveBeenCalled();
@@ -573,9 +573,9 @@ it("T07 T08 T11 rechecks uncovered test without extending report approval", asyn
 it("T09 T10 T12 does not fall back on denial, error, cancellation or late approval", async () => {
   const f = joint("auto-review");
   for (const command of [
-    "git push --force origin main",
-    "git commit --amend",
-    "git push origin main && cat .env",
+    "/usr/bin/git push --force origin main",
+    "/usr/bin/git commit --amend",
+    "/usr/bin/git push origin main && cat .env",
     "npm install package",
     "cat .env",
     "echo token=fakevalue > ../file",
@@ -610,7 +610,9 @@ it("T07 rechecks the effective push URL after an approval and never reuses a sta
     f.move();
     return Promise.resolve("once");
   });
-  expect((await f.run("git push origin feature/docs")).status).toBe("rejected");
+  expect((await f.run("/usr/bin/git push origin feature/docs")).status).toBe(
+    "rejected",
+  );
   expect(f.ask).toHaveBeenCalledTimes(2);
   expect(f.spawn).not.toHaveBeenCalled();
   expect(f.review).not.toHaveBeenCalled();
@@ -625,9 +627,15 @@ it("T07 T10 asks once per push even with a declared allow and rechecks external 
     scope: "session",
   });
   f.ask.mockResolvedValueOnce("once");
-  expect((await f.run("git push origin feature/docs")).status).toBe("success");
-  expect((await f.run("git push origin feature/docs")).status).toBe("rejected");
-  expect((await f.run("git push --force origin main")).status).toBe("rejected");
+  expect((await f.run("/usr/bin/git push origin feature/docs")).status).toBe(
+    "success",
+  );
+  expect((await f.run("/usr/bin/git push origin feature/docs")).status).toBe(
+    "rejected",
+  );
+  expect((await f.run("/usr/bin/git push --force origin main")).status).toBe(
+    "rejected",
+  );
   expect(f.ask).toHaveBeenCalledTimes(3);
   expect(f.spawn).toHaveBeenCalledTimes(1);
   const pathToScript = path.join(tempRoot, "outside.sh");
@@ -639,12 +647,12 @@ it("T07 T10 asks once per push even with a declared allow and rechecks external 
 });
 it("T07 T11 a resolved default push needs no reviewer, while a temporary remote does", async () => {
   const f = joint("auto-review");
-  expect((await f.run("git push")).status).toBe("success");
+  expect((await f.run("/usr/bin/git push")).status).toBe("success");
   expect(f.review).not.toHaveBeenCalled();
   expect(f.ask).not.toHaveBeenCalled();
   expect(f.spawn).toHaveBeenCalledTimes(1);
   expect(
-    (await f.run("git push https://example.invalid/tmp main")).status,
+    (await f.run("/usr/bin/git push https://example.invalid/tmp main")).status,
   ).toBe("rejected");
   expect(f.review).toHaveBeenCalledTimes(1);
   expect(f.spawn).toHaveBeenCalledTimes(1);

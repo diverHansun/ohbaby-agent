@@ -86,12 +86,15 @@ it.skipIf(process.platform === "win32")(
       await writeFile(config, base + "\n[include]\npath = settings\n");
       await writeFile(included, "");
       expect(await device.process.searchPath?.()).toBeTruthy();
-      const clean = await probe("git status");
+      expect(
+        (await probe("git status")).policy("default").decision,
+      ).toMatchObject({ type: "ask", rememberable: false });
+      const clean = await probe("/usr/bin/git status");
       for (const cmd of [
-        "git status",
-        "git diff --stat",
-        "git add note",
-        "git commit -m ok",
+        "/usr/bin/git status",
+        "/usr/bin/git diff --stat",
+        "/usr/bin/git add note",
+        "/usr/bin/git commit -m ok",
       ]) {
         const { policy } = await probe(cmd);
         for (const level of ["default", "auto-review", "full-access"] as const)
@@ -99,9 +102,10 @@ it.skipIf(process.platform === "win32")(
       }
       await writeFile(included, "[core]\nfsmonitor = " + helper + "\n");
       expect(
-        (await probe("git status", host)).policy("default").decision.type,
+        (await probe("/usr/bin/git status", host)).policy("default").decision
+          .type,
       ).toBe("allow");
-      const external = await probe("git status");
+      const external = await probe("/usr/bin/git status");
       expect(
         (await recheckBoundary(device, clean.facts, external.shell)).valid,
       ).toBe(false);
@@ -112,7 +116,9 @@ it.skipIf(process.platform === "win32")(
       ]) {
         await writeFile(included, settings);
         const { policy } = await probe(
-          settings.startsWith("[diff") ? "git diff --stat" : "git status",
+          settings.startsWith("[diff")
+            ? "/usr/bin/git diff --stat"
+            : "/usr/bin/git status",
         );
         for (const level of ["default", "auto-review"] as const)
           expect(policy(level).decision).toMatchObject({
@@ -126,7 +132,7 @@ it.skipIf(process.platform === "win32")(
       await mkdir(dir);
       const hook = join(dir, "pre-commit");
       await writeFile(hook, "#!/bin/sh\n: > " + marker + "\n", { mode: 0o755 });
-      const first = await probe("git commit -m ok");
+      const first = await probe("/usr/bin/git commit -m ok");
       for (const level of ["default", "auto-review"] as const) {
         expect(first.policy(level).decision.type).toBe("ask");
         expect(first.policy(level).summary).toContain(hook);
@@ -134,7 +140,7 @@ it.skipIf(process.platform === "win32")(
       }
       expect(first.policy("full-access").decision.type).toBe("allow");
       await writeFile(hook, "# updated");
-      const second = await probe("git commit -m ok");
+      const second = await probe("/usr/bin/git commit -m ok");
       expect(
         (await recheckBoundary(device, first.facts, second.shell)).valid,
       ).toBe(false);
@@ -143,7 +149,7 @@ it.skipIf(process.platform === "win32")(
       );
       await writeFile(included, "[core]\nhooksPath = .other\n");
       expect(
-        (await probe("git commit -m ok")).policy("default").grantKey,
+        (await probe("/usr/bin/git commit -m ok")).policy("default").grantKey,
       ).not.toEqual(first.policy("default").grantKey);
       const exec = requests.mock.calls.filter(([op]) => op === "exec");
       expect(exec.length).toBeGreaterThan(5);

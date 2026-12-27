@@ -212,7 +212,10 @@ export function extractShellPathFacts(
     if (value && !URL_PATTERN.test(value)) paths.add(value);
   };
   const directScript =
-    !query && root !== "git" && looksLikePath(command.tokens[0] ?? "")
+    !query &&
+    root !== "git" &&
+    !DOWNLOADS.has(root) &&
+    looksLikePath(command.tokens[0] ?? "")
       ? command.tokens[0]
       : undefined;
   const scripted = execution.executedScript ?? directScript;
@@ -356,6 +359,13 @@ export function extractShellPathFacts(
     for (let i = 0; i < args.length; i += 1) {
       const token = args[i];
       const name = token.split("=", 1)[0].toLowerCase();
+      if (root === "curl" && (token === "-b" || name === "--cookie")) {
+        const value = token.includes("=")
+          ? token.slice(token.indexOf("=") + 1)
+          : args[++i];
+        if (value && !value.includes("=")) add(value);
+        continue;
+      }
       if (
         (root === "wget" ? token === "-O" : token === "-o") ||
         ["--output", "--output-document", "-outfile"].includes(name)

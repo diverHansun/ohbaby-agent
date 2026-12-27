@@ -86,7 +86,7 @@ it.each([
 ])(
   "requires one-time approval for the sensitive read in %s",
   async (command) => {
-    const { decision, facts } = await gitPolicy(command);
+    const { decision, facts } = await gitPolicy("/usr/bin/" + command);
     expect(facts.operations.find((op) => op.original === ".env")).toMatchObject(
       {
         operation: "read",
@@ -108,7 +108,7 @@ it.each([
   "diff main/feature/docs",
   "log HEAD@{1}",
 ])("does not create file operations for revisions in git %s", async (args) => {
-  const { decision, facts } = await gitPolicy("git " + args);
+  const { decision, facts } = await gitPolicy("/usr/bin/git " + args);
   expect(decision.type).toBe(args.startsWith("diff") ? "ask" : "allow");
   expect(facts.operations.map((op) => op.original)).toEqual([workdir]);
 });
@@ -121,7 +121,7 @@ it("keeps explicit paths, existing paths and sensitive aliases after Git -C", as
     await fs.symlink("../.env", path.join(root, "sub", "alias"));
     const check = (args: string): ReturnType<typeof preflightSandboxCommand> =>
       preflightSandboxCommand({
-        command: "git -C sub " + args,
+        command: "/usr/bin/git -C sub " + args,
         workdir: root,
         shellKind: "bash",
         readGit: () => Promise.resolve([root]),
@@ -154,7 +154,9 @@ it("only auto-approves a configured push without overrides or mirroring", async 
       );
     return readGit(input);
   };
-  expect((await gitPolicy("git push", reader)).decision.type).toBe("allow");
+  expect((await gitPolicy("/usr/bin/git push", reader)).decision.type).toBe(
+    "allow",
+  );
   for (const command of [
     "git -c remote.origin.pushurl=https://other.test/repo push",
     "GIT_CONFIG_NOSYSTEM=1 git push",
@@ -163,7 +165,7 @@ it("only auto-approves a configured push without overrides or mirroring", async 
     expect(facts.git[0].configured).toBe(false);
     expect(decision.type).toBe("ask");
   }
-  const mirror = await gitPolicy("git push", (input) =>
+  const mirror = await gitPolicy("/usr/bin/git push", (input) =>
     input.args.join(" ") === "config --bool --get remote.origin.mirror"
       ? Promise.resolve(["true"])
       : reader(input),
@@ -193,7 +195,7 @@ it("reads remote mirror as a Git boolean, including a key with no value", async 
           "\n",
       );
       const result = await preflightSandboxCommand({
-        command: "git push origin main",
+        command: "/usr/bin/git push origin main",
         workdir: root,
         shellKind: "bash",
         readGit: readLocalGit,
@@ -344,12 +346,12 @@ it("resolves output options after -C and distinguishes patch inputs", async () =
 it.each([":main", "+:main", "+ :main", ":", "--delete main"])(
   "does not classify push origin %s as ordinary",
   async (spec) => {
-    expect((await inspect("git push origin " + spec)).git?.[0].complete).toBe(
-      false,
-    );
-    expect((await inspect("git push origin HEAD:main")).git?.[0].complete).toBe(
-      true,
-    );
+    expect(
+      (await inspect("/usr/bin/git push origin " + spec)).git?.[0].complete,
+    ).toBe(false);
+    expect(
+      (await inspect("/usr/bin/git push origin HEAD:main")).git?.[0].complete,
+    ).toBe(true);
   },
 );
 it("never replays unsafe environment or configuration during discovery", async () => {
@@ -422,7 +424,7 @@ it.each([
   "git commit",
   "git add --interactive",
 ])("requires one-time approval for %s", async (command) => {
-  const { decision, facts } = await gitPolicy(command);
+  const { decision, facts } = await gitPolicy("/usr/bin/" + command);
   expect(decision).toMatchObject({ type: "ask", rememberable: false });
   if (command.endsWith(":.env"))
     expect(
@@ -445,7 +447,7 @@ it("only queries the trusted Git program and treats metadata errors as unknown",
     expect(result.completeness).toBe("incomplete");
     expect(
       (
-        await gitPolicy("git status", async (input) => {
+        await gitPolicy("/usr/bin/git status", async (input) => {
           if (input.args[0] === "config") throw new Error("failed");
           return readGit(input);
         })
@@ -465,7 +467,7 @@ it("S3 does not exclude Git external execution when inherited settings or a subm
   try {
     const query = (): ReturnType<typeof preflightSandboxCommand> =>
       preflightSandboxCommand({
-        command: "git status",
+        command: "/usr/bin/git status",
         workdir: pathToRepo,
         shellKind: "bash",
         readGit: ({ args }) =>

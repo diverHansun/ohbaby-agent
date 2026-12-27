@@ -314,7 +314,7 @@ it("B10 preserves Git selectors and rechecks every redacted destination without 
       workdir: "/repo",
       shellKind: "bash",
       command:
-        "GIT_DIR=/meta git -C sub -c push.default=current push -u origin feature/docs",
+        "GIT_DIR=/meta /usr/bin/git -C sub -c push.default=current push -u origin feature/docs",
       readGit,
     });
   const result = await run();

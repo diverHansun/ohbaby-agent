@@ -146,6 +146,12 @@ export async function preflightSandboxShellAnalysis(
     const needsProgram =
       manager || command.root === "git" || !!command.interpreter;
     const token = command.tokens[0];
+    // A login shell can select a different command than the parent PATH.
+    // Keep the observed candidate for rechecks, never treat it as proof.
+    if (needsProgram && !token.includes("/"))
+      reasons.add(
+        "The login shell may select a different program. Approval applies only to this run.",
+      );
     const builtin = ["pwd", "cd", "echo", "printf"].includes(token);
     const inWorkspace = (file: string): boolean =>
       trustedRoots.some((root) => containsOrEqualPath(root, file, files.paths));
@@ -209,6 +215,7 @@ export async function preflightSandboxShellAnalysis(
       // A project shim must not be executed even for discovery. An inline
       // wrapper or assignment can change lookup before Git receives argv.
       const trusted =
+        token.includes("/") &&
         program &&
         /^\/(?:bin|usr\/bin|usr\/local\/bin|opt\/homebrew\/bin)\/git$/u.test(
           program.candidate,

@@ -341,13 +341,21 @@ export function resolveShellExecutionTarget(
   return {};
 }
 
+export function packageManager(program: string): string | undefined {
+  const name = program.startsWith("/")
+    ? program.slice(program.lastIndexOf("/") + 1)
+    : program;
+  return ["npm", "pnpm", "yarn", "bun"].includes(name) ? name : undefined;
+}
+
 /** Only a single manifest and a named task. Selectors and forwarded targets need a fresh review. */
 export function projectTask(tokens: readonly string[]): string | undefined {
-  const [program, ...args] = tokens;
+  const [executable, ...args] = tokens;
+  const program = packageManager(executable);
+  if (!program) return;
   if (program === "bun" && args[0] !== "run") return;
   if (program === "npm" && !["test", "run", "run-script"].includes(args[0]))
     return;
-  if (!["npm", "pnpm", "yarn", "bun"].includes(program)) return;
   if (args[0] === "run" || args[0] === "run-script") args.shift();
   const task = args.shift();
   if (!task || !["test", "build", "lint", "typecheck", "check"].includes(task))

@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 declare const OHBABY_SHELL_GRAMMAR_ASSETS: string | undefined;
 import { Parser, Language, type Node } from "web-tree-sitter";
 import { classifyShellCommandDetail } from "../command-classifier.js";
+import { packageManager } from "../interpreters.js";
 import { normalizeGitArgs, safeGitMetadata } from "../git-args.js";
 import { extractShellPathFacts, systemQueryName } from "../path-args.js";
 import type { ShellKind } from "../preflight.js";
@@ -464,11 +465,14 @@ export async function analyzeShellCommand(
           const rawRoot = (effective.tokens[0] ?? "")
             .toLowerCase()
             .replace(/\.exe$/u, "");
+          const program = effective.tokens.at(0) ?? "";
+          const literalPath = program.startsWith("/") && name.text === program;
           simpleSyntax &&=
-            name.text === rawRoot && name.text === effective.tokens[0];
-          const root = /^\/(?:usr\/)?bin\/git$/u.test(rawRoot)
-            ? "git"
-            : rawRoot;
+            literalPath || (name.text === rawRoot && name.text === program);
+          const root =
+            /^\/(?:usr\/)?bin\/(git|curl|wget)$/u.exec(program)?.[1] ??
+            packageManager(program) ??
+            rawRoot;
           if (values[0] === undefined || !root)
             reasons.add("Command name cannot be determined.");
           const commandCwd = effective.cwdUnknown ? undefined : context.cwd;

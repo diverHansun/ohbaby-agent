@@ -2283,7 +2283,8 @@ it.each(["host", "pi"])(
         throw new Error("intercepted");
       });
       let serial = 0;
-      const run = (command = "pnpm test"): ReturnType<typeof execute> =>
+      const task = program + " test";
+      const run = (command = task): ReturnType<typeof execute> =>
         execute(String(++serial), "bash", { workspace, command });
       const pending = async (): Promise<
         ReturnType<typeof manager.listPending>[number]
@@ -2326,9 +2327,9 @@ it.each(["host", "pi"])(
         "pnpm test -- --watch",
         "pnpm test > report",
         "pnpm --filter other test",
-        "pnpm test -- ../other",
+        "pnpm test -- ./other",
       ]) {
-        const changed = run(command);
+        const changed = run(command.replace("pnpm", program));
         const request = await pending();
         if (command.includes("other")) {
           expect(request.metadata.rememberable).toBe(false);
@@ -2355,17 +2356,19 @@ it.each(["host", "pi"])(
       const otherSession = execute(
         String(++serial),
         "bash",
-        { workspace, command: "pnpm test" },
+        { workspace, command: task },
         "other",
       );
       manager.respond("other", (await pending()).id, { type: "reject" });
       await otherSession;
       changePath(alt);
-      const moved = run();
+      const moved = run("pnpm test");
       const old = await pending();
+      expect(old.metadata.rememberable).toBe(false);
+      expect(old.metadata.summary).not.toContain("Always allow");
       expect(old.metadata.summary).toContain(join(alt, "pnpm"));
       changePath(dir);
-      manager.respond("host", old.id, { type: "always" });
+      manager.respond("host", old.id, { type: "once" });
       const unverified = await pending();
       expect(unverified.id).not.toBe(old.id);
       expect(unverified.metadata.rememberable).toBe(false);

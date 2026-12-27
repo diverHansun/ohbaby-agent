@@ -489,7 +489,11 @@ it.each([
 );
 
 it("allows manual approval to remember a curl output target with a cookie file", async () => {
-  const command = "curl -b auth.cookies -o report.txt https://example.test";
+  const command =
+    "/usr/bin/curl -b auth.cookies -o report.txt https://example.test";
+  expect(
+    (await bashPolicy(command.slice("/usr/bin/".length))).grantKey,
+  ).toBeUndefined();
   const policy = await bashPolicy(command);
   expect(policy.displayCommand).toBeUndefined();
   expect(policy.grantKey).toBeDefined();
