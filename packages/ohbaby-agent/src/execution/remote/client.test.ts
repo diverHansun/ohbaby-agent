@@ -322,6 +322,35 @@ describe("ExecClient cancellation and writes", () => {
     await client.closed;
   });
 
+  it("accepts old and future error origins without losing the request or channel", async () => {
+    const peer = fakePeer();
+    const client = await peer.start();
+    let id = 2;
+    for (const origin of ["os", "constraint", undefined, "future", 1]) {
+      const failed = client.request("fs.path", path);
+      await setImmediate();
+      peer.send({
+        type: "error",
+        id: id++,
+        code: "EACCES",
+        message: "denied",
+        origin,
+      });
+      await expect(failed).rejects.toMatchObject({
+        code: "EACCES",
+        sent: true,
+        outcomeUnknown: false,
+        origin: origin === "os" || origin === "constraint" ? origin : undefined,
+      });
+    }
+    const next = client.request("fs.path", path);
+    await setImmediate();
+    peer.result(id, { path: path.path });
+    await expect(next).resolves.toEqual({ path: path.path });
+    peer.end();
+    await client.closed;
+  });
+
   it("isolates a throwing observer and preserves remote error fields", async () => {
     const peer = fakePeer();
     const client = await peer.start();
@@ -402,12 +431,14 @@ describe("ExecClient cancellation and writes", () => {
     const peer = fakePeer();
     const client = await peer.start({ writeWindowBytes: 32_000 });
     const upload = Buffer.alloc(51_000, 67);
+    const writeProgress = {};
     const written = client.request(
       "fs.writeAtomic",
       { ...path, sizeBytes: upload.length },
-      { upload },
+      { upload, writeProgress },
     );
     await setImmediate();
+    expect(writeProgress).toEqual({});
     expect(peer.frames).toHaveLength(3);
     expect(peer.frames[2]).toMatchObject({
       id: 2,
@@ -428,10 +459,20 @@ describe("ExecClient cancellation and writes", () => {
     peer.event(2, "writeProgress", { writtenBytes: 32000 });
     await setImmediate();
     expect(peer.frames.at(-1)).toMatchObject({ data: { offset: 32100 } });
-    peer.result(2, { sizeBytes: upload.length, version });
+    expect(writeProgress).toEqual({ status: "submitted" });
+    peer.result(2, {
+      sizeBytes: upload.length,
+      version,
+      metadataWarning: "SECRET",
+    });
+    expect(writeProgress).toEqual({
+      status: "committed",
+      metadataWarning: "Change committed, post-write metadata unavailable.",
+    });
     await expect(written).resolves.toEqual({
       sizeBytes: upload.length,
       version,
+      metadataWarning: "SECRET",
     });
     peer.end();
     await client.closed;
@@ -488,10 +529,15 @@ describe("ExecClient cancellation and writes", () => {
       const peer = fakePeer();
       const client = await peer.start({ writeWindowBytes: 32_000 });
       const revoked = new AbortController();
+      const writeProgress = {};
       const written = client.request(
         "fs.writeAtomic",
         { ...path, sizeBytes },
-        { upload: Buffer.alloc(sizeBytes), revoked: revoked.signal },
+        {
+          upload: Buffer.alloc(sizeBytes),
+          revoked: revoked.signal,
+          writeProgress,
+        },
       );
       await setImmediate();
       if (sizeBytes < 5)
@@ -504,6 +550,7 @@ describe("ExecClient cancellation and writes", () => {
         expect(peer.frames.at(-1)).toMatchObject({ data: { offset: 32000 } });
       }
       revoked.abort();
+      expect(writeProgress).toEqual(unknown ? { status: "submitted" } : {});
       peer.end();
       await expect(written).rejects.toMatchObject({
         sent: true,
@@ -513,6 +560,30 @@ describe("ExecClient cancellation and writes", () => {
       await client.closed;
     },
   );
+
+  it("records a rejection synchronously, even when cancellation comes first", async () => {
+    const peer = fakePeer();
+    const client = await peer.start();
+    const controller = new AbortController();
+    const writeProgress = {};
+    const pending = client.request(
+      "fs.writeAtomic",
+      { ...path, sizeBytes: 0 },
+      { upload: Buffer.alloc(0), signal: controller.signal, writeProgress },
+    );
+    controller.abort();
+    expect(writeProgress).toEqual({ status: "submitted" });
+    peer.send({
+      type: "error",
+      id: 2,
+      code: "CANCELLED",
+      message: "cancelled",
+    });
+    expect(writeProgress).toEqual({ status: "rejected" });
+    await expect(pending).rejects.toMatchObject({ outcomeUnknown: false });
+    peer.end();
+    await client.closed;
+  });
 
   it("fails closed on over-acknowledgement before the last chunk", async () => {
     const peer = fakePeer();

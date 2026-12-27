@@ -1,3 +1,4 @@
+import type { RemoteWriteProgress } from "../types.js";
 import { uptime } from "node:os";
 import type { Readable, Writable } from "node:stream";
 import {
@@ -14,6 +15,8 @@ import {
 } from "./protocol.js";
 
 export { ExecError, type ExecInfo } from "./protocol.js";
+export const POST_WRITE_WARNING =
+  "Change committed, post-write metadata unavailable.";
 
 export interface ExecChannel {
   readable: Readable;
@@ -36,6 +39,7 @@ export interface ExecRequestOptions {
   check?(): void;
   onEvent?(kind: string, data: Fields): void;
   upload?: Uint8Array;
+  writeProgress?: RemoteWriteProgress;
 }
 
 interface Pending {
@@ -330,7 +334,11 @@ export class ExecClient {
       if (p.frame) {
         const frame = p.frame;
         p.frame = undefined;
-        if (!p.upload) p.sentBytes = p.size ?? 0;
+        if (!p.upload && p.size !== undefined) {
+          p.sentBytes = p.size;
+          if (p.options.writeProgress)
+            p.options.writeProgress.status = "submitted";
+        }
         this.write(frame);
       } else if (p.upload) {
         const offset = p.sentBytes;
@@ -347,7 +355,11 @@ export class ExecClient {
           data: { offset, base64: Buffer.from(block).toString("base64") },
         });
         p.sentBytes += block.length;
-        if (p.sentBytes === p.size) p.upload = undefined;
+        if (p.sentBytes === p.size) {
+          p.upload = undefined;
+          if (p.options.writeProgress)
+            p.options.writeProgress.status = "submitted";
+        }
         // Rotate bulk transfers, keeping the unsent requests in ID order.
         this.pending.delete(p.id);
         this.pending.set(p.id, p);
@@ -440,6 +452,7 @@ export class ExecClient {
         msg.path,
         msg.syscall,
         msg.protocol,
+        msg.origin,
       );
     } else if (p.id === 1) {
       this.hello = validateHello(msg.value, this.options);
@@ -454,6 +467,14 @@ export class ExecClient {
       ) {
         this.protocolError("Incomplete write receipt");
       }
+    }
+    // Cancellation can win the scheduler race before promise continuations run.
+    // Publish only a validated final receipt, never a progress acknowledgement.
+    if (p.size !== undefined && p.options.writeProgress) {
+      p.options.writeProgress.status =
+        msg.type === "result" ? "committed" : "rejected";
+      if (msg.type === "result" && msg.value.metadataWarning !== undefined)
+        p.options.writeProgress.metadataWarning = POST_WRITE_WARNING;
     }
     this.remove(p);
     // A progress observer cannot turn a confirmed commit into a failed write.

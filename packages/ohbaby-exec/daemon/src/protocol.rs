@@ -11,6 +11,7 @@ pub const SEND_LIMIT: usize = 64 * 1024;
 pub struct Error {
     pub code: String,
     pub message: String,
+    origin: Option<&'static str>,
 }
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -19,6 +20,19 @@ impl Error {
         Self {
             code: code.to_owned(),
             message: message.into(),
+            origin: None,
+        }
+    }
+    pub fn constraint(message: &str) -> Self {
+        Self {
+            origin: Some("constraint"),
+            ..Self::new("EACCES", message)
+        }
+    }
+    pub fn os(code: &str, error: io::Error) -> Self {
+        Self {
+            origin: Some("os"),
+            ..Self::new(code, error.to_string())
         }
     }
     pub fn invalid() -> Self {
@@ -28,7 +42,11 @@ impl Error {
         Self::new("CANCELLED", "Operation cancelled")
     }
     pub fn frame(self, id: u64) -> Value {
-        json!({"type":"error","id":id,"code":self.code,"message":self.message})
+        let mut frame = json!({"type":"error","id":id,"code":self.code,"message":self.message});
+        if let Some(origin) = self.origin {
+            frame["origin"] = json!(origin);
+        }
+        frame
     }
 }
 
@@ -49,7 +67,7 @@ impl From<io::Error> for Error {
             _ if error.raw_os_error() == Some(libc::ELOOP) => "ELOOP",
             _ => "EIO",
         };
-        Self::new(code, error.to_string())
+        Self::os(code, error)
     }
 }
 
@@ -105,6 +123,22 @@ pub async fn write(output: &mut (impl AsyncWrite + Unpin), bytes: &[u8]) -> io::
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_code_distinguishes_constraint_from_io_without_guessing() {
+        let os = Error::from(io::Error::from(ErrorKind::PermissionDenied)).frame(2);
+        let constraint = Error::constraint("outside root").frame(3);
+        assert_eq!(os["code"], "EACCES");
+        assert_eq!(constraint["code"], os["code"]);
+        assert_eq!(os["origin"], "os");
+        assert_eq!(constraint["origin"], "constraint");
+        assert!(
+            Error::new("EACCES", "other")
+                .frame(4)
+                .get("origin")
+                .is_none()
+        );
+    }
 
     #[tokio::test]
     async fn checks_length_direction_and_ids_before_dispatch() {

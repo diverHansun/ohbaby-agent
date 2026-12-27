@@ -1,3 +1,4 @@
+import type { ExecutionTarget } from "../../execution/types.js";
 import { pendingRemoteWrites } from "../remote-writes.js";
 import { containsOrEqualPath } from "../../sandbox/boundary.js";
 import { createHash } from "node:crypto";
@@ -9,6 +10,7 @@ import {
 import {
   sanitizeReminderLine,
   type ReminderBody,
+  type ReminderContext,
   type ReminderProvider,
 } from "./index.js";
 
@@ -72,22 +74,51 @@ function workspaceLines(
 }
 
 function remoteWriteLines(
-  sessionId: string,
-  roots?: readonly { id: string }[],
+  context: ReminderContext,
+  roots: readonly ExecutionTarget[],
 ): string[] {
+  const pending = pendingRemoteWrites(
+    context.sessionOwnerId ?? context.sessionId,
+  );
+  const active = new Set<string>();
+  // A stale running part after a restart is not evidence of a live write.
+  if (pending.length && context.runId) {
+    for (const { info, parts } of context.fullHistory) {
+      if (info.runId !== context.runId) continue;
+      for (const part of parts)
+        if (
+          part.type === "tool" &&
+          (part.state.status === "pending" || part.state.status === "running")
+        )
+          active.add(part.callId);
+    }
+  }
   return [
     "Remote files stay on the target and cannot be restored by rewind.",
-    ...pendingRemoteWrites(sessionId)
-      .filter((row) => !roots || roots.some(({ id }) => id === row.workspace))
-      .map(
-        (row) =>
-          "Remote write outcome unknown. Verify via read workspace=" +
-          row.workspace +
-          " file_path=" +
-          row.path +
-          " verify_write=" +
-          row.id,
-      ),
+    ...pending
+      .filter((row) => row.runId !== context.runId || !active.has(row.callId))
+      .map((row) => {
+        const available = roots.some(
+          (root) =>
+            root.id === row.workspace &&
+            root.fsId === row.fsId &&
+            !root.revoked.aborted &&
+            !root.disconnected?.aborted,
+        );
+        const notice =
+          "Unconfirmed remote write " + row.id + ". Do not replay. ";
+        return (
+          notice +
+          (available
+            ? "Check current contents via read workspace=" +
+              row.workspace +
+              " file_path=" +
+              row.path +
+              " verify_write=" +
+              row.id
+            : "Verification is unavailable without the original workspace.")
+        );
+      }),
   ];
 }
 
@@ -130,10 +161,7 @@ export function createEnvironmentReminderProvider(
                 : "POSIX"),
           "Date: " + info.date,
           "Session scratch directory: " + (scratch ?? "unavailable"),
-          ...remoteWriteLines(
-            context.sessionOwnerId ?? context.sessionId,
-            roots,
-          ),
+          ...remoteWriteLines(context, roots),
         ];
         const text = lines.map(sanitizeReminderLine).join("\n");
         return { key: text, text };
@@ -163,23 +191,21 @@ export function createEnvironmentReminderProvider(
             : "same as current working directory (no workspace bound)"
           : sanitizeReminderLine(scratch);
       }
+      const roots = context.targets?.list();
       const text = [
-        ...(context.targets
+        ...(context.targets && roots
           ? [
               "Host directory: " + sanitizeReminderLine(info.cwd),
               "Use workspace IDs for file tools and Bash. Turn default: " +
                 sanitizeReminderLine(context.targets.defaultId ?? "host"),
-              ...context.targets
-                .list()
+              ...roots
                 .filter((t) => !t.revoked.aborted)
                 .map((t) =>
                   sanitizeReminderLine(
                     "- " + t.id + " (" + t.fsId + ") " + t.root,
                   ),
                 ),
-              ...remoteWriteLines(
-                context.sessionOwnerId ?? context.sessionId,
-              ).map(sanitizeReminderLine),
+              ...remoteWriteLines(context, roots).map(sanitizeReminderLine),
             ]
           : workspaceLines(
               info.cwd,

@@ -166,14 +166,11 @@ function spawn(
       if (error instanceof ExecError && error.outcomeUnknown) {
         finish({ cleanup: "unconfirmed", delivery: "disconnected" });
       } else {
-        if (
-          !closed &&
-          !(
-            controller.signal.aborted &&
-            error instanceof ExecError &&
-            error.code === "CANCELLED"
-          )
-        ) {
+        const cancelled =
+          controller.signal.aborted &&
+          error instanceof ExecError &&
+          error.code === "CANCELLED";
+        if (!closed && !cancelled) {
           notify((events) => {
             events.error(
               error instanceof Error ? error : new Error(String(error)),
@@ -184,10 +181,11 @@ function spawn(
         finish(
           {
             cleanup: "confirmed",
-            delivery:
-              error instanceof ExecError && error.sent
-                ? "rejected"
-                : "not-sent",
+            delivery: !(error instanceof ExecError && error.sent)
+              ? "not-sent"
+              : cancelled
+                ? undefined
+                : "rejected",
           },
           true,
         );

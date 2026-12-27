@@ -37,9 +37,18 @@ export function remoteWriteSummary(
   return retained || pending ? { retained, pending } : undefined;
 }
 
+interface PendingRemoteWrite {
+  id: string;
+  callId: string;
+  runId: string;
+  fsId: string;
+  workspace: string;
+  path: string;
+}
+
 export function pendingRemoteWrites(
   sessionId: string,
-): readonly { id: string; workspace: string; path: string }[] {
+): readonly PendingRemoteWrite[] {
   let db: DatabaseConnection;
   try {
     db = getDatabase();
@@ -48,12 +57,8 @@ export function pendingRemoteWrites(
     throw error;
   }
   return db
-    .prepare<{
-      id: string;
-      workspace: string;
-      path: string;
-    }>(
-      "SELECT id,workspace,path FROM remote_write WHERE session_id=? AND status='pending' ORDER BY rowid DESC LIMIT 20",
+    .prepare<PendingRemoteWrite>(
+      "SELECT id,call_id AS callId,run_id AS runId,workspace,fs_id AS fsId,path FROM remote_write WHERE session_id=? AND status='pending' ORDER BY rowid DESC LIMIT 20",
     )
     .all(sessionId);
 }
@@ -72,6 +77,8 @@ export async function submitRemoteWrite(
     throw new Error("Missing remote workspace identity");
   const db = getDatabase();
   const id = randomUUID();
+  const progress = env.approvedWrite?.progress;
+  if (progress) progress.id = id;
   const bytes =
     typeof input.content === "string"
       ? Buffer.from(input.content)
@@ -103,7 +110,7 @@ export async function submitRemoteWrite(
     context.signal.throwIfAborted();
     env.assertCurrent?.();
     attempted = true;
-    written = await env.fs.writeAtomic(input);
+    written = await env.fs.writeAtomic({ ...input, progress });
   } catch (error) {
     // The adapter tags only a missing acknowledgement for an inline or final frame
     // as uncertain. An authorization error before dispatch cannot have committed.
@@ -116,19 +123,10 @@ export async function submitRemoteWrite(
       );
       throw error;
     }
-    throw Object.assign(
-      new Error(
-        `Workspace ${workspace}: write may have committed. Outcome unknown. Do not replay. Check the original path with read and verify_write=${id}.`,
-      ),
-      {
-        metadata: {
-          remoteWriteId: id,
-          workspace,
-          path: input.filePath,
-          outcomeUnknown: true,
-        },
-      },
-    );
+    // Delivery and cancellation read the same per-call facts; never manufacture
+    // a public error here or project a raw executor frame into tool metadata.
+    if (progress) progress.status ??= "submitted";
+    throw error;
   }
   try {
     await runWriteTransaction(db, (tx) =>
@@ -137,15 +135,14 @@ export async function submitRemoteWrite(
         .run(id),
     );
   } catch {
-    return {
-      ...written,
-      metadataWarning: [
-        written.metadataWarning,
-        "File committed, but the host could not update its verification record.",
-      ]
-        .filter(Boolean)
-        .join(" "),
-    };
+    const metadataWarning = [
+      written.metadataWarning,
+      "File committed, but the host could not update its verification record.",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    if (progress) progress.metadataWarning = metadataWarning;
+    return { ...written, metadataWarning };
   }
   return written;
 }
@@ -162,13 +159,22 @@ export async function verifyRemoteWrite(
   const db = getDatabase();
   const row = db
     .prepare<{
+      status: "pending" | "verified" | "committed";
       size_bytes: number;
       sha256: string;
     }>(
-      `SELECT size_bytes,sha256 FROM remote_write WHERE id=? AND session_id=? AND workspace=? AND fs_id=? AND path=? AND status='pending'`,
+      `SELECT status,size_bytes,sha256 FROM remote_write WHERE id=? AND session_id=? AND workspace=? AND fs_id=? AND path=?`,
     )
     .get(id, session(context), env.workspace, env.fs.id, filePath);
-  if (!row) throw new Error("No pending write for this workspace and path");
+  if (!row)
+    throw new Error(
+      "Cannot verify this write for the selected workspace and path. Check the original file. Do not replay the write.",
+    );
+  env.assertCurrent?.();
+  if (row.status === "committed")
+    return "The original write was confirmed committed. Current contents were not checked. Do not replay the write.";
+  if (row.status === "verified")
+    return "The contents were previously verified to match. Current contents were not checked. The original write outcome remains unknown.";
   const stat = await env.fs.stat(filePath, { noFollow: true });
   if (
     !stat.isFile() ||

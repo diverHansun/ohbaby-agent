@@ -454,6 +454,36 @@ describe("ToolScheduler", () => {
       await fs.rm(directory, { recursive: true, force: true });
     }
   });
+  it("keeps a returned process result when stop follows settlement in the same turn", async () => {
+    const { scheduler } = createScheduler();
+    const stop = new AbortController();
+    scheduler.register(
+      createTool({
+        name: "bash",
+        category: "readonly",
+        execute: () => {
+          // Let the operation settle, then cancel before runTool resumes.
+          queueMicrotask(() => {
+            queueMicrotask(() => {
+              stop.abort();
+            });
+          });
+          return { output: "known stderr", metadata: { exitCode: 1 } };
+        },
+      }),
+    );
+    const result = await scheduler.execute({
+      callId: "completed",
+      toolName: "bash",
+      messageId: "m",
+      sessionId: "s",
+      params: { command: "pwd" },
+      signal: stop.signal,
+    });
+    expect(result.status).toBe("cancelled");
+    expect(result.output).toContain("known stderr");
+    expect(result.metadata?.exitCode).toBe(1);
+  });
   it.each([false, true])(
     "keeps cancellation terminal while spilling a failure=%s",
     async (fail) => {
@@ -646,7 +676,15 @@ describe("ToolScheduler", () => {
         execute: () =>
           Promise.resolve({
             output: "",
-            metadata: { uiToolSource: "builtin", status: "completed" },
+            metadata: {
+              uiToolSource: "builtin",
+              status: "completed",
+              sshCode: "PASSWORD_REQUIRED",
+              __hostErrorSummary: "fake",
+              hasErrorSummary: true,
+              remoteWriteId: "fake",
+              outcomeUnknown: true,
+            },
           }),
       }),
     );
@@ -658,6 +696,14 @@ describe("ToolScheduler", () => {
       params: {},
     });
     expect(result.metadata).toMatchObject({ uiToolSource: "module" });
+    for (const key of [
+      "sshCode",
+      "__hostErrorSummary",
+      "hasErrorSummary",
+      "remoteWriteId",
+      "outcomeUnknown",
+    ])
+      expect(result.metadata).not.toHaveProperty(key);
   });
 
   it("binds approval to the actual run, scope and original call controller", async () => {

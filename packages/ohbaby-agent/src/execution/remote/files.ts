@@ -32,6 +32,7 @@ import type {
 } from "../types.js";
 import {
   ExecError,
+  POST_WRITE_WARNING,
   type ExecClient,
   type ExecRequestOptions,
 } from "./client.js";
@@ -488,6 +489,7 @@ export function remoteFiles(
       };
     },
     async writeAtomic({
+      progress,
       filePath,
       content,
       previous,
@@ -503,14 +505,16 @@ export function remoteFiles(
         "fs.writeAtomic",
         filePath,
         { sizeBytes: upload.length, previous, mode },
-        { signal, upload },
+        { signal, upload, writeProgress: progress },
       );
       const value = version as FileVersion;
       return {
         version: value,
         sizeBytes: upload.length,
         ...(metadataWarning !== undefined
-          ? { metadataWarning: metadataWarning as string }
+          ? {
+              metadataWarning: POST_WRITE_WARNING,
+            }
           : { mtimeMs: Number(value[3]) / 1e6 }),
       };
     },

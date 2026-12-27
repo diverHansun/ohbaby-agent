@@ -253,7 +253,10 @@ it("resolves missing parents, creates them recursively and rejects other workspa
   const entries = await files.readdir(root);
   expect(entries.map((entry) => entry.name)).toEqual(["missing"]);
   expect(entries[0].isDirectory()).toBe(true);
-  await expect(files.stat(filePath)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(files.stat(filePath)).rejects.toMatchObject({
+    code: "ENOENT",
+    origin: "os",
+  });
   await expect(files.readdir(pipes.root)).rejects.toMatchObject({
     code: "EACCES",
   });
@@ -271,6 +274,8 @@ it.skipIf(process.platform === "win32")(
     );
     await expect(files.realpath(link)).rejects.toMatchObject({
       code: "EACCES",
+      origin: "constraint",
+      sent: true,
     });
     await expect(
       files.readBounded({ filePath: link, limit: 20, label: "Read" }),
