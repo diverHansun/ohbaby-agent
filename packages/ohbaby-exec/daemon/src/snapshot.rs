@@ -1,7 +1,7 @@
 use crate::{
     Error, Request, Result,
     protocol::encode,
-    read_file::{CHUNK, check_sample, text_prefix},
+    read_file::{CHUNK, check_sample},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::json;
@@ -32,6 +32,11 @@ struct Page {
 
 fn limit() -> Error {
     Error::new("LIMIT_EXCEEDED", "Snapshot exceeds the read limit")
+}
+
+fn text_prefix(bytes: &[u8], eof: bool) -> Result<usize> {
+    crate::read_file::text_prefix(bytes, eof)
+        .map_err(|_| Error::new("BINARY_FILE", "Snapshot is not UTF-8 text"))
 }
 
 // A model is transported whole, including the terminator. The host selects

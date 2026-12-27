@@ -109,6 +109,8 @@ fn complete_property_only_before_any_chunk_including_split_terminator() {
         assert_eq!(bad[0]["type"], "error");
         if raw.len() > MAX_OUTPUT {
             assert_eq!(bad[0]["code"], "LIMIT_EXCEEDED");
+        } else {
+            assert_eq!(bad[0]["code"], "BINARY_FILE");
         }
     }
     let temp = decode(&frames(42, lines(Short(b"45000\n"), 1, 2, MAX_SCAN)));

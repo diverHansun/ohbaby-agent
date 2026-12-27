@@ -141,6 +141,11 @@ export class FrameDecoder {
   private buffer = this.header;
   private offset = 0;
 
+  finish(): void {
+    if (this.offset || this.buffer !== this.header)
+      throw new ExecError("PROTOCOL_ERROR", "Incomplete execution frame");
+  }
+
   push(bytes: Uint8Array, receive: (reply: Reply) => void): void {
     let pos = 0;
     while (pos < bytes.length) {

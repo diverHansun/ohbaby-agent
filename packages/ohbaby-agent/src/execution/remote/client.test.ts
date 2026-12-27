@@ -1,3 +1,4 @@
+import { readRemoteSnapshot } from "../snapshot.js";
 import { PassThrough, Writable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -785,4 +786,54 @@ describe("snapshot cancellation", () => {
     await expect(other).rejects.toMatchObject({ code: "PROTOCOL_ERROR" });
     await client.closed;
   });
+});
+
+it("leaves List and static reads available on an older executor without requesting a fallback", async () => {
+  const peer = fakePeer();
+  const client = await peer.start({
+    capabilities: ["fs.readdir", "fs.read", "exec"],
+  });
+  const root = "/sys/firmware/devicetree/base";
+  const list = client.request("fs.readdir", { root, path: root });
+  peer.event(2, "entries", {
+    entries: [
+      { name: "model", kind: "file" },
+      { name: "note", kind: "file" },
+    ],
+  });
+  peer.result(2, { count: 2 });
+  await expect(list).resolves.toEqual({ count: 2 });
+  const read = readRemoteSnapshot(
+    client,
+    {
+      filePath: root + "/model",
+      offset: 1,
+      limit: 10,
+      signal: new AbortController().signal,
+    },
+    { dev: "1", ino: "2" },
+    {},
+  );
+  await expect(read).rejects.toMatchObject({
+    code: "UNSUPPORTED",
+    sent: false,
+  });
+  await setImmediate();
+  const plain = client.request("fs.read", {
+    root,
+    path: root + "/note",
+    mode: "lines",
+    startLine: 1,
+    lineLimit: 1,
+    byteLimit: 51200,
+  });
+  peer.event(3, "fileChunk", { offset: 0, base64: "b2sK" });
+  peer.result(3, { startByte: 0, sizeBytes: 3, version, eof: true });
+  await expect(plain).resolves.toMatchObject({ sizeBytes: 3 });
+  expect(peer.frames.map((f) => f.op)).toEqual([
+    "hello",
+    "fs.readdir",
+    "fs.read",
+  ]);
+  await client.close();
 });

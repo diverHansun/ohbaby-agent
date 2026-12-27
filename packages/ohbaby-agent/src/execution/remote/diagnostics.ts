@@ -1,5 +1,17 @@
 import { ExecError } from "./protocol.js";
 
+export class SnapshotError extends ExecError {
+  constructor(code: "UNSUPPORTED" | "TIMEOUT", sent = false) {
+    super(
+      code,
+      code === "TIMEOUT"
+        ? "The snapshot read timed out."
+        : "This snapshot requires an upgraded executor.",
+      sent,
+    );
+  }
+}
+
 /** A journal match can outlive a failed check of the file's current state. */
 export class WriteVerificationError extends Error {
   constructor(cause: ExecError, prior: string) {
@@ -47,6 +59,7 @@ export function remoteFailure(
   const cause = error instanceof ExecError ? error : undefined;
   const code = cause?.code;
   let reason = code && reasons.get(code);
+  if (cause instanceof SnapshotError) reason = cause.message;
   if (!cause && stage === "workspace") reason = "The workspace is unavailable.";
   if (code === "EACCES") {
     const target =
