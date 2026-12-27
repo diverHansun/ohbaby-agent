@@ -453,11 +453,14 @@ export async function analyzeShellCommand(
 
           const effective = unwrap(rawTokens);
           const safe = unwrap(values.map((value) => value ?? ""));
-          const root = (effective.tokens[0] ?? "")
+          const rawRoot = (effective.tokens[0] ?? "")
             .toLowerCase()
             .replace(/\.exe$/u, "");
           simpleSyntax &&=
-            name.text === root && name.text === effective.tokens[0];
+            name.text === rawRoot && name.text === effective.tokens[0];
+          const root = /^\/(?:usr\/)?bin\/git$/u.test(rawRoot)
+            ? "git"
+            : rawRoot;
           if (values[0] === undefined || !root)
             reasons.add("Command name cannot be determined.");
           const commandCwd = effective.cwdUnknown ? undefined : context.cwd;

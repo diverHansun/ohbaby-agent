@@ -211,7 +211,7 @@ export function extractShellPathFacts(
     if (value && !URL_PATTERN.test(value)) paths.add(value);
   };
   const directScript =
-    !query && looksLikePath(command.tokens[0] ?? "")
+    !query && root !== "git" && looksLikePath(command.tokens[0] ?? "")
       ? command.tokens[0]
       : undefined;
   const scripted = execution.executedScript ?? directScript;
@@ -233,6 +233,8 @@ export function extractShellPathFacts(
       "restore",
       "diff",
       "status",
+      "show",
+      "--version",
       "ls-files",
       "commit",
       "log",

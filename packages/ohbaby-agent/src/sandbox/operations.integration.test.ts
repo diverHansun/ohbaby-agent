@@ -300,6 +300,7 @@ it("B10 preserves Git selectors and rechecks every redacted destination without 
   const readGit: GitReader = ({ args, globals, env }) => {
     expect(globals).toEqual(["-C", "sub", "-c", "push.default=current"]);
     expect(env.GIT_DIR).toBe("/meta");
+    if (args[1] === "-z") return Promise.resolve([]);
     if (args[0] === "rev-parse") return Promise.resolve(["/repo/sub"]);
     if (args[0] === "remote")
       return Promise.resolve([

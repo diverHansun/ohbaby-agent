@@ -15,6 +15,7 @@ export async function resolveProgram(
   program: string,
   cwd: string,
   search?: string,
+  executable?: SandboxShellAnalysisPreflightInput["executable"],
 ): Promise<ShellProgram | undefined> {
   const p = pathFor(files.paths);
   if (files.paths.platform === "win32" || !program) return;
@@ -33,8 +34,10 @@ export async function resolveProgram(
       if (!info.isFile?.() || !info.version?.[1] || info.version[1] === "0")
         return;
       if (files.id === "local") await access(candidate, constants.X_OK);
+      else if (!(await executable?.(candidate))) return;
       return {
         index,
+        candidate,
         path: await files.targetPath(candidate),
         version: info.version,
         search: direct

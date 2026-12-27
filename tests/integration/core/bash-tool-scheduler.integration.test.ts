@@ -459,13 +459,19 @@ function joint(
           ...environment.process,
           readGit: ({ args }) =>
             Promise.resolve(
-              args[0] === "rev-parse"
-                ? [workspace]
-                : args[0] === "remote"
-                  ? args.at(-1)?.startsWith("https://")
-                    ? []
-                    : [url]
-                  : ["main"],
+              args[1] === "-z"
+                ? []
+                : args[0] === "rev-parse"
+                  ? [
+                      args[1] === "--show-toplevel"
+                        ? workspace
+                        : path.join(workspace, ".git", "hooks"),
+                    ]
+                  : args[0] === "remote"
+                    ? args.at(-1)?.startsWith("https://")
+                      ? []
+                      : [url]
+                    : ["main"],
             ),
         },
       },

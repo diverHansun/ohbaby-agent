@@ -1,0 +1,162 @@
+import { execFileSync } from "node:child_process";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, it, vi } from "vitest";
+import { createBus } from "../../bus/index.js";
+import { admit, decideTool } from "../../permission/evaluator.js";
+import { createPermissionState } from "../../permission/state.js";
+import { inspectBoundary, recheckBoundary } from "../../sandbox/facts.js";
+import { preflightSandboxShellAnalysis } from "../../sandbox/preflight.js";
+import { analyzeShellCommand } from "../../shell/analysis/index.js";
+import { createTestEnvironment } from "../testing.js";
+import { remoteExecution } from "./environment.js";
+import { PipeFixture } from "./pipe.test-utils.js";
+
+it.skipIf(process.platform === "win32")(
+  "S3 queries only the target Git and invalidates pending approvals when hooks or config change",
+  async () => {
+    const pipe = await PipeFixture.create();
+    try {
+      const client = await pipe.connect();
+      const requests = vi.spyOn(client, "request");
+      const store = createPermissionState({ bus: createBus() });
+      const local = join(pipe.root, "local"),
+        remote = join(pipe.root, "device");
+      for (const path of [local, remote])
+        execFileSync("/usr/bin/git", ["init", "-q", path]);
+      const caps = remoteExecution(client, {
+        fsId: "device",
+        root: remote,
+        // A separate read-only fixture for system program metadata. The Git cwd stays in the temporary repo.
+        rootFor: (file) => (file === "/usr/bin/git" ? "/usr/bin" : remote),
+      });
+      const device = createTestEnvironment({ ...caps, workdir: remote });
+      const host = createTestEnvironment({ workdir: local });
+      type Policy = (
+        level: "default" | "auto-review" | "full-access",
+      ) => ReturnType<typeof decideTool>;
+      const probe = async (
+        command: string,
+        environment = device,
+      ): Promise<{
+        shell: Awaited<ReturnType<typeof preflightSandboxShellAnalysis>>;
+        facts: Awaited<ReturnType<typeof inspectBoundary>>;
+        policy: Policy;
+      }> => {
+        const { workdir, process, fs } = environment;
+        const shellAnalysis = await analyzeShellCommand(
+          command,
+          "bash",
+          workdir,
+        );
+        const shell = await preflightSandboxShellAnalysis({
+          files: fs,
+          workdir,
+          shellAnalysis,
+          executable: process.executable,
+          readGit: process.readGit,
+          env: { PATH: "/usr/bin:/bin" },
+        });
+        const facts = await inspectBoundary(environment, [], shell);
+        const policy: Policy = (level) =>
+          decideTool(store, admit(store, "s", level), {
+            sessionId: "s",
+            messageId: "m",
+            callId: "c",
+            toolName: "bash",
+            params: { command },
+            environment,
+            shellAnalysis,
+            facts,
+          });
+        return { shell, facts, policy };
+      };
+      const config = join(remote, ".git", "config");
+      const base = await readFile(config, "utf8");
+      const included = join(remote, ".git", "settings");
+      const marker = join(remote, "started");
+      const helper = join(remote, "helper");
+      await writeFile(helper, "#!/bin/sh\n: > " + marker + "\n", {
+        mode: 0o755,
+      });
+      await writeFile(config, base + "\n[include]\npath = settings\n");
+      await writeFile(included, "");
+      expect(await device.process.searchPath?.()).toBeTruthy();
+      const clean = await probe("git status");
+      for (const cmd of [
+        "git status",
+        "git diff",
+        "git add note",
+        "git commit -m ok",
+      ]) {
+        const { policy } = await probe(cmd);
+        for (const level of ["default", "auto-review", "full-access"] as const)
+          expect(policy(level).decision, cmd).toEqual({ type: "allow" });
+      }
+      await writeFile(included, "[core]\nfsmonitor = " + helper + "\n");
+      expect(
+        (await probe("git status", host)).policy("default").decision.type,
+      ).toBe("allow");
+      const external = await probe("git status");
+      expect(
+        (await recheckBoundary(device, clean.facts, external.shell)).valid,
+      ).toBe(false);
+      for (const settings of [
+        "[core]\nfsmonitor = " + helper,
+        "[diff]\nexternal = " + helper,
+        "[broken",
+      ]) {
+        await writeFile(included, settings);
+        const { policy } = await probe(
+          settings.startsWith("[diff") ? "git diff" : "git status",
+        );
+        for (const level of ["default", "auto-review"] as const)
+          expect(policy(level).decision).toMatchObject({
+            type: "ask",
+            rememberable: false,
+          });
+        expect(policy("full-access").decision.type).toBe("allow");
+      }
+      await writeFile(included, "[core]\nhooksPath = .checks\n");
+      const dir = join(remote, ".checks");
+      await mkdir(dir);
+      const hook = join(dir, "pre-commit");
+      await writeFile(hook, "#!/bin/sh\n: > " + marker + "\n", { mode: 0o755 });
+      const first = await probe("git commit -m ok");
+      for (const level of ["default", "auto-review"] as const) {
+        expect(first.policy(level).decision.type).toBe("ask");
+        expect(first.policy(level).summary).toContain(hook);
+        expect(first.policy(level).grantKey).toBeTruthy();
+      }
+      expect(first.policy("full-access").decision.type).toBe("allow");
+      await writeFile(hook, "# updated");
+      const second = await probe("git commit -m ok");
+      expect(
+        (await recheckBoundary(device, first.facts, second.shell)).valid,
+      ).toBe(false);
+      expect(second.policy("default").grantKey).toEqual(
+        first.policy("default").grantKey,
+      );
+      await writeFile(included, "[core]\nhooksPath = .other\n");
+      expect(
+        (await probe("git commit -m ok")).policy("default").grantKey,
+      ).not.toEqual(first.policy("default").grantKey);
+      const exec = requests.mock.calls.filter(([op]) => op === "exec");
+      expect(exec.length).toBeGreaterThan(5);
+      for (const [, input] of exec) {
+        expect(input.cwd).toBe(remote);
+        expect(["/usr/bin/git", "/usr/bin/printenv", "/bin/test"]).toContain(
+          input.file,
+        );
+        if (input.file === "/usr/bin/git")
+          expect(input.args).toEqual(expect.arrayContaining(["--no-pager"]));
+        for (const subcommand of ["commit", "diff", "add", "status"])
+          expect(input.args).not.toContain(subcommand);
+      }
+      await expect(stat(marker)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await pipe.close();
+    }
+  },
+  30000,
+);

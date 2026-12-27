@@ -251,6 +251,8 @@ export interface ProcessHandle {
 export interface WorkspaceProcess {
   /** Undefined for a host-selected shell, null when the target has no shell. */
   readonly shellPath?: string | null;
+  readonly executable?: (path: string) => Promise<boolean>;
+  readonly searchPath?: () => Promise<string | undefined>;
   readonly readGit?: import("../sandbox/git.js").GitReader;
   spawn(input: PreparedCommand): ProcessHandle;
 }

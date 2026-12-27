@@ -169,6 +169,8 @@ export function createBashTool(options: BashToolOptions = {}): Tool {
       return preflightSandboxShellAnalysis({
         shellPath,
         requestedCwd,
+        executable: environment?.process.executable,
+        searchPath: environment?.process.searchPath,
         readGit: (environment ?? localExecution).process.readGit,
         env: environment?.commandEnv
           ? Object.fromEntries(

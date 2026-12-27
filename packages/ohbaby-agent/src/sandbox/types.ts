@@ -55,6 +55,7 @@ export interface ShellOperationFact {
 }
 export interface ShellProgram {
   readonly index: number;
+  readonly candidate: string;
   readonly path: string;
   readonly version: import("../execution/types.js").FileVersion;
   /** Only the search path is relevant, never credentials or the full environment. */
@@ -95,6 +96,7 @@ export interface SandboxPreflightInput {
 export interface SandboxShellAnalysisPreflightInput {
   readonly shellPath?: string;
   readonly requestedCwd?: string;
+  readonly executable?: (path: string) => Promise<boolean>;
   readonly searchPath?: () => Promise<string | undefined>;
   readonly explicitRoots?: boolean;
   readonly readGit?: import("./git.js").GitReader;

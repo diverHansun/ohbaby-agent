@@ -1,9 +1,15 @@
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import type { ShellCommandAnalysis } from "../shell/analysis/types.js";
-import { normalizeGitArgs, safeGitMetadata } from "../shell/git-args.js";
+import { externalConfig, systemGit } from "../execution/git-metadata.js";
+import {
+  gitMetadataEnvironment,
+  normalizeGitArgs,
+  safeGitMetadata,
+} from "../shell/git-args.js";
 import { pathFor, type PathQueries } from "../utils/path-canonicalize.js";
 export interface GitQuery {
+  readonly program: string;
   readonly cwd: string;
   readonly globals: readonly string[];
   readonly env: Readonly<Record<string, string>>;
@@ -13,6 +19,7 @@ export type GitReader = (input: GitQuery) => Promise<readonly string[]>;
 export interface GitTarget {
   readonly repository?: string;
   readonly operation: string;
+  readonly hooks?: readonly string[];
   readonly configured: boolean;
   readonly urls: readonly string[];
   readonly localPaths: readonly string[];
@@ -141,26 +148,64 @@ export function redactGit(value: string): string {
     },
   );
 }
+const hookNames: Readonly<Record<string, readonly string[]>> = {
+  status: ["post-index-change"],
+  add: ["post-index-change"],
+  commit: [
+    "pre-commit",
+    "prepare-commit-msg",
+    "commit-msg",
+    "post-commit",
+    "post-index-change",
+    "reference-transaction",
+    "pre-auto-gc",
+  ],
+  push: ["pre-push", "reference-transaction"],
+};
 /** Never run a user subcommand for discovery. Only the target backend can answer. */
 export async function inspectGit(
   command: ShellCommandAnalysis,
   cwd: string,
-  files: Pick<PathQueries, "targetPath" | "paths">,
+  files: Pick<PathQueries, "targetPath" | "paths" | "stat">,
   read?: GitReader,
   env: Record<string, string> = {},
+  program?: string,
 ): Promise<GitTarget> {
   const raw = command.tokens.slice(1);
   const normalized = normalizeGitArgs(raw);
   const [operation = "", ...args] = normalized;
   const globals = raw.slice(0, raw.length - normalized.length);
   const overrides = { ...env, ...command.gitEnvironment };
-  const query = (...args: string[]): Promise<readonly string[]> =>
-    read ? read({ cwd, globals, args, env: overrides }) : Promise.resolve([]);
   let complete =
-    !!read &&
+    !!program &&
+    systemGit(program) &&
     safeGitMetadata(globals, overrides) &&
     !command.hasDynamic &&
     command.cwd !== undefined;
+  if (operation === "--version" && !args.length && !globals.length)
+    return {
+      operation,
+      configured: false,
+      urls: [],
+      localPaths: [],
+      refs: [],
+      fingerprint: "version",
+      complete,
+    };
+  complete &&= !!read;
+  let failed = false;
+  const query = async (...args: string[]): Promise<readonly string[]> => {
+    if (!program || !read || failed) return [];
+    try {
+      return await read({ cwd, program, globals, args, env: overrides });
+    } catch {
+      failed = true;
+      return [];
+    }
+  };
+  const hooks: string[] = [];
+  let settings: readonly string[] = [];
+  let hookDir: string | undefined;
   let repository: string | undefined;
   let configured = false;
   let urls: readonly string[] = [];
@@ -168,8 +213,67 @@ export async function inspectGit(
   const localPaths: string[] = [];
   if (complete) {
     const [root] = await query("rev-parse", "--show-toplevel");
-    if (root) repository = await files.targetPath(root);
+    if (root && pathFor(files.paths).isAbsolute(root))
+      repository = await files.targetPath(root);
     else complete = false;
+    if (repository) {
+      const pattern = externalConfig(operation);
+      if (pattern)
+        settings = await query("config", "-z", "--get-regexp", pattern);
+      for (const setting of settings) {
+        const [name, value, ...extra] = setting.split("\n");
+        if (extra.length || typeof value !== "string") {
+          complete = false;
+          continue;
+        }
+        if (name === "core.hookspath") continue;
+        if (
+          [
+            "core.fsmonitor",
+            "commit.gpgsign",
+            "status.submodulesummary",
+            "log.showsignature",
+          ].includes(name) &&
+          /^(?:false|off|no|0)$/iu.test(value)
+        )
+          continue;
+        // A configured helper can itself be a shell command. Never execute
+        // it during discovery or infer its entry point from its first word.
+        complete = false;
+      }
+      const names = Object.hasOwn(hookNames, operation)
+        ? hookNames[operation]
+        : [];
+      if (names.length) {
+        [hookDir] = await query(
+          "rev-parse",
+          "--path-format=absolute",
+          "--git-path",
+          "hooks",
+        );
+        const p = pathFor(files.paths);
+        if (!hookDir || !p.isAbsolute(hookDir)) complete = false;
+        else if (hookDir !== "/dev/null") {
+          for (const name of names) {
+            const file = p.join(hookDir, name);
+            try {
+              const stat = await files.stat(file);
+              if (stat.isDirectory()) complete = false;
+              else hooks.push(file);
+            } catch (error) {
+              if (
+                !(
+                  error instanceof Error &&
+                  "code" in error &&
+                  error.code === "ENOENT"
+                )
+              )
+                complete = false;
+            }
+          }
+        }
+      }
+    }
   }
   if (command.incompleteGit) complete = false;
   if (operation === "push") {
@@ -262,11 +366,24 @@ export async function inspectGit(
         );
     }
   }
+  complete &&= !failed;
+  const selectors = [...gitMetadataEnvironment].map((k) => overrides[k]);
   const fingerprint = createHash("sha256")
-    .update(JSON.stringify([raw, overrides, repository, urls, refs]))
+    .update(
+      JSON.stringify([
+        raw,
+        selectors,
+        repository,
+        urls,
+        refs,
+        settings,
+        hookDir,
+      ]),
+    )
     .digest("hex");
   return {
     operation,
+    hooks,
     repository,
     configured,
     urls: urls.map((url) => redactWord(url)),

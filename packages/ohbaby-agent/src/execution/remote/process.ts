@@ -1,3 +1,9 @@
+import {
+  gitMetadataCommand,
+  gitMetadataResult,
+  metadataLimit,
+  metadataTimeout,
+} from "../git-metadata.js";
 import type { RemoteBinding } from "./environment.js";
 import type {
   PreparedCommand,
@@ -25,6 +31,43 @@ export function remoteProcess(
 ): WorkspaceProcess {
   return {
     shellPath: client.info.shellPath,
+    executable: async (path): Promise<boolean> => {
+      const result = await readMetadata(client, binding, {
+        cwd: binding.root,
+        file: "/bin/test",
+        args: ["-x", path],
+        env: {},
+      });
+      return result.code === 0 && !result.stdout && !result.stderr;
+    },
+    searchPath: async (): Promise<string | undefined> => {
+      try {
+        const { code, stdout, stderr } = await readMetadata(client, binding, {
+          cwd: binding.root,
+          file: "/usr/bin/printenv",
+          args: ["PATH"],
+          env: {},
+        });
+        if (code === 0 && !stderr && /^[^\r\n\0\uFFFD]+\n$/u.test(stdout))
+          return stdout.slice(0, -1);
+      } catch {
+        /* Unknown program resolution is never reusable. */
+      }
+      return undefined;
+    },
+    readGit: async (query): Promise<readonly string[]> => {
+      const result = await readMetadata(
+        client,
+        binding,
+        gitMetadataCommand(query),
+      );
+      return gitMetadataResult(
+        query,
+        result.code,
+        result.stdout,
+        result.stderr,
+      );
+    },
     spawn: (input) => spawn(client, binding, input),
   };
 }
@@ -224,4 +267,61 @@ function spawn(
     stop,
     probeTree: () => (cleanup?.status === "confirmed" ? "stopped" : "unknown"),
   };
+}
+
+// Only fixed metadata operations use this private entry. The normal shell
+// process, approval and launch path is unchanged.
+async function readMetadata(
+  client: Client,
+  binding: Binding,
+  command: PreparedCommand,
+): Promise<{ code: number; stdout: string; stderr: string }> {
+  const child = spawn(client, binding, command);
+  return new Promise((resolve, reject) => {
+    const out: Buffer[] = [],
+      err: Buffer[] = [];
+    let remaining = metadataLimit;
+    const timer = setTimeout(fail, metadataTimeout);
+    function fail(): void {
+      clearTimeout(timer);
+      void child.stop();
+      reject(new Error("Remote metadata query failed"));
+    }
+    function collect(list: Buffer[], chunk: Uint8Array): void {
+      remaining -= chunk.length;
+      if (remaining < 0) fail();
+      else list.push(Buffer.from(chunk));
+    }
+    child.observe({
+      stdout: (chunk) => {
+        collect(out, chunk);
+      },
+      stderr: (chunk) => {
+        collect(err, chunk);
+      },
+      exit: () => {
+        /* Wait for the final cleanup receipt. */
+      },
+      error: fail,
+      close: (code, signal, info) => {
+        clearTimeout(timer);
+        if (
+          code === null ||
+          signal ||
+          info?.cleanup !== "confirmed" ||
+          !info.outputComplete ||
+          info.terminatedChildren ||
+          info.outcomeUnknown
+        ) {
+          fail();
+          return;
+        }
+        resolve({
+          code,
+          stdout: Buffer.concat(out).toString("utf8"),
+          stderr: Buffer.concat(err).toString("utf8"),
+        });
+      },
+    });
+  });
 }

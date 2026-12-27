@@ -207,6 +207,35 @@ export interface PolicyResult {
   commitGrant?: () => void;
   covers(review: import("../sandbox/facts.js").BoundaryReview): boolean;
 }
+function ordinaryGit(op: string, args: readonly string[]): boolean {
+  const options = (pattern: RegExp): boolean =>
+    args.every((a) => !a.startsWith("-") || a === "--" || pattern.test(a));
+  switch (op) {
+    case "status":
+      return options(/^(?:-[sb]+|--(?:short|branch|porcelain(?:=v[12])?))$/u);
+    case "diff":
+    case "log":
+      return (
+        options(
+          /^(?:-[pbcmu]|-\d+|--(?:stat|name-only|name-status|oneline|source|cached|staged|no-color|no-ext-diff|no-textconv|patch))$/u,
+        ) && !args.some((a) => a.includes(":"))
+      );
+    case "show":
+      return args.length === 1 && /^[\w./-]+:[^:]+$/u.test(args[0]);
+    case "ls-files":
+      return options(
+        /^(?:-[mco]+|--(?:cached|modified|others|exclude-standard))$/u,
+      );
+    case "branch":
+      return !args.length;
+    case "add":
+      return options(/^(?:-A|--all|-u|--update)$/u);
+    case "commit":
+      return args.length === 2 && ["-m", "--message"].includes(args[0]);
+    default:
+      return false;
+  }
+}
 function commandPolicy(
   input: PolicyInput,
   automatic: boolean,
@@ -284,27 +313,29 @@ function commandPolicy(
     if (root === "git") {
       const git = facts.git.at(gitIndex++);
       const [op, ...args] = normalizeGitArgs(tokens.slice(1));
+      if (!git?.complete || !program)
+        return ask("Unverified Git program or configuration", {
+          rememberable: false,
+        });
+      if (op === "--version" && !args.length) continue;
       if (
-        !git?.complete ||
         !git.repository ||
-        !coveringRoots(environment, git.repository, "execute").some(
-          (r) => r.kind === "workspace",
-        )
+        (["add", "commit", "push"].includes(op) &&
+          !coveringRoots(environment, git.repository, "execute").some(
+            (r) => r.kind === "workspace",
+          ))
       )
         return ask("Unverified repository or target", { rememberable: false });
       if (op === "push") {
         if (!automatic || !git.configured || !git.refs.length)
           return ask("Confirm Git push", { rememberable: false });
-      } else if (
-        !["add", "commit", "status", "diff", "log", "show", "branch"].includes(
-          op,
-        ) ||
-        args.some((a) =>
-          /^--(?:amend|fixup|squash|delete|force)|^-[dD]$/u.test(a),
-        ) ||
-        (op === "branch" && args.length)
-      )
+      } else if (!ordinaryGit(op, args))
         return ask("Confirm Git operation", { rememberable: false });
+      if (git.hooks?.length) {
+        if (!git.hooks.every(entry))
+          return ask("Unverified Git hook", { rememberable: false });
+        needsApproval = true;
+      }
       continue;
     }
     if (executedScript) {

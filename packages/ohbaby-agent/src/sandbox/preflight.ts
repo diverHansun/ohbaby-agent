@@ -159,10 +159,19 @@ export async function preflightSandboxShellAnalysis(
     ) {
       if (search === undefined && !token.includes("/") && needsProgram)
         search = await input.searchPath?.();
-      const program = await resolveProgram(files, index, token, cwd, search);
+      const program = await resolveProgram(
+        files,
+        index,
+        token,
+        cwd,
+        search,
+        input.executable,
+      );
       if (program) {
         programs.push(program);
-        if (classifyResources(resources, program.path, program.path).length)
+        if (
+          classifyResources(resources, program.candidate, program.path).length
+        )
           reasons.add("Sensitive executable path.");
       } else if (needsProgram)
         reasons.add("Program identity could not be confirmed.");
@@ -181,12 +190,22 @@ export async function preflightSandboxShellAnalysis(
     )
       reasons.add("Search or recursive scope may include sensitive files.");
     if (command.root === "git") {
+      const program = programs.find((p) => p.index === index);
+      // A project shim must not be executed even for discovery. An inline
+      // wrapper or assignment can change lookup before Git receives argv.
+      const trusted =
+        program &&
+        /^\/(?:bin|usr\/bin|usr\/local\/bin|opt\/homebrew\/bin)\/git$/u.test(
+          program.candidate,
+        ) &&
+        !/(?:^|\s)(?:PATH=|env\s|sudo\s)/u.test(command.source);
       const target = await inspectGit(
         command,
         cwd ?? input.workdir,
         files,
         input.readGit,
         input.env,
+        trusted ? program.path : undefined,
       );
       git.push(target);
       const args = command.tokens.slice(1);
@@ -222,10 +241,37 @@ export async function preflightSandboxShellAnalysis(
           cwd: gitCwd,
           possibleRevision: true,
         });
+      for (const original of target.hooks ?? [])
+        facts.push({ original, operation: "execute" });
+      const readOnly = [
+        "status",
+        "log",
+        "diff",
+        "branch",
+        "show",
+        "ls-files",
+      ].includes(target.operation);
+      if (target.operation === "show") {
+        const spec = normalizeGitArgs(args)[1];
+        const match = spec && /^([\w./-]+):([^:]+)$/u.exec(spec);
+        if (
+          !match ||
+          !target.repository ||
+          match[2].startsWith("/") ||
+          /^\.{1,2}\//u.test(match[2])
+        )
+          reasons.add("Git object path cannot be verified.");
+        else
+          facts.push({
+            original: match[2],
+            cwd: target.repository,
+            operation: "read",
+          });
+      }
       if (target.repository)
         facts.push({
           original: target.repository,
-          operation: command.danger === "readonly" ? "read" : "write",
+          operation: readOnly ? "read" : "write",
         });
       for (const key of [
         "GIT_DIR",
@@ -237,7 +283,7 @@ export async function preflightSandboxShellAnalysis(
         if (original)
           facts.push({
             original,
-            operation: command.danger === "readonly" ? "read" : "write",
+            operation: readOnly ? "read" : "write",
             cwd: gitCwd,
           });
       }

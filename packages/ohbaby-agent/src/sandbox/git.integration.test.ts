@@ -20,11 +20,17 @@ import {
 const workdir = process.cwd();
 const readGit: GitReader = ({ args }) =>
   Promise.resolve(
-    args[0] === "rev-parse"
-      ? [workdir]
-      : args[0] === "remote"
-        ? ["https://example.test/repo"]
-        : ["main"],
+    args[1] === "-z"
+      ? []
+      : args[0] === "rev-parse"
+        ? [
+            args[1] === "--show-toplevel"
+              ? workdir
+              : path.join(workdir, "empty-hooks-fixture"),
+          ]
+        : args[0] === "remote"
+          ? ["https://example.test/repo"]
+          : ["main"],
   );
 const inspect = (
   command: string,
@@ -379,24 +385,74 @@ it("never replays unsafe environment or configuration during discovery", async (
     vi.stubEnv("GIT_TRACE", trace);
     vi.stubEnv("GIT_TRACE2_EVENT", trace);
     const query = {
+      program: "/usr/bin/git",
       cwd: workdir,
       args: ["rev-parse", "--show-toplevel"],
       globals: [],
       env: {},
     };
     expect(await readLocalGit(query)).toHaveLength(1);
-    expect(
-      await readLocalGit({
+    await expect(
+      readLocalGit({
         ...query,
         globals: ["-c", "trace2.eventTarget=" + trace],
       }),
-    ).toEqual([]);
-    expect(await readLocalGit({ ...query, env: { GIT_TRACE: trace } })).toEqual(
-      [],
+    ).rejects.toThrow("Unsupported Git metadata");
+    await expect(
+      readLocalGit({ ...query, env: { GIT_TRACE: trace } }),
+    ).rejects.toThrow("Unsupported Git metadata");
+    await expect(readLocalGit({ ...query, args: ["status"] })).rejects.toThrow(
+      "Unsupported Git metadata",
     );
     expect(await fs.readdir(root)).toEqual([]);
   } finally {
     vi.unstubAllEnvs();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  "git show HEAD:.env",
+  "git show unknown",
+  "git diff --ext-diff",
+  "git log --show-signature",
+  "git commit",
+  "git add --interactive",
+])("requires one-time approval for %s", async (command) => {
+  const { decision, facts } = await gitPolicy(command);
+  expect(decision).toMatchObject({ type: "ask", rememberable: false });
+  if (command.endsWith(":.env"))
+    expect(
+      facts.operations.find((o) => o.original === ".env")?.sensitive,
+    ).not.toHaveLength(0);
+});
+it("only queries the trusted Git program and treats metadata errors as unknown", async () => {
+  const git = vi.fn(readGit);
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "git-program-"));
+  try {
+    await fs.writeFile(path.join(root, "git"), "# fake", { mode: 0o755 });
+    const result = await preflightSandboxCommand({
+      command: "git status",
+      shellKind: "bash",
+      workdir: root,
+      env: { PATH: root },
+      readGit: git,
+    });
+    expect(git).not.toHaveBeenCalled();
+    expect(result.completeness).toBe("incomplete");
+    expect(
+      (
+        await gitPolicy("git status", async (input) => {
+          if (input.args[0] === "config") throw new Error("failed");
+          return readGit(input);
+        })
+      ).decision,
+    ).toMatchObject({ type: "ask", rememberable: false });
+    expect((await gitPolicy("/usr/bin/git --version", git)).decision).toEqual({
+      type: "allow",
+    });
+    expect(git).not.toHaveBeenCalled();
+  } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
 });
