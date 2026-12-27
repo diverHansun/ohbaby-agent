@@ -1,4 +1,8 @@
-import { withFileAccess, fileDisplayPath } from "./utils/file-access.js";
+import {
+  withFileAccess,
+  fileDisplayPath,
+  readTarget,
+} from "./utils/file-access.js";
 import type {
   Tool,
   ToolExecutionResult,
@@ -22,7 +26,6 @@ import {
   FILE_PATH_SCHEMA,
   getDryRunParam,
   resolveExistingFileIfPresent,
-  resolveWritablePreview,
   resolveWritableFile,
   withUtf8Bom,
   writeWithFileHistory,
@@ -70,7 +73,7 @@ export function createWriteTool(versions = new FileVersions()): Tool {
         try {
           if (directoriesCreated) await environment.approvedWrite?.check();
           const resolvedPath = dryRun
-            ? await resolveWritablePreview(environment, inputPath)
+            ? await readTarget(environment, inputPath)
             : await resolveWritableFile(environment, inputPath);
           return await withFileLock(
             resolvedPath,
@@ -81,22 +84,29 @@ export function createWriteTool(versions = new FileVersions()): Tool {
                 inputPath,
               );
               const existed = lockedExistingPath !== undefined;
-              if (!existed && versions.observed(context, resolvedPath)) {
+              if (
+                !dryRun &&
+                !existed &&
+                versions.observed(context, resolvedPath)
+              ) {
                 versions.remember(context, resolvedPath, undefined);
                 throw new Error(
                   `File has been removed since it was observed: ${inputPath}. Retry only if you intend to recreate it.`,
                 );
               }
+              if (dryRun && environment.approvedRead && !existed)
+                throw new Error("Preview target changed.");
               const existing = existed
                 ? await environment.fs.readWriteTarget({
                     filePath: lockedExistingPath,
+                    noFollow: true,
+                    expectedDeviceInode: environment.approvedRead?.identity,
                     previewBudget:
                       DIFF_INPUT_MAX_BYTES - Buffer.byteLength(content),
                     signal: context.signal,
                   })
                 : undefined;
               if (
-                !dryRun &&
                 lockedExistingPath !== undefined &&
                 lockedExistingPath !== resolvedPath
               )
@@ -197,6 +207,7 @@ export function createWriteTool(versions = new FileVersions()): Tool {
             {
               signal: context.signal,
               lease: context.resourceLease,
+              readOnly: dryRun,
               resourcePath: resourcePathFor(environment),
             },
           );
@@ -220,6 +231,6 @@ export function createWriteTool(versions = new FileVersions()): Tool {
       },
     },
     "write",
-    { fileOpKind: "modified" },
+    { fileOpKind: "modified", preview: true },
   );
 }

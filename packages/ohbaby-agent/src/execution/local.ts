@@ -58,7 +58,7 @@ export const localFiles: WorkspaceFiles = {
       input,
     ),
   readWriteTarget: (input) =>
-    readWriteTarget(input.filePath, input.previewBudget, input.signal),
+    readWriteTarget(input.filePath, input.previewBudget, input.signal, input),
   writeAtomic: (input) =>
     writeTextFileAtomic(
       input.filePath,

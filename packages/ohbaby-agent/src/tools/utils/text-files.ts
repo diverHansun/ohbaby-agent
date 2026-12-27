@@ -234,12 +234,15 @@ export async function readTextFileContent(
   filePath: string,
   inputPath = filePath,
   signal?: AbortSignal,
+  expectedDeviceInode?: FileOpenOptions["expectedDeviceInode"],
 ): Promise<TextFileContent> {
   const { version } = await files.stat(filePath);
   const bytes = await files.readBounded({
     filePath,
     limit: EDIT_MAX_BYTES,
     label: "Edit original",
+    noFollow: true,
+    expectedDeviceInode,
     signal,
     expected: version,
   });
@@ -468,13 +471,14 @@ export async function readWriteTarget(
   filePath: string,
   previewBudget: number,
   signal?: AbortSignal,
+  options?: FileOpenOptions,
 ): Promise<{
   bom: boolean;
   mtimeMs: number;
   version: FileVersion;
   previewText?: string;
 }> {
-  const { handle, stats } = await openRegularFile(filePath, signal);
+  const { handle, stats } = await openRegularFile(filePath, signal, options);
   try {
     const version = fileVersion(stats);
     const size = Number(stats.size);

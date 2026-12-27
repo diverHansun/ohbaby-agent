@@ -1,4 +1,5 @@
 import type { FileAccessKind } from "../../sandbox/authorized-files.js";
+import { isLinuxSystemPath } from "../../execution/snapshot.js";
 import { requireEnvironment } from "./context.js";
 import { resolveWritablePreview } from "./text-files.js";
 import type { ToolAdmission } from "../../core/tool-scheduler/tool-admission.js";
@@ -24,7 +25,7 @@ export function fileDisplayPath(
 function isMissing(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
-async function readTarget(
+export async function readTarget(
   environment: ToolExecutionEnvironment,
   value: string,
 ): Promise<string> {
@@ -41,13 +42,20 @@ async function readTarget(
   }
 }
 
+export function isFilePreview(
+  admission: Pick<ToolAdmission, "preview"> | undefined,
+  params: Record<string, unknown>,
+): boolean {
+  return admission?.preview === true && params.dry_run === true;
+}
+
 export type FileReadOptions = Pick<ToolAdmission, "toolResultsReadOnly">;
 
 export function withFileAccess(
   tool: Tool,
   kind: FileAccessKind,
   options: FileReadOptions &
-    Pick<ToolAdmission, "cleanupOwner" | "fileOpKind"> = {},
+    Pick<ToolAdmission, "cleanupOwner" | "fileOpKind" | "preview"> = {},
 ): Tool {
   const param = kind === "read" || kind === "write" ? "file_path" : "path";
   function input(params: Record<string, unknown>): string {
@@ -55,12 +63,17 @@ export function withFileAccess(
       ? "."
       : getStringParam(params, param);
   }
-  function resource(target: string, tree: boolean): ResourceAccess {
+  function resource(
+    target: string,
+    tree: boolean,
+    params: Record<string, unknown>,
+  ): ResourceAccess {
     return {
       kind: "file",
       path: target,
       scope: tree ? "tree" : "file",
-      mode: kind === "write" ? "write" : "read",
+      mode:
+        kind === "write" && !isFilePreview(options, params) ? "write" : "read",
     };
   }
   return withToolAdmission(tool, {
@@ -84,6 +97,7 @@ export function withFileAccess(
               .split(pathFor(environment.fs.paths).sep)
               .join("/"),
             kind === "tree" || kind === "search",
+            params,
           ),
           fsId: environment.fs.id,
         },
@@ -92,9 +106,20 @@ export function withFileAccess(
     async resolve(params, context: ToolExecutionContext) {
       const environment = requireEnvironment(context);
       const target =
-        kind === "write"
+        kind === "write" && !isFilePreview(options, params)
           ? await resolveWritablePreview(environment, input(params))
           : await readTarget(environment, input(params));
+      if (
+        kind === "write" &&
+        isLinuxSystemPath(
+          environment.platform ??
+            (environment.fs.id === "local" ? process.platform : ""),
+          target,
+        )
+      )
+        throw new Error(
+          "Cannot modify or preview Linux system files. Snapshots have no stable version.",
+        );
       const tree =
         kind === "tree" ||
         (kind === "search" &&
@@ -106,7 +131,7 @@ export function withFileAccess(
             },
           )));
       return {
-        resources: [resource(target, tree)],
+        resources: [resource(target, tree, params)],
         params: {
           ...params,
           [displayPath]: fileDisplayPath(params, input(params)),

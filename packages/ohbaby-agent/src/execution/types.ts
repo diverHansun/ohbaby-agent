@@ -145,7 +145,7 @@ export interface BoundedRead extends FileOpenOptions {
   readonly signal?: AbortSignal;
   readonly expected?: FileVersion;
 }
-export interface TargetRead {
+export interface TargetRead extends FileOpenOptions {
   readonly filePath: string;
   readonly previewBudget: number;
   readonly signal?: AbortSignal;

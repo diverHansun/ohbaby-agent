@@ -1,3 +1,4 @@
+import { isFilePreview } from "../../tools/utils/file-access.js";
 import { ExecError } from "../../execution/remote/protocol.js";
 import {
   remoteFailure,
@@ -1425,6 +1426,12 @@ export function createToolScheduler(
             throw new AdmissionChangedError();
         },
       );
+      if (
+        isFilePreview(admission, params) &&
+        prepared.permissionContext.file &&
+        !(await reviewPreparedAccess(prepared, prepared.policy))
+      )
+        throw new Error("Preview target changed.");
       // A read can spend time decoding media or formatting a result after
       // the remote receipt. The original grant must still cover delivery.
       if (environment?.approvedRead) environment.assertCurrent?.();
@@ -1645,7 +1652,11 @@ export function createToolScheduler(
     const file = await inspectFileAccess(
       environment,
       value,
-      trusted?.fileAccess ?? (category === "write" ? "write" : "read"),
+      tool.source === "builtin" &&
+        tool === registry.get(tool.name) &&
+        isFilePreview(trusted, params)
+        ? "read"
+        : (trusted?.fileAccess ?? (category === "write" ? "write" : "read")),
       !!trusted?.toolResultsReadOnly &&
         !!field &&
         params[field] !== undefined &&
@@ -1802,9 +1813,12 @@ export function createToolScheduler(
               binding.acquire(
                 admission.prepareShell
                   ? "shell"
-                  : !!admission.fileAccess &&
-                      admission.fileAccess !== "write" &&
-                      request.params.verify_write === undefined,
+                  : isFilePreview(admission, request.params) ||
+                      (admission.fileAccess === "read" &&
+                        request.params.verify_write !== undefined)
+                    ? "inspect"
+                    : !!admission.fileAccess &&
+                      admission.fileAccess !== "write",
               ),
             controller.signal,
           );

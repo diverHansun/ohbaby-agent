@@ -280,6 +280,7 @@ it("A2 releases a late lease exactly once and lets a second device run during ac
   expect(leases).toBe(0);
 });
 it("A2 a later alias read waits for an earlier writer on the same device", async () => {
+  initDatabase({ dbPath: join(host, "host.db") });
   const notes = join(root, "notes");
   await mkdir(notes);
   await copyFile(join(root, "note.txt"), join(notes, "note.txt"));
@@ -304,8 +305,7 @@ it("A2 a later alias read waits for an earlier writer on the same device", async
       request("slow", "write", {
         workspace: "pi",
         file_path: "notes/note.txt",
-        content: "dry",
-        dry_run: true,
+        content: "actual",
       }),
       request("alias", "read", {
         workspace: "pi",
@@ -318,9 +318,9 @@ it("A2 a later alias read waits for an earlier writer on the same device", async
   resolve();
   const [a, b] = await batch;
   expect(a.status, a.error?.message).toBe("success");
-  expect(b.output, b.error?.message).toBe("1: pi");
+  expect(b.output, b.error?.message).toBe("1: actual");
 });
-it("S2 reads an ordinary sibling but leaves write previews restricted", async () => {
+it("S4 reads and previews an ordinary sibling without uploading", async () => {
   const { execute, manager } = createToolHost(host, { list: () => selected });
   const params = { workspace: "pi", file_path: join(host, "note.txt") };
   expect((await execute("outside", "read", params)).output).toBe("1: host");
@@ -335,8 +335,8 @@ it("S2 reads an ordinary sibling but leaves write previews restricted", async ()
         dry_run: true,
       })
     ).status,
-  ).toBe("error");
-  expect(calls).not.toContain("fs.read");
+  ).toBe("success");
+  expect(calls).toContain("fs.read");
   expect(calls).not.toContain("fs.writeAtomic");
 });
 
@@ -2223,6 +2223,14 @@ it("managed SSH tools and Files share only the owning session's scratch", async 
   ).toBe("1: pi");
   await expect(stat(scratch)).rejects.toMatchObject({ code: "ENOENT" });
   const file_path = join(scratch, "result.txt");
+  const preview = await execute("preview", "write", {
+    workspace: "pi",
+    file_path,
+    content: "hello",
+    dry_run: true,
+  });
+  expect(preview.status, preview.error?.message).toBe("success");
+  await expect(stat(scratch)).rejects.toMatchObject({ code: "ENOENT" });
   await trackCommitLock(
     join("sessions", "main", "scratch", "result.txt"),
     home,
@@ -2833,12 +2841,25 @@ it.skipIf(process.platform === "win32").each([false, true])(
         "not supported for bounded text reads",
       );
     }
+    for (const dry_run of [true, false]) {
+      for (const [tool, input] of [
+        ["write", { content: "no" }],
+        ["edit", { old_string: "old", new_string: "new" }],
+      ] as const) {
+        const result = await execute(tool + String(dry_run), tool, {
+          ...input,
+          dry_run,
+          file_path: join(root, "cpu"),
+        });
+        expect(result.status).toBe("error");
+      }
+    }
     const verify = await execute("verify", "read", {
       file_path: "/proc/device-tree/model",
       verify_write: "attempt",
     });
     expect(verify.status).toBe("error");
-    expect(verify.error?.message).toContain("EACCES");
+    expect(verify.error?.message).toContain("Snapshots have no stable version");
     expect(remember).not.toHaveBeenCalled();
     expect(review).not.toHaveBeenCalled();
     for (const file_path of [
@@ -3552,7 +3573,7 @@ it
       content: "no",
       dry_run: true,
     });
-    expect(preview.status).not.toBe("success");
+    expect(preview.status, preview.error?.message).toBe("success");
     expect(observed.mock.calls.some(([op]) => op === "fs.writeAtomic")).toBe(
       false,
     );

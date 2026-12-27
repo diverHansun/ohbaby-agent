@@ -130,10 +130,10 @@ export class TargetBinding {
   }
 
   async acquire(
-    mode: boolean | "shell" = false,
+    mode: boolean | "shell" | "inspect" = false,
   ): Promise<ToolExecutionEnvironment> {
     // Shell needs device metadata for planning, never a file-content grant.
-    const readOnly = mode === true;
+    const readOnly = mode === true || mode === "inspect";
     const {
       host,
       target,
@@ -195,7 +195,7 @@ export class TargetBinding {
                 }
               : undefined,
           rootFor,
-          ensureScratch,
+          ensureScratch: mode === "inspect" ? undefined : ensureScratch,
           check,
           revoked: AbortSignal.any([
             revoked,

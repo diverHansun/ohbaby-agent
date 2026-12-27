@@ -275,7 +275,6 @@ export function remoteFiles(
             );
         } else if (
           op !== "fs.read" ||
-          params.mode === "writeTarget" ||
           !params.noFollow ||
           !approvedFile(path, params.expectedDeviceInode as Fields | undefined)
         ) {
@@ -478,6 +477,10 @@ export function remoteFiles(
             offset,
             limit: 1024 * 1024,
             expected,
+            expectedDeviceInode:
+              access && access !== "metadata"
+                ? identity(access.identity, expected)
+                : undefined,
             noFollow: true,
           },
           1024 * 1024,
@@ -565,12 +568,19 @@ export function remoteFiles(
       filePath,
       previewBudget,
       signal,
+      noFollow,
+      expectedDeviceInode,
     }): Promise<WriteTarget> {
       // The new content alone may already exceed the combined diff budget.
       const budget = Math.max(0, previewBudget);
       const { version, bytes, bom, eof } = await read(
         filePath,
-        { mode: "writeTarget", previewBudget: budget },
+        {
+          mode: "writeTarget",
+          previewBudget: budget,
+          noFollow,
+          expectedDeviceInode: identity(expectedDeviceInode),
+        },
         budget,
         signal,
       );
