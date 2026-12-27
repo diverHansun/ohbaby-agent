@@ -2422,6 +2422,10 @@ it.skipIf(process.platform === "win32")(
       const run = (id: string): ReturnType<typeof h.execute> =>
         h.execute(id, "bash", { workspace: "host", command: "ls -l" });
       expect((await run("project")).status).toBe("rejected");
+      const alias = join(pipes.root, "alias");
+      await symlink(bin, alias);
+      vi.stubEnv("PATH", alias + ":/usr/bin:/bin");
+      expect((await run("alias")).status).toBe("rejected");
       expect(launch).not.toHaveBeenCalled();
       vi.stubEnv("PATH", "/usr/bin:/bin");
       await run("system");
@@ -2432,7 +2436,7 @@ it.skipIf(process.platform === "win32")(
         command: "free -h",
       });
       expect(launch).toHaveBeenCalledTimes(2);
-      expect(ask).toHaveBeenCalledOnce();
+      expect(ask).toHaveBeenCalledTimes(2);
     } finally {
       vi.unstubAllEnvs();
     }

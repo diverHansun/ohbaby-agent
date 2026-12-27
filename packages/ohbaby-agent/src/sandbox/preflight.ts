@@ -192,7 +192,11 @@ export async function preflightSandboxShellAnalysis(
       !command.hasDynamic &&
       (needsProgram ||
         knownOverride ||
-        (combined && !command.executedScript && !builtin(token)))
+        // A PATH directory outside the workspace may be a symlink into it.
+        (!builtin(token) &&
+          !command.executedScript &&
+          (combined ||
+            (command.danger === "readonly" && !token.includes("/")))))
     ) {
       const program = await resolveProgram(
         files,
