@@ -2,8 +2,9 @@
 import { act, type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
 import type { UiMessage, UiMessagePart, UiRun, UiToolCall } from "ohbaby-sdk";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ConversationPresentation } from "./ConversationPresentation.js";
+import { SshAccess } from "../ssh/SshAccessPrompt.js";
 import { ConversationStream } from "./ConversationStream.js";
 
 (
@@ -107,26 +108,29 @@ function show(
   presentation: ComponentProps<
     typeof ConversationPresentation.Provider
   >["value"] = {},
+  access?: ComponentProps<typeof SshAccess.Provider>["value"],
 ): void {
   act(() => {
     root.render(
-      <ConversationPresentation.Provider value={presentation}>
-        <ConversationStream
-          activeRun={running ? activeRun : undefined}
-          commandNotices={null}
-          historyHasMore={false}
-          historyStale={false}
-          historyState="ready"
-          isRunning={running}
-          messages={messages}
-          onLoadHistory={() => Promise.resolve(false)}
-          promptRows={[]}
-          prompts={[]}
-          reasoningByMessageId={{}}
-          sessionId="session"
-          {...extra}
-        />
-      </ConversationPresentation.Provider>,
+      <SshAccess.Provider value={access}>
+        <ConversationPresentation.Provider value={presentation}>
+          <ConversationStream
+            activeRun={running ? activeRun : undefined}
+            commandNotices={null}
+            historyHasMore={false}
+            historyStale={false}
+            historyState="ready"
+            isRunning={running}
+            messages={messages}
+            onLoadHistory={() => Promise.resolve(false)}
+            promptRows={[]}
+            prompts={[]}
+            reasoningByMessageId={{}}
+            sessionId="session"
+            {...extra}
+          />
+        </ConversationPresentation.Provider>
+      </SshAccess.Provider>,
     );
   });
 }
@@ -335,4 +339,76 @@ it("groups beside a delegation's own row in any transcript (T8, T15)", () => {
     (button) => button.textContent === "Open subagent",
   );
   expect(entry && shown(entry)).toBe(true);
+});
+
+it("keeps scan and display limits on folded lookups", () => {
+  const lookup = (id: string, scanComplete: boolean): UiMessagePart[] => [
+    tool(id, "grep")[0],
+    {
+      type: "tool-result",
+      result: {
+        callId: id,
+        output: "a",
+        details: {
+          kind: "search",
+          unit: "files",
+          scanComplete,
+          displayLimited: true,
+        },
+      },
+    },
+  ];
+  show([prompt, step("1", [...lookup("a", false), ...lookup("b", true)])]);
+  const [title] = titles();
+  expect(title.textContent).toContain("Partial scan");
+  expect(title.textContent.match(/Output truncated/gu)).toHaveLength(1);
+  click(title);
+  expect(title.textContent).not.toContain("Partial scan");
+  expect(container.querySelector(".ohb-tool-limits")?.textContent).toContain(
+    "Partial scan",
+  );
+});
+it("keeps a trusted SSH reason on the saved card once its action is gone", () => {
+  const result: UiMessagePart = {
+    type: "tool-result",
+    result: {
+      callId: "a",
+      output: "",
+      error: "Sign in for this read.",
+      hasErrorSummary: true,
+      sshCode: "PASSWORD_REQUIRED",
+    },
+  };
+  const messages = [
+    prompt,
+    step("1", [tool("a", "read", "failed")[0], result]),
+  ];
+  const access = {
+    label: "lab",
+    disconnected: false,
+    login: vi.fn(),
+    resume: vi.fn(),
+  };
+  show(messages, false, {}, {}, access);
+  expect(container.querySelector(".ohb-ssh-access")).not.toBeNull();
+  expect(container.querySelector(".ohb-tool-denied")).toBeNull();
+  show(messages, false, {}, {}, { ...access, answeredCall: "a" });
+  expect(container.querySelector(".ohb-ssh-access")).toBeNull();
+  expect(container.querySelector(".ohb-tool-denied")?.textContent).toBe(
+    result.result.error,
+  );
+  show(
+    [
+      ...messages,
+      step("next", [text("next")], { role: "user", runId: "next" }),
+    ],
+    false,
+    {},
+    {},
+    access,
+  );
+  expect(container.querySelector(".ohb-ssh-access")).toBeNull();
+  expect(container.querySelector(".ohb-tool-denied")?.textContent).toBe(
+    result.result.error,
+  );
 });

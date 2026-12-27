@@ -99,6 +99,7 @@ export interface ToolCardPlacement {
   readonly className?: string;
   readonly hidden?: boolean;
   readonly memberKey?: string;
+  readonly sshPromptCallId?: string;
   readonly onOpenChange?: (open: boolean) => void;
 }
 
@@ -194,6 +195,22 @@ export function OrphanToolResultCard(props: {
   );
 }
 
+export function toolLimits(
+  results: readonly (UiToolResult | undefined)[],
+  t: ReturnType<typeof useI18n>["t"],
+): string {
+  const details = results.map((r) => r?.details);
+  return [
+    details.some((d) => d?.kind === "search" && d.scanComplete === false) &&
+      t("conversation.partialScan"),
+    details.some((d) =>
+      d?.kind === "search" ? d.displayLimited : d?.kind === "read" && d.hasMore,
+    ) && t("conversation.outputTruncated"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 function ToolPanel(props: {
   readonly execution?: UiToolExecution;
   readonly duration?: string;
@@ -211,21 +228,12 @@ function ToolPanel(props: {
 }): ReactElement {
   const { t } = useI18n();
   const { result } = props;
-  const details = result?.details;
-  const limits = [
-    details?.kind === "search" &&
-      details.scanComplete === false &&
-      t("conversation.partialScan"),
-    ((details?.kind === "search" && details.displayLimited) ||
-      (details?.kind === "read" && details.hasMore)) &&
-      t("conversation.outputTruncated"),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const limits = toolLimits([result], t);
   const reason =
     props.execution?.review?.status === "denied"
       ? (props.execution.review.reason ?? t("conversation.denied"))
-      : result?.hasErrorSummary && !result.sshCode
+      : result?.hasErrorSummary &&
+          result.callId !== props.placement?.sshPromptCallId
         ? result.error?.split("\n", 1)[0]
         : undefined;
   const Icon = props.abnormal ? TriangleAlert : toolIcon(props.name);

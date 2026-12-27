@@ -434,6 +434,9 @@ export function decideTool(
               : "replace"
             : o.operation,
         redactGit(o.realpath),
+        ...(shellAnalysis && o.operation === "write"
+          ? [o.type === "missing" ? "(new)" : "(existing)"]
+          : []),
         ...(o.lexical !== o.realpath ? ["via", redactGit(o.lexical)] : []),
         ...(!shellAnalysis &&
         o.original !== o.realpath &&

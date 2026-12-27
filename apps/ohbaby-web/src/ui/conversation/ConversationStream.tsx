@@ -64,7 +64,11 @@ import {
 import { filterTodoToolMessages } from "./message-parts.js";
 import { MessageRow, type RowActivity } from "./MessageRow.js";
 import { ImageCards } from "../shared/ImageCards.js";
-import { latestSshFailure, SshAccessPrompt } from "../ssh/SshAccessPrompt.js";
+import {
+  latestSshFailure,
+  SshAccessPrompt,
+  useSshPromptAccess,
+} from "../ssh/SshAccessPrompt.js";
 import {
   isExpectedInterruption,
   projectRunProcesses,
@@ -343,6 +347,7 @@ export function ConversationStream(props: {
   const messages = props.messages;
   const visibleMessages = visibleConversationMessages(messages);
   const sshFailure = latestSshFailure(visibleMessages);
+  const sshAccess = useSshPromptAccess(sshFailure);
   const timelineItems = [
     ...visibleMessages.map((message, index) => ({
       createdAt: message.createdAt,
@@ -766,6 +771,7 @@ export function ConversationStream(props: {
         className: group ? " ohb-activity-member" : "",
         hidden: activityHidden(activity, isGroupOpen, key),
         memberKey: key,
+        sshPromptCallId: sshAccess ? sshFailure?.callId : undefined,
         onOpenChange: group
           ? undefined
           : (open): void => {

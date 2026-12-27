@@ -4,6 +4,7 @@ import type { UiMessage, UiToolResult } from "ohbaby-sdk";
 import {
   createContext,
   type ReactElement,
+  type ContextType,
   useCallback,
   useContext,
   useState,
@@ -71,6 +72,17 @@ export function latestSshFailure(
   return undefined;
 }
 
+export function useSshPromptAccess(
+  result?: UiToolResult,
+): ContextType<typeof SshAccess> {
+  const access = useContext(SshAccess);
+  if (!access || !result?.sshCode || access.answeredCall === result.callId)
+    return undefined;
+  return access.disconnected === (result.sshCode === "DISCONNECTED")
+    ? access
+    : undefined;
+}
+
 /**
  * What the user can do about a call that could not reach the device. It goes
  * by the chat's state now, and only opens the way: nothing runs again.
@@ -79,11 +91,9 @@ export function SshAccessPrompt(props: {
   readonly result: UiToolResult;
 }): ReactElement | null {
   const { t } = useI18n();
-  const access = useContext(SshAccess);
+  const access = useSshPromptAccess(props.result);
   const { callId, sshCode } = props.result;
   if (!access) return null;
-  if (access.disconnected !== (sshCode === "DISCONNECTED")) return null;
-  if (access.answeredCall === callId) return null;
   const Icon = access.disconnected ? Unplug : KeyRound;
   return (
     <div className="ohb-ssh-access" role="status">

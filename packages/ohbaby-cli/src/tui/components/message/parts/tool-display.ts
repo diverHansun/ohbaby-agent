@@ -14,6 +14,21 @@ export interface ToolDisplayLine {
   readonly dimColor?: boolean;
 }
 
+export function toolLimits(
+  results: readonly (UiToolResult | undefined)[],
+): string {
+  const details = results.map((r) => r?.details);
+  return [
+    details.some((d) => d?.kind === "search" && d.scanComplete === false) &&
+      "Partial scan",
+    details.some((d) =>
+      d?.kind === "search" ? d.displayLimited : d?.kind === "read" && d.hasMore,
+    ) && "Output truncated",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 /** Tool facts become display rows here; this boundary never reads or executes. */
 export function renderToolDisplay(
   call: UiToolCall,
@@ -84,23 +99,8 @@ export function renderToolDisplay(
     body("Dry run", theme.status.waiting);
   if (background && expanded && details.jobId)
     body(`Task ${details.jobId}`, undefined, true);
-  if (
-    details?.kind === "search" &&
-    (details.scanComplete === false || details.displayLimited === true)
-  ) {
-    body(
-      [
-        details.scanComplete === false ? "Partial scan" : "",
-        details.displayLimited === true ? "Output truncated" : "",
-      ]
-        .filter(Boolean)
-        .join(" · "),
-      undefined,
-      true,
-    );
-  }
-  if (details?.kind === "read" && details.hasMore === true)
-    body("Output truncated", undefined, true);
+  const limits = toolLimits([result]);
+  if (limits) body(limits, undefined, true);
   if (
     details?.kind === "bash" &&
     (details.status === "timed_out" || details.status === "cancelled") &&
@@ -120,11 +120,15 @@ export function renderToolDisplay(
     call.status === "completed" &&
     typeof call.input.content === "string"
   ) {
+    if (result.output) body(result.output, undefined, true);
     content = wrapAnsi(safeText(call.input.content), bodyWidth).map((text) => ({
       text,
     }));
     content = preview(content, 10, expanded, false);
   } else if (details?.kind === "mutation" && details.diff !== undefined) {
+    // Edit embeds the same diff in its receipt. Keep the rest, including warnings.
+    const receipt = result.output.replace("\n" + details.diff, "");
+    if (!details.dryRun && receipt) body(receipt, undefined, true);
     content = renderDiff(details.diff, bodyWidth, expanded, theme);
   } else if (
     !["read", "list", "glob", "grep", "web_search", "web_fetch"].includes(

@@ -150,3 +150,24 @@ function tool(
     ...(active ? {} : { result: { callId: id, output: "", execution } }),
   };
 }
+
+it("keeps both limits on grouped lookups without counting them as failures", () => {
+  const lookup = tool("grep");
+  const { text } = render([
+    tool("grep"),
+    {
+      ...lookup,
+      result: {
+        callId: lookup.call.id,
+        output: "",
+        details: {
+          kind: "search",
+          unit: "files",
+          scanComplete: false,
+          displayLimited: true,
+        },
+      },
+    },
+  ]);
+  expect(text).toBe("Searched 2 patterns · Partial scan · Output truncated");
+});

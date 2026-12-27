@@ -6,7 +6,7 @@ import {
   activityKinds,
   type ActivityGroup,
 } from "./activity-groups.js";
-import { toolIcon } from "./tool-card.js";
+import { toolIcon, toolLimits } from "./tool-card.js";
 
 /**
  * The one line a group of tool calls folds to: what is done, by kind. It never
@@ -21,6 +21,12 @@ export function ActivityGroupTitle(props: {
   const { t } = useI18n();
   const { group } = props;
   const failed = activityFailures(group);
+  const limits = props.open
+    ? ""
+    : toolLimits(
+        group.finished.map((tool) => tool.result),
+        t,
+      );
   // The icon goes with the words after it: the first kind of call.
   const Icon = toolIcon(group.finished[0].call?.name ?? "");
   return (
@@ -52,6 +58,9 @@ export function ActivityGroupTitle(props: {
               </span>
             </>
           )}
+          {limits ? (
+            <span className="ohb-activity-kind"> · {limits}</span>
+          ) : null}
         </span>
         <ChevronRight
           aria-hidden="true"

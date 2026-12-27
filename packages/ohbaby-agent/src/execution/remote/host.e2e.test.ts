@@ -3579,6 +3579,7 @@ it
     let count = 0;
     for (const command of [
       "cat note.txt | wc -l > ../x/count",
+      "cat note.txt | wc -l > ../x/plain",
       "cd ../x && pwd > report",
       "cat ../x/.env",
       "cat /proc/self/environ",
@@ -3596,6 +3597,13 @@ it
       );
       expect(ask.mock.calls.length + review.mock.calls.length).toBe(++count);
     }
+    const approvals = level === "default" ? ask.mock.calls : review.mock.calls;
+    expect(JSON.stringify(approvals[0])).toContain(
+      "write " + join(x, "count") + " (new)",
+    );
+    expect(JSON.stringify(approvals[1])).toContain(
+      "write " + join(x, "plain") + " (existing)",
+    );
     for (const [op, args] of observed.mock.calls) {
       if (op === "exec")
         expect(["/usr/bin/printenv", "/bin/test"]).toContain(args.file);
