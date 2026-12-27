@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { projectToolResultDetails } from "./tool-result-details.js";
+import {
+  projectSshCode,
+  projectToolResultDetails,
+} from "./tool-result-details.js";
+
+it.each(["PASSWORD_REQUIRED", "PASSWORD_REJECTED", "DISCONNECTED"])(
+  "only projects %s for scheduler-marked builtins",
+  (sshCode) => {
+    expect(projectSshCode({ sshCode })).toBeUndefined();
+    expect(projectSshCode({ sshCode, uiToolSource: "mcp" })).toBeUndefined();
+    expect(projectSshCode({ sshCode, uiToolSource: "builtin" })).toBe(sshCode);
+  },
+);
 
 describe("built-in tool details whitelist", () => {
   it("ignores legacy results, foreign sources and metadata kind claims", () => {

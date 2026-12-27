@@ -3,7 +3,8 @@ import type { UiToolResult, UiToolResultDetails } from "ohbaby-sdk";
 export function projectSshCode(
   metadata?: Record<string, unknown>,
 ): UiToolResult["sshCode"] {
-  const code = metadata?.sshCode;
+  if (metadata?.uiToolSource !== "builtin") return undefined;
+  const code = metadata.sshCode;
   return code === "DISCONNECTED" ||
     code === "PASSWORD_REQUIRED" ||
     code === "PASSWORD_REJECTED"
