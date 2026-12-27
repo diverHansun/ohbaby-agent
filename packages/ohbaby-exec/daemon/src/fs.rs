@@ -168,35 +168,31 @@ fn list(
         count += 1;
         Ok(())
     };
-    {
-        use crate::directory::FileType;
-        let (file, listing) = crate::directory::open(dir, expected)?;
-        crate::directory::entries(ctx, &file, listing, |name, kind, _| {
-            // Listing requires read permission on the directory, but need
-            // not require search permission on every entry.
-            let kind = if kind == FileType::Unknown {
-                match crate::directory::Entry::at(&file, name) {
-                    Ok(entry) => entry.kind,
-                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-                    Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
-                        FileType::Unknown
-                    }
-                    Err(err) => return Err(err.into()),
-                }
-            } else {
-                kind
-            };
-            send(
-                name,
-                match kind {
-                    FileType::RegularFile => "file",
-                    FileType::Directory => "directory",
-                    FileType::Symlink => "symlink",
-                    _ => "other",
-                },
-            )
-        })?;
-    }
+    use crate::directory::FileType;
+    let (file, listing) = crate::directory::open(dir, expected)?;
+    crate::directory::entries(ctx, &file, listing, |name, kind, _| {
+        // Listing requires read permission on the directory, but need
+        // not require search permission on every entry.
+        let kind = if kind == FileType::Unknown {
+            match crate::directory::Entry::at(&file, name) {
+                Ok(entry) => entry.kind,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => FileType::Unknown,
+                Err(err) => return Err(err.into()),
+            }
+        } else {
+            kind
+        };
+        send(
+            name,
+            match kind {
+                FileType::RegularFile => "file",
+                FileType::Directory => "directory",
+                FileType::Symlink => "symlink",
+                _ => "other",
+            },
+        )
+    })?;
     if !batch.is_empty() {
         ctx.blocking_event("entries", json!({"entries":batch}))?;
     }

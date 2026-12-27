@@ -24,9 +24,9 @@ use windows_sys::{
     },
     Win32::{
         Foundation::{
-            ERROR_NO_MORE_FILES, OBJ_DONT_REPARSE, RtlNtStatusToDosError, STATUS_ACCESS_DENIED,
-            STATUS_FILE_IS_A_DIRECTORY, STATUS_NOT_A_DIRECTORY, STATUS_REPARSE,
-            STATUS_REPARSE_POINT_ENCOUNTERED, UNICODE_STRING,
+            ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES, OBJ_DONT_REPARSE, RtlNtStatusToDosError,
+            STATUS_ACCESS_DENIED, STATUS_FILE_IS_A_DIRECTORY, STATUS_NOT_A_DIRECTORY,
+            STATUS_REPARSE, STATUS_REPARSE_POINT_ENCOUNTERED, UNICODE_STRING,
         },
         Storage::FileSystem::{
             BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
@@ -351,7 +351,7 @@ impl Entry {
             name: name.to_owned(),
             kind,
             id,
-            reparse: kind == FileType::Symlink,
+            reparse: false,
         })
     }
 
@@ -392,6 +392,7 @@ pub fn entries(
     };
     // Records are aligned on 8-byte boundaries.
     let mut buf = vec![0u64; 8192];
+    let mut first = true;
     loop {
         ctx.check()?;
         let size = size_of_val(buf.as_slice());
@@ -406,11 +407,17 @@ pub fn entries(
         } == 0
         {
             let error = io::Error::last_os_error();
-            if error.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) {
+            // An empty FAT root has no dot entries. The first query on the
+            // open handle can report FILE_NOT_FOUND instead of NO_MORE_FILES.
+            let code = error.raw_os_error();
+            if code == Some(ERROR_NO_MORE_FILES as i32)
+                || (first && code == Some(ERROR_FILE_NOT_FOUND as i32))
+            {
                 return Ok(());
             }
             return Err(handle_error(error).into());
         }
+        first = false;
         let mut offset = 0;
         loop {
             ctx.check()?;

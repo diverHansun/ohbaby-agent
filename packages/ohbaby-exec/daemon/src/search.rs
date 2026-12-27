@@ -933,6 +933,8 @@ mod tests {
         fs::write(&file, "hit").unwrap();
         fs::write(root.join(".env"), "hit secret").unwrap();
         let names_only = directory::open(&root, None).unwrap().1 == Listing::Names;
+        let empty = search("search.glob", params(&sibling, "*")).unwrap();
+        assert!(empty.1.is_empty());
         let mut single = params(&file, "hit");
         single["fileOnly"] = json!(true);
         for (op, target, mut req, count) in [
