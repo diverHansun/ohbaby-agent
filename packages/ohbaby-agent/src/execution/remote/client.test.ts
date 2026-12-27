@@ -895,3 +895,31 @@ it("leaves List and static reads available on an older executor without requesti
   ]);
   await client.close();
 });
+
+it("reports a dispatched snapshot when the peer returns the wrong selection", async () => {
+  const peer = fakePeer();
+  const client = await peer.start({ capabilities: ["fs.readSnapshot"] });
+  const read = readRemoteSnapshot(
+    client,
+    {
+      filePath: "/proc/cpuinfo",
+      offset: 1,
+      limit: 1,
+      signal: new AbortController().signal,
+    },
+    { dev: "1", ino: "2" },
+    {},
+  );
+  peer.event(2, "fileChunk", { offset: 1, base64: "YQ==" });
+  peer.result(2, {
+    startByte: 1,
+    sizeBytes: 1,
+    scannedBytes: 2,
+    stopReason: "eof",
+  });
+  await expect(read).rejects.toMatchObject({
+    code: "PROTOCOL_ERROR",
+    sent: true,
+  });
+  await client.closed;
+});

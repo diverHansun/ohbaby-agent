@@ -128,10 +128,14 @@ export async function snapshotPage(
     (model && !bytes.length) ||
     bytes.includes(0) ||
     !isUtf8(bytes) ||
-    isProbablyBinaryTextFile(
-      filePath,
-      bytes.subarray(0, TEXT_FILE_SAMPLE_BYTES),
-    )
+    // Match static reads. A short selection may not represent the initial
+    // sample the executor used to determine the control character ratio.
+    (startByte === 0 &&
+      (stopReason === "eof" || bytes.length >= TEXT_FILE_SAMPLE_BYTES) &&
+      isProbablyBinaryTextFile(
+        filePath,
+        bytes.subarray(0, TEXT_FILE_SAMPLE_BYTES),
+      ))
   )
     throw new BinaryTextFileError(filePath);
   const text = bytes.toString("utf8");
@@ -241,7 +245,7 @@ export async function readRemoteSnapshot(
         throw error;
       }
     },
-    (message) => client.protocolError(message),
+    (message) => client.protocolError(message, true),
   );
   signal.throwIfAborted();
   binding.check?.();

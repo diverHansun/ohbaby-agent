@@ -273,3 +273,24 @@ it.each(["timeout", "signal", "revoked"] as const)(
     expect(done).not.toHaveBeenCalled();
   },
 );
+
+it("only applies the control-byte ratio to a complete initial sample", async () => {
+  const client = new Fixture();
+  const short = Buffer.from("\x01\x01a\n");
+  client.reply(short, 0, "lineLimit", 4096);
+  await expect(
+    readRemoteSnapshot(client, { ...input, limit: 1 }, identity, {}),
+  ).resolves.toMatchObject({
+    metadata: { shownLineCount: 1, stopReason: "lineLimit" },
+  });
+  client.reply(short, 4096);
+  await expect(
+    readRemoteSnapshot(client, { ...input, offset: 2 }, identity, {}),
+  ).resolves.toMatchObject({
+    metadata: { startByte: 4096, stopReason: "eof" },
+  });
+  client.reply(short);
+  await expect(
+    readRemoteSnapshot(client, input, identity, {}),
+  ).rejects.toBeInstanceOf(BinaryTextFileError);
+});
