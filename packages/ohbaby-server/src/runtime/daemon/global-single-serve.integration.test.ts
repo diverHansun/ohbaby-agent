@@ -456,9 +456,29 @@ describe("global single serve across real processes", () => {
       };
       try {
         await select(primary, [other]);
-        const completion = await client.submitPromptAndWait("Launch two jobs", {
+        const accepted = await client.submitPromptAccepted("Launch two jobs", {
           sessionId: rootSessionId,
         });
+        for (const callId of ["job-0", "job-1"]) {
+          await expect
+            .poll(
+              async () => (await client.getSnapshot()).permissions[0]?.callId,
+              { timeout: 6000 },
+            )
+            .toBe(callId);
+          const [request] = (await client.getSnapshot()).permissions;
+          expect(request.description).toContain(
+            "execute " + join(other, "heartbeat.sh"),
+          );
+          expect(request.choices.map((c) => c.id)).toEqual([
+            "allow_once",
+            "reject",
+          ]);
+          await client.respondPermission(request.id, {
+            choiceId: "allow_once",
+          });
+        }
+        const completion = await client.waitForPrompt(accepted.promptId);
         expect(completion.prompt.status).toBe("succeeded");
         const jobs = await client.listShellJobs({ rootSessionId });
         expect(jobs.rows).toHaveLength(2);
@@ -704,9 +724,9 @@ describe("global single serve across real processes", () => {
         (await permissions(recovered)).requests.map(({ id }) => id),
       ).toEqual([waiting.id]);
       const activeRun = owner.activeRun;
-      const takeOver = async (): Promise<Response> =>
+      const takeOver = async (requestId = waiting.id): Promise<Response> =>
         action === "approve"
-          ? await fetch(`${origin}/v1/permissions/${waiting.id}`, {
+          ? await fetch(`${origin}/v1/permissions/${requestId}`, {
               method: "POST",
               headers: recovered.headers,
               body: JSON.stringify({
@@ -736,6 +756,33 @@ describe("global single serve across real processes", () => {
       const control = await takeOver();
       expect(control.status, await control.clone().text()).toBe(200);
       if (action === "approve") {
+        // Moving the workspace changed the approval context while the run stayed in A.
+        await expect
+          .poll(
+            async () =>
+              (await permissions(recovered)).requests.find(
+                (r) => r.id !== waiting.id,
+              )?.callId,
+            { timeout: 6000 },
+          )
+          .toBe(waiting.callId);
+        const { requests } = await permissions(recovered);
+        expect(requests).toHaveLength(1);
+        const [updated] = requests;
+        expect(updated.sessionId).toBe(sessionId);
+        expect(updated.choices.map((c) => c.id)).toEqual([
+          "allow_once",
+          "reject",
+        ]);
+        expect(updated.id).not.toBe(waiting.id);
+        expect(updated.runId).toBe(waiting.runId);
+        expect(updated.command).toBe(waiting.command);
+        expect(updated.description).toContain(source);
+        await expect(
+          readFile(join(source, "approved.txt")),
+        ).rejects.toMatchObject({ code: "ENOENT" });
+        const approval = await takeOver(updated.id);
+        expect(approval.status, await approval.clone().text()).toBe(200);
         await waitForPromptStatus(
           origin,
           recovered.headers,

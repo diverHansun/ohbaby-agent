@@ -264,9 +264,12 @@ describe("composition Bash cleanup ownership", () => {
   it.each(["full-access", "session-rule"] as const)(
     "resolves %s child ancestry across runs and keeps cleanup independent of discarded boundaries",
     async (approvalMode) => {
-      const root = await fs.realpath(
+      const fixture = await fs.realpath(
         await fs.mkdtemp(path.join(os.tmpdir(), "c3-composition-")),
       );
+      const root = path.join(fixture, "work");
+      await fs.mkdir(root);
+      const output = "../receipt.txt";
       const bus = createBus();
       const messageManager = createMessageManager({
         bus,
@@ -303,7 +306,8 @@ describe("composition Bash cleanup ownership", () => {
           "new-child",
         ]) {
           permissionState.addSessionRule(sessionId, {
-            tool: "bash",
+            tool: "external_directory_shell",
+            pattern: output,
             decision: "allow",
             scope: "session",
           });
@@ -404,9 +408,19 @@ describe("composition Bash cleanup ownership", () => {
         messageId: "message",
         toolName: "bash",
         environment: createTestEnvironment(lease),
-        params: { command: "echo fixture" },
+        params: { command: "echo fixture > " + output },
         ...overrides,
       });
+      if (approvalMode === "session-rule") {
+        const unrelated = await composition.toolScheduler.execute(
+          request("unrelated", {
+            params: { command: "echo fixture > ../other.txt" },
+          }),
+        );
+        expect(unrelated.status).toBe("rejected");
+        expect(ask).toHaveBeenCalledOnce();
+        ask.mockClear();
+      }
       const controller = new AbortController();
       const running = composition.toolScheduler.execute(
         request("old-child", { signal: controller.signal }),
@@ -439,7 +453,10 @@ describe("composition Bash cleanup ownership", () => {
             sessionId: other.id,
             contextScopeId: undefined,
             environment: createTestEnvironment(otherLease),
-            params: { command: "echo other", run_in_background: true },
+            params: {
+              command: "echo other > " + output,
+              run_in_background: true,
+            },
           }),
         );
         expect(independent.status).toBe("success");
@@ -480,7 +497,10 @@ describe("composition Bash cleanup ownership", () => {
             contextScopeId: undefined,
             environment: createTestEnvironment(rootLease),
             runId: "new-run",
-            params: { command: "echo resumed", run_in_background: true },
+            params: {
+              command: "echo resumed > " + output,
+              run_in_background: true,
+            },
           }),
         );
         expect(resumed.status).toBe("success");
@@ -496,7 +516,7 @@ describe("composition Bash cleanup ownership", () => {
         await destroying;
         await composition.dispose();
         vi.restoreAllMocks();
-        await fs.rm(root, { recursive: true, force: true });
+        await fs.rm(fixture, { recursive: true, force: true });
       }
     },
   );
