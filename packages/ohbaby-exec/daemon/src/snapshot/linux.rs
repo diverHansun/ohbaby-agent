@@ -85,7 +85,8 @@ fn check_mount(file: &File, kind: &Kind) -> Result<()> {
     } else {
         libc::SYSFS_MAGIC
     };
-    if magic != wanted {
+    // musl exposes f_type as unsigned, glibc as signed.
+    if i128::from(magic) != i128::from(wanted) {
         return Err(unsupported());
     }
     Ok(())
