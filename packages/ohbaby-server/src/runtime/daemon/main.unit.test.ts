@@ -1282,10 +1282,13 @@ describe("startDaemonServer", () => {
         const options = { homeDirectory, workdir: homeDirectory };
         const directory = join(homeDirectory, ".ohbaby", "server");
         await mkdir(directory, { recursive: true });
-        const source = (await ownStartToken()).split(":", 1)[0];
+        // Preserve the platform's token format, including the Linux boot ID.
+        const previous = (await ownStartToken()).replace(/\d$/u, (digit) =>
+          digit === "1" ? "2" : "1",
+        );
         const identity = {
           pid: process.pid,
-          ...(marker === "reused" ? { startToken: `${source}:1:1` } : {}),
+          ...(marker === "reused" ? { startToken: previous } : {}),
         };
         const lock = JSON.stringify({
           ...identity,

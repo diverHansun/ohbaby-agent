@@ -836,6 +836,7 @@ it.each(["stopped", "crashed", "absent"] as const)(
     const emit = vi.fn();
     const supervisor = new Supervisor({
       pidFile: new RecordingPidFile([]),
+      matchProcess: () => Promise.resolve("gone"),
       stateFile: {
         readForStartup: (): Promise<DaemonState | undefined> => {
           if (previous === "absent") return Promise.resolve(undefined);
@@ -953,6 +954,7 @@ it.each([
     const onPreviousCleanupUnconfirmed = vi.fn();
     const supervisor = new Supervisor({
       pidFile: new RecordingPidFile([]),
+      matchProcess: () => Promise.resolve("gone"),
       stateFile: {
         readForStartup: () =>
           Promise.resolve({ status, pid: 12, pidToken: "old", updatedAt: 4 }),
