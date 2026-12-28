@@ -25,23 +25,23 @@
 - **Multi-protocol model support**: speaks `openai-compatible`, `openai-responses`, and `anthropic`, so it works with major API providers as well as local model servers.
 - The **desktop app**, [Ink](https://github.com/vadimdemedes/ink) terminal UI, and local web UI share your sessions on the same computer. In the app or web UI, choose an SSH host to work on a remote project.
 - **Built-in tools**: file read/edit, code search, shell execution, web search, and a todo list.
-- **Permissions**. Agents can read ordinary files the account can access across the same device. Selected workspaces set the starting directory and where ordinary edits can run without approval. Use `/permission` to [choose how this chat handles other writes, sensitive files and scripts](docs/releases/unreleased.md#workspace-permissions).
+- **Permissions**. Agents can read ordinary files the account can access across the same device. Selected workspaces set the starting directory and where ordinary edits can run without approval. Use `/permission` to [choose how this chat handles other writes, sensitive files and scripts](docs/releases/v0.1.27.md#workspace-permissions).
 - **MCP and skills**: connect [MCP](https://modelcontextprotocol.io) servers for external tools, and load skills as `/` slash commands.
 - **Subagents**: hand off multi-step searches or subtasks to separate subagents.
 
 ## Install
 
-**Upgrading from v0.1.24?** Back up your data before opening v0.1.26 in any interface. The older version cannot read the upgraded database. See the [upgrade notes](https://github.com/diverHansun/ohbaby-agent/releases/tag/v0.1.25).
+**Upgrading from v0.1.24?** Back up your data before opening v0.1.27 in any interface. The older version cannot read the upgraded database. See the [upgrade notes](https://github.com/diverHansun/ohbaby-agent/releases/tag/v0.1.25).
 
 ### Desktop app
 
 | Platform | Desktop download |
 | --- | --- |
-| macOS (Apple silicon) | [DMG](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.26/ohbaby-0.1.26-mac-arm64.dmg) · [ZIP](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.26/ohbaby-0.1.26-mac-arm64.zip) |
-| Windows x64 | [EXE](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.26/ohbaby-0.1.26-win-x64.exe) |
-| Linux (Ubuntu) | [x64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.26/ohbaby-0.1.26-linux-amd64.deb) · [ARM64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.26/ohbaby-0.1.26-linux-arm64.deb) |
+| macOS (Apple silicon) | [DMG](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/ohbaby-0.1.27-mac-arm64.dmg) · [ZIP](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/ohbaby-0.1.27-mac-arm64.zip) |
+| Windows x64 | [EXE](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/ohbaby-0.1.27-win-x64.exe) |
+| Linux (Ubuntu) | [x64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/ohbaby-0.1.27-linux-amd64.deb) · [ARM64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/ohbaby-0.1.27-linux-arm64.deb) |
 
-The desktop app includes its own runtime. It leaves your PATH alone and does not install the CLI. If you use v0.1.25, download and install v0.1.26 manually. The macOS app is not notarized and the Windows installer is unsigned. Your OS may warn you or block launch. Check the file against the release checksums before opening it.
+The desktop app includes its own runtime. It leaves your PATH alone and does not install the CLI. If you use v0.1.25, download and install v0.1.27 manually. The macOS app is not notarized and the Windows installer is unsigned. Your OS may warn you or block launch. Check the file against the release checksums before opening it.
 
 Starting with v0.1.26, the app and web UI can share one local service. Install the CLI separately and run `ohbaby serve` to open the web UI. The default TUI runs independently. While one window is running a task, other windows can read the conversation and draft the next message.
 
@@ -73,7 +73,7 @@ npm install -g ohbaby-cli
 
 Once installed, the CLI is available as `ohbaby`. Use `ohbaby update` to upgrade and `ohbaby uninstall` to remove it.
 
-In development builds, `ohbaby update` updates the CLI, TUI and web UI. Update the desktop app from within the app. If the previous service exited without confirming cleanup, check for leftover tasks before accepting the warning during a manual update. If cleanup fails during this update, installation stops. The app keeps the download. Retrying and accepting the warning updates only the app. Run `ohbaby serve` again to resume web access after a CLI upgrade.
+`ohbaby update` updates the CLI, TUI and web UI. Update the desktop app from within the app. If the previous service exited without confirming cleanup, check for leftover tasks before accepting the warning during a manual update. If cleanup fails during this update, installation stops. The app keeps the download. Retrying and accepting the warning updates only the app. Run `ohbaby serve` again to resume web access after a CLI upgrade.
 
 ## Quick start
 

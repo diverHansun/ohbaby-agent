@@ -214,12 +214,10 @@ it.each([
 ])(
   "S2 negotiates identity and partial receipts independently (%#)",
   async (...capabilities: string[]) => {
-    const request = vi
-      .fn<ExecClient["request"]>()
-      .mockResolvedValue({
-        binaryFileCount: 0,
-        ...(capabilities.includes("search.partial") && { partial: true }),
-      });
+    const request = vi.fn<ExecClient["request"]>().mockResolvedValue({
+      binaryFileCount: 0,
+      ...(capabilities.includes("search.partial") && { partial: true }),
+    });
     const client = {
       ...channel(request),
       info: { platform: "linux" as const, capabilities },

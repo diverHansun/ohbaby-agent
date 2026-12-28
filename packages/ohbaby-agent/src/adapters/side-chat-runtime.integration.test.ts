@@ -1058,7 +1058,8 @@ describe("conversation copies through the persistent backend", () => {
     );
     expect(approvals).toHaveLength(1 + files.length);
     expect(approvals.shift()).toContain("replace " + write.args.file_path);
-    for (const file of files) expect(approvals.shift()).toContain("read " + file);
+    for (const file of files)
+      expect(approvals.shift()).toContain("read " + file);
     const sent = JSON.stringify(requests.at(-1)?.messages);
     for (const file of files)
       expect(sent).toContain(JSON.stringify(file).slice(1, -1));

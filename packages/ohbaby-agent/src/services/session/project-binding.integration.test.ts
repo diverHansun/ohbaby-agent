@@ -4,7 +4,7 @@ import { inspectBoundary, recheckBoundary } from "../../sandbox/facts.js";
 import { exactGrantKey } from "../../permission/matcher.js";
 import { createSqliteGoalPersistence } from "../../goals/persistence.js";
 import { createToolHost } from "../../execution/remote/host.test-utils.js";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -46,7 +46,9 @@ function createManager(): SessionManager {
 }
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), "ohbaby-project-binding-"));
+  root = await realpath(
+    await mkdtemp(join(tmpdir(), "ohbaby-project-binding-")),
+  );
   vi.stubEnv("OHBABY_HOME", join(root, ".ohbaby"));
   initDatabase({ dbPath: join(root, "agent.db") });
   manager = createManager();

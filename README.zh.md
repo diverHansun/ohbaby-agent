@@ -25,23 +25,23 @@
 - **多协议接入**：支持 `openai-compatible`、`openai-responses` 和 `anthropic` 三种协议，主流厂商 API 或本地跑的模型都能接。
 - 桌面版、[Ink](https://github.com/vadimdemedes/ink) 终端界面和本地 Web 界面共用这台电脑上的会话记录。在桌面版或 Web 界面中，还可以通过 SSH 打开远端项目。
 - **内置工具**：包含文件读写、代码检索、Shell 命令执行、联网搜索和待办列表。
-- **权限控制**。Agent 可以读取同一设备上当前账号有权读取的普通文件。工作区决定默认目录和可直接修改普通文件的范围。用 `/permission` 选择本会话如何[审批工作区外写入、敏感访问和脚本执行](docs/releases/unreleased.md#workspace-permissions)。
+- **权限控制**。Agent 可以读取同一设备上当前账号有权读取的普通文件。工作区决定默认目录和可直接修改普通文件的范围。用 `/permission` 选择本会话如何[审批工作区外写入、敏感访问和脚本执行](docs/releases/v0.1.27.md#workspace-permissions)。
 - **MCP 与 skills**：可以连接 [MCP](https://modelcontextprotocol.io) server 引入外部工具，本地配好的 skill 会注册成 `/` 斜杠命令。
 - **子 Agent**：遇到耗时的代码搜索或多步任务，可以拆给独立的子 Agent 去跑。
 
 ## 安装
 
-**从 v0.1.24 升级时，请先备份数据。** 首次启动 v0.1.26 时，ohbaby 会升级三种界面共用的数据库。升级后，v0.1.24 无法再打开它。详见[升级说明](https://github.com/diverHansun/ohbaby-agent/releases/tag/v0.1.25)。
+**从 v0.1.24 升级时，请先备份数据。** 首次启动 v0.1.27 时，ohbaby 会升级三种界面共用的数据库。升级后，v0.1.24 无法再打开它。详见[升级说明](https://github.com/diverHansun/ohbaby-agent/releases/tag/v0.1.25)。
 
 ### 桌面版
 
 | 平台 | 桌面版下载 |
 | --- | --- |
-| macOS（Apple 芯片） | [DMG](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.26/ohbaby-0.1.26-mac-arm64.dmg) · [ZIP](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.26/ohbaby-0.1.26-mac-arm64.zip) |
-| Windows x64 | [EXE](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.26/ohbaby-0.1.26-win-x64.exe) |
-| Linux（Ubuntu） | [x64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.26/ohbaby-0.1.26-linux-amd64.deb) · [ARM64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.26/ohbaby-0.1.26-linux-arm64.deb) |
+| macOS（Apple 芯片） | [DMG](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/ohbaby-0.1.27-mac-arm64.dmg) · [ZIP](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/ohbaby-0.1.27-mac-arm64.zip) |
+| Windows x64 | [EXE](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/ohbaby-0.1.27-win-x64.exe) |
+| Linux（Ubuntu） | [x64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/ohbaby-0.1.27-linux-amd64.deb) · [ARM64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/ohbaby-0.1.27-linux-arm64.deb) |
 
-桌面版自带运行环境，可以单独使用。安装 App 不会安装终端命令或修改 PATH。如果你用的是 v0.1.25，请手动下载安装 v0.1.26。macOS 安装包未经 Apple 公证，Windows 安装包没有发布者签名。系统可能会提示风险或阻止启动，打开前请核对发布页的校验值。
+桌面版自带运行环境，可以单独使用。安装 App 不会安装终端命令或修改 PATH。如果你用的是 v0.1.25，请手动下载安装 v0.1.27。macOS 安装包未经 Apple 公证，Windows 安装包没有发布者签名。系统可能会提示风险或阻止启动，打开前请核对发布页的校验值。
 
 从 v0.1.26 起，桌面版和 Web 可以同时打开，共用本机后台。需要 Web 时请单独安装 CLI，再运行 `ohbaby serve`。默认 TUI 独立运行。多个窗口可以查看同一会话，发起任务的窗口负责操作，其他窗口可以先写草稿。
 
@@ -73,7 +73,7 @@ npm install -g ohbaby-cli
 
 装好后直接用 `ohbaby` 命令启动，后续可用 `ohbaby update` 更新、`ohbaby uninstall` 卸载。
 
-开发版中，`ohbaby update` 更新 CLI、TUI 和 Web，桌面版请在 App 内更新。若上次服务已退出但未能确认清理结果，请先检查遗留任务。手动升级时可以确认风险后继续。如果本次停服清理异常，安装会中止。App 会保留下载，重试并确认风险后只更新 App。CLI 升级后如需继续使用 Web，请重新运行 `ohbaby serve`。
+`ohbaby update` 更新 CLI、TUI 和 Web，桌面版请在 App 内更新。若上次服务已退出但未能确认清理结果，请先检查遗留任务。手动升级时可以确认风险后继续。如果本次停服清理异常，安装会中止。App 会保留下载，重试并确认风险后只更新 App。CLI 升级后如需继续使用 Web，请重新运行 `ohbaby serve`。
 
 ## 快速开始
 
