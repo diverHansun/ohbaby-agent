@@ -8,7 +8,11 @@ const { tmpdir } = require("node:os");
 const { dirname, join } = require("node:path");
 const { test } = require("node:test");
 const { setTimeout: delay } = require("node:timers/promises");
-const { startRuntime, checkInstallation } = require("../src/runtime.cjs");
+const {
+  startRuntime,
+  checkInstallation,
+  lockInstallation,
+} = require("../src/runtime.cjs");
 
 const packages = join(__dirname, "../../../packages");
 const { readProcessStart } = require(
@@ -111,11 +115,21 @@ test("rejects remote or mismatched services without contacting them", async (t) 
   await save();
   await assert.rejects(start(), { updateAvailable: true });
   assert.equal(await installation(), "blocked");
+  // The user can quit an older service and retry.
   state.packageVersion = "0.9.0";
+  await save();
+  await assert.rejects(start(), {
+    startupReason: "olderService",
+    pid: process.pid,
+  });
+  delete state.packageVersion;
   await save();
   await assert.rejects(
     start(),
-    (error) => !error.updateAvailable && /incompatible/.test(error.message),
+    (error) =>
+      !error.updateAvailable &&
+      !error.startupReason &&
+      /incompatible/.test(error.message),
   );
 });
 
@@ -1119,6 +1133,10 @@ test("a packaged app loads the same checks from its bundled runtime", async (t) 
       "ohbaby-server/src/runtime/daemon/startup-records.ts",
       "ohbaby-server/dist/startup-records.js",
     ],
+    [
+      "ohbaby-cli/src/install/install-lock.ts",
+      "ohbaby-cli/dist/install/install-lock.js",
+    ],
   ]) {
     const path = join(modules, target);
     await mkdir(dirname(path), { recursive: true });
@@ -1138,6 +1156,16 @@ test("a packaged app loads the same checks from its bundled runtime", async (t) 
   const found = await checkInstallation({ app: { isPackaged: true } });
   assert.equal(found.kind, "blocked");
   assert.match(found.reason, /\bdaemon-state\.json\b/);
+  // The new App takes the CLI's own install lock from there as well.
+  const installDir = join(resources, "install");
+  const lock = { app: { isPackaged: true }, installDir };
+  const release = await lockInstallation(lock);
+  assert.equal(
+    await readFile(join(`${installDir}.lock`, "pid"), "utf8"),
+    `${process.pid}\n`,
+  );
+  await assert.rejects(lockInstallation(lock), /Another installation/);
+  await release();
   // The Linux package smoke test runs under Node, outside Electron.
   delete process.resourcesPath;
   const packagedCli = join(modules, "ohbaby-cli");

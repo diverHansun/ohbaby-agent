@@ -2,8 +2,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { acquireInstallLock } from "./install-lock.js";
 import {
-  acquireUninstallLock,
   removeOwnedLauncher,
   removeShellPathBlock,
   validateUninstallDirectory,
@@ -30,16 +30,16 @@ it("protects data inside custom installation directories and shares the installe
       join(installDir, "data", "ohbaby.db"),
     ]),
   ).rejects.toThrow("protected");
-  const release = await acquireUninstallLock(installDir);
+  const release = await acquireInstallLock(installDir);
   await expect(
     readFile(join(`${installDir}.lock`, "pid"), "utf8"),
   ).resolves.toBe(`${String(process.pid)}\n`);
-  await expect(acquireUninstallLock(installDir)).rejects.toThrow(
+  await expect(acquireInstallLock(installDir)).rejects.toThrow(
     "Another installation",
   );
   await release();
   await mkdir(`${installDir}.lock.reclaim`);
-  await expect(acquireUninstallLock(installDir)).rejects.toThrow(
+  await expect(acquireInstallLock(installDir)).rejects.toThrow(
     "recovery is in progress",
   );
   await expect(

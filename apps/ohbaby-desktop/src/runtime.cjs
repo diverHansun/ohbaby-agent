@@ -24,6 +24,7 @@ const REASONS = {
   identity: "identity",
   record: "metadata",
   timeout: "startTimeout",
+  olderService: "olderService",
 };
 
 // A failure the user can clear and retry. The text is only a fallback: raw
@@ -136,20 +137,31 @@ async function checkInstallation({ app, waitMs }) {
   return inspectInstallation({ home: runtimeHome(), matchProcess, waitMs });
 }
 
+// The lock of the CLI's install scripts, taken by the code bundled with this
+// app. Resolves to a function that releases it.
+function lockInstallation({ app, installDir }) {
+  const { acquireInstallLock } = require(
+    app.isPackaged
+      ? join(bundledModules(), "ohbaby-cli/dist/install/install-lock.js")
+      : resolve(
+          __dirname,
+          "../../../packages/ohbaby-cli/src/install/install-lock.ts",
+        ),
+  );
+  return acquireInstallLock(installDir);
+}
+
 function assertCompatible(state, version) {
-  if (state.packageVersion !== version) {
+  const running = state.packageVersion;
+  if (running !== version) {
+    const comparable = semver.valid(running) && semver.valid(version);
+    // An older CLI may have started it. The user can quit it there and retry.
+    if (comparable && semver.lt(running, version))
+      throw startupError({ startupReason: "olderService", pid: state.pid });
     const error = new Error(
-      t("incompatible", {
-        running: state.packageVersion ?? t("unknown"),
-        version,
-      }),
+      t("incompatible", { running: running ?? t("unknown"), version }),
     );
-    if (
-      semver.valid(state.packageVersion) &&
-      semver.valid(version) &&
-      semver.gt(state.packageVersion, version)
-    )
-      error.updateAvailable = true;
+    if (comparable && semver.gt(running, version)) error.updateAvailable = true;
     throw error;
   }
   if (
@@ -784,4 +796,9 @@ async function connect(
   };
 }
 
-module.exports = { startRuntime, checkInstallation };
+module.exports = {
+  startRuntime,
+  checkInstallation,
+  lockInstallation,
+  runtimeHome,
+};

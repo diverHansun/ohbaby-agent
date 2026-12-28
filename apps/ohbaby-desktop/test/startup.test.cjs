@@ -39,7 +39,6 @@ test("once its service has exited, the App only reads the records", async (t) =>
     },
   ]);
   await app.next("window");
-  app.lastUpdate.resolve();
   const { stop, afterStop, inspect } = app.seen.update;
   assert.equal((await stop("seen")).exited, true);
   afterStop();
@@ -51,8 +50,7 @@ test("once its service has exited, the App only reads the records", async (t) =>
 
 test("an identity conflict prompts at once, adds details when it persists and starts after a retry", async (t) => {
   const error = () => conflict("identity", { pid: 4242 });
-  const app = launch(t, [error(), error(), service()]);
-  // The previous update is still being checked throughout.
+  const app = launch(t, [error(), error(), service()], { last: "retry" });
   const first = await app.next("prompt");
   assert.match(first.message, /previous ohbaby service has stopped/);
   assert.match(first.detail, /press Ctrl\+C there/);
@@ -73,11 +71,10 @@ test("an identity conflict prompts at once, adds details when it persists and st
     [app.seen.starts, app.seen.windows, app.seen.queries],
     [3, 1, 1],
   );
-  // The same update result is still handled once the service is up.
-  app.lastUpdate.resolve("cli");
-  assert.match((await app.next("prompt")).message, /ohbaby update/);
+  // The record was consumed once, and its result is told once the App is open.
+  assert.match((await app.next("prompt")).message, /update didn't finish/);
   assert.equal(app.seen.updateHandled, undefined);
-  app.answer(0);
+  app.answer(1);
   await turn();
   assert.equal(app.seen.updateHandled, true);
   assert.doesNotMatch(JSON.stringify(app.seen.prompts), /secret/);
@@ -114,7 +111,6 @@ test("record and timeout failures keep their own text, then other errors use the
   assert.deepEqual({ ...slowAgain, signal: slow.signal }, slow);
   assert.match(stillSlow.detail, /Log location: /);
 
-  app.lastUpdate.resolve(undefined);
   const plain = await app.next("prompt");
   assert.equal(plain.message, "Simulated CLI failure");
   assert.deepEqual(plain.buttons, ["Check for updates", "Quit"]);
@@ -178,7 +174,7 @@ test("nothing comes back after a launch is cancelled, and the service is left al
         shell.resolve("/bin");
         await turn();
         check(early);
-        assert.deepEqual([early.seen.starts, early.seen.queries], [0, 0]);
+        assert.equal(early.seen.starts, 0);
       }
       // A connection that arrives in spite of the signal is released.
       const connection = Promise.withResolvers();
@@ -195,12 +191,15 @@ test("nothing comes back after a launch is cancelled, and the service is left al
       assert.deepEqual([late.detached, connecting.seen.windows], [1, 0]);
 
       const joined = service();
-      const loading = launch(t, [joined], { platform, hold: true });
+      const loading = launch(t, [joined], {
+        platform,
+        hold: true,
+        last: "retry",
+      });
       await loading.next("page");
       cancel(loading);
       const { window } = loading.seen;
       window.ready();
-      loading.lastUpdate.resolve("retry");
       loading.seen.onExit(new Error("late"));
       await turn();
       check(loading);
@@ -215,7 +214,6 @@ test("cancelling closes the open prompt and ignores its answer", async (t) => {
     const main = launch(t, [() => pending.promise, service()], {
       platform: "darwin",
     });
-    main.lastUpdate.resolve();
     await turn();
     if (!main.seen.splash.visible) await once(main.seen.splash, "show");
     main.seen.splash.hide();
@@ -233,21 +231,51 @@ test("cancelling closes the open prompt and ignores its answer", async (t) => {
   }
 });
 
-test("a launch cancelled while the last update is still read shows nothing more", async (t) => {
-  for (const last of ["retry", undefined]) {
-    const { app, seen, lastUpdate } = launch(t, [new Error("CLI")]);
+test("no service starts before the last update is settled, or after cancelling meanwhile", async (t) => {
+  for (const cancelled of [false, true]) {
+    const last = Promise.withResolvers();
+    const { app, seen } = launch(t, [service()], { last: last.promise });
     await turn();
-    app.quit();
-    lastUpdate.resolve(last);
+    assert.deepEqual([seen.starts, seen.pending.signal.aborted], [0, false]);
+    const { dir, current, inspect } = seen.pending;
+    assert.deepEqual([dir, current], [app.getPath(), "1.0.0"]);
+    // The previous App has already waited for its service to exit.
+    assert.deepEqual(await inspect(), { kind: "clear", waitMs: 0 });
+    if (cancelled) app.quit();
+    assert.equal(seen.pending.signal.aborted, cancelled);
+    last.resolve("retry");
     await turn();
-    assert.deepEqual([seen.prompts, seen.panel], [[], undefined]);
+    assert.equal(seen.starts, cancelled ? 0 : 1);
+    if (cancelled)
+      assert.deepEqual([seen.prompts, seen.panel], [[], undefined]);
   }
+});
+
+test("an older service in use offers a retry with its own text", async (t) => {
+  const older = () => conflict("olderService", { pid: 4242 });
+  const app = launch(t, [older(), older(), service()]);
+  const first = await app.next("prompt");
+  assert.match(first.message, /older ohbaby service/);
+  assert.match(first.detail, /press Ctrl\+C/);
+  assert.doesNotMatch(first.detail, /4242/);
+  assert.deepEqual(first.buttons, ["Try again", "Quit"]);
+  app.answer(0);
+  const second = await app.next("prompt");
+  assert.equal(second.message, first.message);
+  assert.match(second.detail, /Process ID: 4242/);
+  app.answer(0);
+  await app.next("window");
+  // Trying again only connects or starts a service.
+  assert.deepEqual([app.seen.starts, app.seen.queries], [3, 1]);
 });
 
 test("the main window takes over from the startup window, even if that one failed to load", async (t) => {
   for (const splashFails of [false, true]) {
-    const main = launch(t, [service()], { hold: true, splashFails });
-    main.lastUpdate.resolve("cli");
+    const main = launch(t, [service()], {
+      hold: true,
+      splashFails,
+      last: "retry",
+    });
     await main.next("page");
     const { splash, window, owners } = main.seen;
     main.app.emit("second-instance");
@@ -283,7 +311,6 @@ test("a page that cannot be shown leads to one error, then to the update window"
     const closed = new AbortController();
     const joined = { ...service(), closed: closed.signal };
     const main = launch(t, [joined], { hold: true });
-    main.lastUpdate.resolve();
     await main.next("page");
     const { seen } = main;
     fail({ window: seen.window, closed });
@@ -303,17 +330,11 @@ test("a page that cannot be shown leads to one error, then to the update window"
   }
 });
 
-test("news about the last update waits for a hidden window and gives way to quitting", async (t) => {
+test("news about the last update gives way to quitting", async (t) => {
   const running = { ...service(), stop: () => new Promise(() => {}) };
-  const main = launch(t, [running], { platform: "darwin" });
-  await main.next("window");
-  const { seen, app } = main;
-  seen.window.close();
-  main.lastUpdate.resolve("retry");
-  await turn();
-  assert.deepEqual([seen.window.visible, seen.prompts.length], [false, 0]);
-  app.emit("activate");
+  const main = launch(t, [running], { platform: "darwin", last: "retry" });
   const { signal } = await main.next("prompt");
+  const { seen, app } = main;
   app.quit();
   assert.equal(signal.aborted, true);
   await turn();

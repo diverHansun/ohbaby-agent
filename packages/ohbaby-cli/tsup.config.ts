@@ -7,6 +7,8 @@ export default defineConfig({
     "src/tui-entry.ts",
     // Run alone by the install scripts.
     "src/daemon-check.ts",
+    // Loaded alone by the desktop app.
+    "src/install/install-lock.ts",
   ],
   format: ["esm"],
   dts: false,

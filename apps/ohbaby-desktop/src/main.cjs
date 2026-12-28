@@ -113,14 +113,6 @@ async function run() {
     });
     return choices[choice]?.[0];
   }
-  // News about the last update can arrive late. It neither brings back a window
-  // the user has hidden nor gets in the way of quitting.
-  async function notify(options) {
-    if (window && !window.isVisible())
-      await new Promise((resolve) => window.once("show", resolve));
-    if (!window || quitting || leaving) return undefined;
-    return showPrompt(options);
-  }
   // Only this App lets go. The service may be in use, and otherwise retires by
   // itself. Whatever still arrives for this launch is dropped.
   function cancelLaunch() {
@@ -208,10 +200,15 @@ async function run() {
   });
 
   const { createWindow } = require("./window.cjs");
-  const { startRuntime, checkInstallation } = require("./runtime.cjs");
+  const {
+    startRuntime,
+    checkInstallation,
+    lockInstallation,
+    runtimeHome,
+  } = require("./runtime.cjs");
   const { startWithRetry } = require("./startup.cjs");
   const { browserSession } = require("./browser.cjs");
-  const { previousUpdate } = require("./update.cjs");
+  const { consumePending } = require("./pending.cjs");
 
   function loadUpdates() {
     if (updates) return;
@@ -224,8 +221,6 @@ async function run() {
         app.isPackaged &&
         !app.isInApplicationsFolder(),
       stop: async (confirmation) => {
-        // Finish reading the last attempt before this one can replace its marker.
-        await previous;
         if (service) return service.stopForUpdate(confirmation);
         // Startup recovery, or a retry after our service has exited. Never stop
         // another one from this app: inspect decides from the records alone.
@@ -297,15 +292,16 @@ async function run() {
   const pathReady = Promise.resolve(shellPath).then((path) => {
     if (path && !launch.signal.aborted) process.env.PATH = path;
   });
-  const previous = pathReady
-    .then(() => {
-      if (!launch.signal.aborted)
-        return previousUpdate(app.getPath("userData"), app.getVersion());
-    })
-    .catch(() => undefined);
+  // Runs once and to its end before a service can start. The retries below
+  // never come back to it. Cancelling the launch leaves the CLI alone.
+  const last = await consumePending(app.getPath("userData"), app.getVersion(), {
+    home: runtimeHome,
+    inspect: () => checkInstallation({ app, waitMs: 0 }),
+    lock: (installDir) => lockInstallation({ app, installDir }),
+    signal: launch.signal,
+  });
+  if (launch.signal.aborted) return;
   try {
-    // Shown without waiting for the previous update's result, which stays
-    // pending across retries and is handled once the service is up.
     const connected = await startWithRetry(
       () => startRuntime({ app, onExit, pathReady, signal: launch.signal }),
       showPrompt,
@@ -323,8 +319,6 @@ async function run() {
   } catch (error) {
     if (launch.signal.aborted) return;
     dropService();
-    const last = await previous;
-    if (launch.signal.aborted) return;
     const database = error.exitCode === 78;
     if (!database && !error.updateAvailable && last !== "retry") {
       const choice = await showPrompt({
@@ -358,12 +352,9 @@ async function run() {
     setTimeout(check, 10000).unref();
     setInterval(check, 4 * 60 * 60 * 1000).unref();
   }
-  const last = await previous;
   let retry = false;
-  if (last === "cli") {
-    await notify({ message: t("cliFailed") });
-  } else if (last === "retry") {
-    const choice = await notify({
+  if (last === "retry") {
+    const choice = await showPrompt({
       message: t("incomplete"),
       buttons: [t("retry"), t("later")],
       cancelId: 1,

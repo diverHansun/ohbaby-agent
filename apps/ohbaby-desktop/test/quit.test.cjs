@@ -289,7 +289,6 @@ test("every language fills in every prompt", async (t) => {
 async function open(t, service, platform) {
   const main = launch(t, [service], { platform });
   await main.next("window");
-  main.lastUpdate.resolve();
   await turn();
   return main;
 }

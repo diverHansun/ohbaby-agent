@@ -9,9 +9,9 @@ import {
   runInstallerCommand,
 } from "../../install/child-command.js";
 import { readConfirmation } from "../../install/confirm.js";
+import { acquireInstallLock } from "../../install/install-lock.js";
 import { detectInstallMethod } from "../../install/install-method.js";
 import {
-  acquireUninstallLock,
   removeOwnedLauncher,
   removeShellPathBlock,
   removeWindowsUserPath,
@@ -175,7 +175,7 @@ export function createUninstallCommand(
         }
 
         const release = installDir
-          ? await acquireUninstallLock(installDir)
+          ? await acquireInstallLock(installDir)
           : undefined;
         try {
           if (installDir)

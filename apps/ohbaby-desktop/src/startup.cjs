@@ -8,6 +8,7 @@ const COPY = {
   identity: ["startupConflict", "startupConflictHelp"],
   record: ["startupRecord", "startupRecordHelp"],
   timeout: ["startupTimeout", "startupTimeoutHelp"],
+  olderService: ["olderService", "olderServiceHelp"],
 };
 const STILL_IN_CONFLICT = ["startupConflictAgain", "startupConflictAgainHelp"];
 

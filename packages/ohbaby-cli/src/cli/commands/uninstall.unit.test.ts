@@ -16,8 +16,10 @@ vi.mock("node:os", async (importOriginal) => ({
 }));
 vi.mock("../../install/child-command.js");
 vi.mock("../../install/install-method.js");
+vi.mock("../../install/install-lock.js", () => ({
+  acquireInstallLock: vi.fn(() => Promise.resolve(() => Promise.resolve())),
+}));
 vi.mock("../../install/script-uninstall.js", () => ({
-  acquireUninstallLock: vi.fn(() => Promise.resolve(() => Promise.resolve())),
   removeOwnedLauncher: vi.fn(() => Promise.resolve()),
   removeShellPathBlock: vi.fn(() => Promise.resolve()),
   removeWindowsUserPath: vi.fn(() => Promise.resolve()),

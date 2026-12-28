@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
   lstat,
-  mkdir,
   readFile,
   realpath,
   rename,
@@ -50,38 +49,6 @@ export async function validateUninstallDirectory(
     !isExactVersion(readSingleLine(current))
   ) {
     throw new Error(`Could not verify a script installation at ${installDir}.`);
-  }
-}
-
-export async function acquireUninstallLock(
-  installDir: string,
-): Promise<() => Promise<void>> {
-  const lock = `${installDir}.lock`;
-  await mkdir(lock, { mode: 0o700 }).catch((error: unknown) => {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-      throw new Error(
-        `Another installation operation owns ${lock}. Check that operation or run the installer to recover an expired lock.`,
-      );
-    }
-    throw error;
-  });
-  const release = (): Promise<void> =>
-    rm(lock, { recursive: true, force: true });
-  try {
-    await writeFile(join(lock, "pid"), `${String(process.pid)}\n`, {
-      flag: "wx",
-      mode: 0o600,
-    });
-    try {
-      await lstat(`${lock}.reclaim`);
-      throw new Error(`Lock recovery is in progress at ${lock}.reclaim.`);
-    } catch (error) {
-      if (!missing(error)) throw error;
-    }
-    return release;
-  } catch (error) {
-    await release();
-    throw error;
   }
 }
 

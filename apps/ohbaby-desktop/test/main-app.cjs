@@ -70,8 +70,13 @@ function stubWindow() {
 
 // Each attempt throws, becomes the service, or is called for its result. Prompts
 // wait for answer(). With `hold`, the page is not ready until seen.window.ready().
-// "page" and "window" announce that the main window was created and shown.
-function launch(t, attempts, { platform, hold, loginPath, splashFails } = {}) {
+// "page" and "window" announce that the main window was created and shown. `last`
+// is what became of the previous update, or a promise for it.
+function launch(
+  t,
+  attempts,
+  { platform, hold, loginPath, splashFails, last } = {},
+) {
   const previous = process.env;
   process.env = {
     ...previous,
@@ -86,7 +91,6 @@ function launch(t, attempts, { platform, hold, loginPath, splashFails } = {}) {
     t.after(() => Object.defineProperty(process, "platform", actual));
   }
   const events = new EventEmitter();
-  const lastUpdate = Promise.withResolvers();
   const seen = {
     prompts: [],
     owners: [],
@@ -194,10 +198,11 @@ function launch(t, attempts, { platform, hold, loginPath, splashFails } = {}) {
         return win;
       },
     },
-    [src("update.cjs")]: {
-      previousUpdate() {
+    [src("pending.cjs")]: {
+      async consumePending(dir, current, deps) {
         seen.queries++;
-        return lastUpdate.promise;
+        seen.pending = { dir, current, ...deps };
+        return last;
       },
     },
     [src("update-window.cjs")]: {
@@ -216,7 +221,6 @@ function launch(t, attempts, { platform, hold, loginPath, splashFails } = {}) {
     app,
     seen,
     updates,
-    lastUpdate,
     powerMonitor,
     next: async (name) => (await once(events, name))[0],
     answer: (response) => answer(response),

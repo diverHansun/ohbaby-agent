@@ -88,6 +88,12 @@ async function test() {
     "node_modules",
   );
   const cliDir = join(modules, "ohbaby-cli");
+  // Without this module the first launch after an update would silently leave
+  // the CLI at its old version.
+  const { acquireInstallLock } = require(
+    join(cliDir, "dist/install/install-lock.js"),
+  );
+  assert.equal(typeof acquireInstallLock, "function");
   const fromAgent = createRequire(join(modules, "ohbaby-agent/package.json"));
   const fromServer = createRequire(join(modules, "ohbaby-server/package.json"));
   for (const name of [
