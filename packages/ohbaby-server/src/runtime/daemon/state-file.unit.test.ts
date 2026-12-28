@@ -51,6 +51,41 @@ describe("JsonDaemonStateFile", () => {
     }
   });
 
+  it("retries a Windows sharing conflict without removing the previous record", async () => {
+    const file = new JsonDaemonStateFile(statePath);
+    const report = {
+      pid: 123,
+      pidToken: "old",
+      recordedAt: 1,
+      cleanup: { status: "confirmed", errors: [] },
+    } as const;
+    await file.writeShutdownReport(report);
+    const path = join(dir, "daemon-shutdown.json");
+    const busy = Object.assign(new Error("open reader"), { code: "EPERM" });
+    const replace = vi.mocked(rename);
+    vi.stubGlobal(
+      "process",
+      Object.create(process, { platform: { value: "win32" } }),
+    );
+    try {
+      replace.mockImplementationOnce(async () => {
+        expect(JSON.parse(await readFile(path, "utf8"))).toEqual(report);
+        throw busy;
+      });
+      const next = { ...report, pidToken: "new" };
+      await file.writeShutdownReport(next);
+      expect(JSON.parse(await readFile(path, "utf8"))).toEqual(next);
+      replace.mockClear();
+      for (let i = 0; i < 5; ++i) replace.mockRejectedValueOnce(busy);
+      await expect(file.writeShutdownReport(report)).rejects.toBe(busy);
+      expect(replace).toHaveBeenCalledTimes(5);
+      expect(JSON.parse(await readFile(path, "utf8"))).toEqual(next);
+      expect(await readdir(dir)).toEqual(["daemon-shutdown.json"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps the previous report whole when publishing a new one fails", async () => {
     const file = new JsonDaemonStateFile(statePath);
     const report = {
