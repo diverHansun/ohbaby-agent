@@ -109,7 +109,7 @@ it("offers the three levels in order and applies Auto-review without a confirm",
       (item) => item.querySelector(".ohb-permission-menu-label")?.textContent,
     ),
   ).toEqual(["Ask for approval", "Auto-review", "Full access"]);
-  expect(document.body.textContent).toContain(
+  expect(document.body.textContent).not.toContain(
     "ordinary files across the device",
   );
   expect(items[0]?.textContent).toContain("You approve project scripts");
