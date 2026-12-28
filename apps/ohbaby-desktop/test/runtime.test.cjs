@@ -7,12 +7,15 @@ const { tmpdir } = require("node:os");
 const { dirname, join } = require("node:path");
 const { test } = require("node:test");
 const { setTimeout: delay } = require("node:timers/promises");
-const { startRuntime, hasLiveDaemon } = require("../src/runtime.cjs");
+const { startRuntime, checkInstallation } = require("../src/runtime.cjs");
 
 const packages = join(__dirname, "../../../packages");
 const { readProcessStart } = require(
   join(packages, "ohbaby-agent/src/shell/process-identity.ts"),
 );
+
+const installation = async () =>
+  (await checkInstallation({ app: { isPackaged: false } })).kind;
 
 const index =
   '<html><head><script type="module" src="/assets/index-desktop.js"></script></head><body>ohbaby</body></html>';
@@ -106,7 +109,7 @@ test("rejects remote or mismatched services without contacting them", async (t) 
   state.packageVersion = "2.0.0";
   await save();
   await assert.rejects(start(), { updateAvailable: true });
-  assert.equal(await hasLiveDaemon(), true);
+  assert.equal(await installation(), "blocked");
   state.packageVersion = "0.9.0";
   await save();
   await assert.rejects(
@@ -152,7 +155,7 @@ async function childDaemon(
             res.writeHead(409).end('{"ok":false,"reasons":["/private/project: Active prompt run-1"]}');
             return;
           }
-          fs.writeFileSync(server+"/daemon-shutdown.json", JSON.stringify({pid:process.pid,pidToken:"owner",cleanup:{status:"confirmed"}}));
+          fs.writeFileSync(server+"/daemon-shutdown.json", JSON.stringify({pid:process.pid,pidToken:"owner",recordedAt:1,cleanup:{status:"confirmed",errors:[]}}));
           if(${JSON.stringify(lostReply)}) {res.destroy();control.end('{"stopped":true}');return;}
           res.end('{"ok":true}',()=>control.end('{"stopped":true}'));
           return;
@@ -315,7 +318,7 @@ test("losing the shutdown response waits for daemon exit without exiting the App
   assert.equal((await runtime.stopForUpdate()).status, "busy");
   const { confirmation } = await runtime.stopForUpdate();
   assert.equal((await runtime.stopForUpdate(confirmation)).status, "stopped");
-  assert.equal(await hasLiveDaemon(), false);
+  assert.equal(await installation(), "clear");
   assert.deepEqual(exits, []);
 });
 
@@ -572,6 +575,49 @@ test("stopping for an update checks the owner first and waits for our own child"
   assert.deepEqual(actions, ["status", "stop"]);
 });
 
+test("a retry after the service accepted the stop only watches it exit", async (t) => {
+  const { start, childPid } = await launchedDaemon(t);
+  const actions = [];
+  let control;
+  fakeNetwork(t, {
+    attach: () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            control = controller;
+            controller.enqueue(
+              new TextEncoder().encode(
+                '{"ok":true,"packageVersion":"1.0.0","protocol":1}\n',
+              ),
+            );
+          },
+        }),
+      ),
+    service(action) {
+      actions.push(action);
+      if (action === "stop") control.close();
+      return Response.json(
+        action === "status"
+          ? { desktop: true, reasons: [], confirmation: "now" }
+          : { ok: true },
+      );
+    },
+  });
+  const exits = [];
+  const runtime = await start((error) => exits.push(error));
+  const first = runtime.stopForUpdate();
+  while (actions.length < 2) await delay(5);
+  await delay(20);
+  const retry = runtime.stopForUpdate();
+  // The app can still quit while the service takes its time.
+  assert.equal(await runtime.stop(), true);
+  process.kill(await childPid(), "SIGKILL");
+  for (const result of [await first, await retry])
+    assert.deepEqual(result, { status: "unclean", exited: true });
+  assert.deepEqual(actions, ["status", "stop"]);
+  assert.deepEqual(exits, []);
+});
+
 test("the child can report a refusal the user may retry", async (t) => {
   const { start } = await launchedDaemon(t, {
     before: `
@@ -686,6 +732,10 @@ test("a packaged app loads the same checks from its bundled runtime", async (t) 
     startupReason: "record",
     fileName: "daemon-state.json",
   });
+  // The update window tells a damaged record from a live service by this name.
+  const found = await checkInstallation({ app: { isPackaged: true } });
+  assert.equal(found.kind, "blocked");
+  assert.match(found.reason, /\bdaemon-state\.json\b/);
   // The Linux package smoke test runs under Node, outside Electron.
   delete process.resourcesPath;
   const packagedCli = join(resources, "runtime", "node_modules", "ohbaby-cli");

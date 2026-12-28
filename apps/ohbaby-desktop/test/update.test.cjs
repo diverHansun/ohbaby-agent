@@ -39,8 +39,9 @@ function fixture(t, options = {}) {
     detect: async () => null,
     stop: async () => {
       calls.push("stop");
-      return { status: "stopped" };
+      return { status: "stopped", exited: true };
     },
+    inspect: async () => ({ kind: "clear", fingerprint: "a" }),
     afterStop: () => calls.push("detach"),
     sync: async (target) => {
       calls.push(target);
@@ -117,7 +118,7 @@ test("confirm only the observed service, never override a task that started duri
       if (!token)
         return { status: "confirm", confirmation: "active-" + tokens.length };
       if (token === "active-2") return { status: "busy", notice: "activity" };
-      return { status: "stopped" };
+      return { status: "stopped", exited: true };
     },
   });
   await updates.check();
@@ -147,7 +148,7 @@ test("confirm only the observed service, never override a task that started duri
 test("unverified stop or a still-running daemon blocks installation", async (t) => {
   for (const result of [
     undefined,
-    { status: "unclean", exited: false },
+    { status: "unclean", exited: false, notice: "timeout" },
     { status: "busy" },
   ]) {
     const { updates, calls } = fixture(t, {
@@ -159,17 +160,153 @@ test("unverified stop or a still-running daemon blocks installation", async (t) 
     await updates.check();
     await updates.install();
     assert.deepEqual(calls, ["check", "download"]);
+    // The download and the window stay, and only the user can try again.
+    const { status, notice, confirmUpdate, detached } = updates.getState();
+    assert.equal(status, "ready");
+    assert.equal(notice, result ? (result.notice ?? "wait") : "verify");
+    assert.ok(!confirmUpdate && !detached);
+  }
+});
+
+const installed = ["install", true, true];
+const pending = (dir) =>
+  JSON.parse(readFileSync(join(dir, "update-pending.json"), "utf8"));
+
+test("a stop that ends uncleanly aborts this round, and one click updates only the App", async (t) => {
+  for (const [status, kind] of [
+    ["unclean", "clear"], // confirmed cleanup, but our child failed
+    ["unclean", "risk"],
+    ["stopped", "notice"],
+  ]) {
+    const waits = [];
+    let running = true;
+    const { updates, calls, dir } = fixture(t, {
+      stop: async () => {
+        if (!running) return { status: "absent" };
+        running = false;
+        return { status, exited: true };
+      },
+      inspect: async (waitMs) => {
+        waits.push(waitMs);
+        return { kind, fingerprint: "a" };
+      },
+    });
+    await updates.check();
+    await updates.install();
+    assert.deepEqual(calls, ["check", "download", "detach"]);
+    const state = updates.getState();
+    assert.equal(state.status, "ready");
+    assert.equal(state.notice, "cleanupUnconfirmed");
+    assert.equal(state.confirmUpdate, true);
+    assert.equal(state.detached, true);
+    assert.equal(existsSync(join(dir, "update-pending.json")), false);
+    // Only the confirmation counts, and only once.
+    await updates.install();
+    assert.equal(calls.length, 3);
+    await Promise.all([updates.install(true), updates.install(true)]);
+    assert.deepEqual(calls, ["check", "download", "detach", installed]);
+    assert.equal(pending(dir).cli, "app-only");
+    assert.deepEqual(waits, [0, 12_000, 0]);
+  }
+});
+
+test("an earlier unclean exit asks once, and changed records need a new answer", async (t) => {
+  let found = { kind: "notice", fingerprint: "a" };
+  const { updates, calls } = fixture(t, {
+    stop: async () => ({ status: "absent" }),
+    inspect: async () => found,
+  });
+  await updates.check();
+  await updates.install();
+  assert.equal(updates.getState().notice, "cleanupMissing");
+  updates.cancel();
+  assert.equal(updates.getState().confirmUpdate, undefined);
+  await updates.install(true);
+  assert.deepEqual(calls, ["check", "download"]);
+  await updates.install();
+  found = { kind: "risk", fingerprint: "b" };
+  await updates.install(true);
+  assert.equal(updates.getState().notice, "cleanupUnconfirmed");
+  assert.deepEqual(calls, ["check", "download"]);
+  // A later run ended cleanly. The earlier answer no longer applies.
+  found = { kind: "clear", fingerprint: "c" };
+  await updates.install(true);
+  assert.equal(updates.getState().notice, "recordsChanged");
+  assert.deepEqual(calls, ["check", "download"]);
+});
+
+test("a live, unverified or unreadable service cannot be confirmed away", async (t) => {
+  for (const [answer, expected] of [
+    [{ kind: "blocked", fingerprint: "a", reason: "PID 7 secret" }, "other"],
+    [
+      { kind: "blocked", reason: "/private/home/server/daemon-state.json bad" },
+      "startupRecord",
+    ],
+    [{ kind: "unexpected", fingerprint: "a" }, "other"],
+    [undefined, "other"],
+  ]) {
+    const { updates, calls } = fixture(t, {
+      stop: async () => ({ status: "absent" }),
+      inspect: async () => {
+        if (!answer) throw new Error("cannot load secret");
+        return answer;
+      },
+    });
+    await updates.check();
+    await updates.install();
+    await updates.install(true);
+    const state = updates.getState();
+    assert.equal(state.status, "ready");
+    assert.equal(state.notice, expected);
     assert.equal(
-      updates.getState().status,
-      result?.status === "unclean" ? "error" : "ready",
+      state.file,
+      expected === "startupRecord" ? "daemon-state.json" : undefined,
     );
+    assert.equal(state.confirmUpdate, undefined);
+    assert.doesNotMatch(JSON.stringify(state), /secret|private/);
+    assert.deepEqual(calls, ["check", "download"]);
+  }
+});
+
+test("a change while the CLI syncs stops the hand-off without syncing twice", async (t) => {
+  for (const [change, notice] of [
+    [{ kind: "blocked" }, "other"],
+    [{ kind: "clear", fingerprint: "b" }, "recordsChanged"],
+  ]) {
+    let found = { kind: "clear", fingerprint: "a" };
+    let running = true;
+    const { updates, calls, dir } = fixture(t, {
+      stop: async () => {
+        const status = running ? "stopped" : "absent";
+        running = false;
+        return { status, exited: status === "stopped" };
+      },
+      inspect: async () => found,
+      sync: async () => {
+        calls.push("sync");
+        found = change;
+        return "updated";
+      },
+    });
+    await updates.check();
+    await updates.install();
+    assert.deepEqual(calls, ["check", "download", "detach", "sync"]);
+    const state = updates.getState();
+    assert.equal(state.status, "ready");
+    assert.equal(state.notice, notice);
+    assert.equal(state.cliUpdated, true);
+    assert.equal(existsSync(join(dir, "update-pending.json")), false);
+    assert.equal(updates.blocking, false);
+    found = { kind: "clear", fingerprint: "c" };
+    await updates.install();
+    assert.deepEqual(calls.slice(3), ["sync", installed]);
+    assert.equal(pending(dir).cli, "updated");
   }
 });
 
 test("block quitting until sync finishes, surface late native installation errors", async (t) => {
   const wait = Promise.withResolvers();
   const { updates, updater, calls } = fixture(t, {
-    stop: async () => ({ status: "unclean", exited: true }),
     sync: () => wait.promise,
   });
   await updates.check();
@@ -216,6 +353,8 @@ test("only verify real attempts and report the actual versions once", async (t) 
   assert.equal(await verify("0.1.26", "skipped"), undefined);
   assert.equal(await verify("0.1.26", "failed", "0.1.26"), "retry");
   assert.equal(await verify("0.1.26"), "cli");
+  assert.equal(await verify("0.1.26", "app-only"), "cli");
+  assert.equal(await verify("0.1.27", "app-only"), undefined);
   assert.equal(await previousUpdate(dir, "0.1.27"), undefined);
   assert.equal(await verify("0.1.27"), undefined);
   assert.equal(await verify(null), undefined);

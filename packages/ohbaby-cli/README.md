@@ -57,7 +57,9 @@ The scripts bring their own Node.js, so you don't need to install it first.
 npm install -g ohbaby-cli
 ```
 
-This installs the `ohbaby` command. Run `ohbaby update` to update it and `ohbaby uninstall` to remove it.
+This installs the `ohbaby` command. Run `ohbaby update` to update the CLI, bundled web UI and service. Update the desktop app from **Settings → About**. Run `ohbaby uninstall` to remove the CLI.
+
+Finish active work and close built-in terminals before updating. If a previous shutdown couldn't be verified, check your tasks and run `ohbaby update` without `-y` to review the warning. If this update stops the service but can't confirm cleanup, it cancels the installation. Once you've checked the service, run the command again. To restore web access, run `ohbaby serve` from the original directory with the same options.
 
 ## Quick start
 
@@ -108,7 +110,7 @@ ohbaby serve
 
 It starts or reuses the local service and opens the URL it prints, usually `http://127.0.0.1:4096`. If startup times out after 45 seconds, run the command again. The service may still be starting.
 
-If ohbaby can't verify the previous service, save your work and quit the original app or press Ctrl+C in the terminal running `ohbaby serve`. This disconnects web and remote TUI clients. Then retry. If you can't find the original process, save your work and restart your computer. If the problem persists, note the process ID and log location. Keep the startup files private and leave them in place.
+If ohbaby can't verify the previous service, even `serve stop` and uninstall will leave it alone. Save your work and quit the original app or press Ctrl+C in the terminal running `ohbaby serve`. This disconnects web and remote TUI clients. Then retry. If you can't find the original process, save your work and restart your computer. If the problem persists, note the process ID and log location. Keep the startup files private and leave them in place.
 
 ```bash
 ohbaby serve status  # show the daemon status and URL

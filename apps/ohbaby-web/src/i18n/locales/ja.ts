@@ -438,6 +438,8 @@ export const ja = {
   "desktop.active": "実行中のタスクを確認できませんでした。",
   "desktop.activity":
     "サービスの稼働状態が変更されました。もう一度お試しください。",
+  "desktop.appOnly":
+    "今回アップデートされるのはデスクトップアプリのみです。ターミナル版は変更されません。",
   "desktop.attach":
     "実行中の ohbaby サービスに接続できません。他に開いているウィンドウがないか確認してください。",
   "desktop.available": "アップデートがあります",
@@ -452,9 +454,15 @@ export const ja = {
   "desktop.checkFailed": "アップデートを確認できませんでした",
   "desktop.checkTasks": "実行中のタスクを確認中…",
   "desktop.checking": "アップデートを確認中…",
+  "desktop.cleanupMissing":
+    "前回、サービスが予期せず終了しました。タスクがまだ実行中の可能性があります。アップデートしても、これらのタスクは停止しません。",
+  "desktop.cleanupUnconfirmed":
+    "前回のサービス終了時に、ohbaby はクリーンアップの完了を確認できませんでした。タスクがまだ実行中の可能性があり、アップデートしても停止しません。先にタスクを確認してください。",
   "desktop.cli": "ターミナルの ohbaby コマンド（{version}）の更新も試みます。",
   "desktop.cliFailed":
     "ターミナル版がアップデートされませんでした。ohbaby を終了してから ohbaby update を実行してください。",
+  "desktop.cliUpdated":
+    "ターミナル版はアップデートされましたが、アプリはまだアップデートされていません。",
   "desktop.compatibility": "ohbaby サービスの互換性を確認できませんでした。",
   "desktop.confirm": "共有サービスを停止しますか？",
   "desktop.connections":
@@ -499,19 +507,20 @@ export const ja = {
     "アップデート前に ohbaby をアプリケーションフォルダへ移動してください。",
   "desktop.newService": "新しい ohbaby サービスを確認できませんでした。",
   "desktop.noNewer": "新しいバージョンはまだありません。",
-  "desktop.notExited": "サービスが終了しませんでした",
   "desktop.notes": "リリースノート",
   "desktop.onlyApp":
     "アップデート後、デスクトップアプリのみが再起動します。Web アプリの利用やリモート TUI の接続には、再度 ohbaby serve を実行してください。",
   "desktop.other":
-    "他の ohbaby アプリを終了するか ohbaby serve stop を実行してから再試行してください。",
+    "ohbaby サービスが終了したか確認できません。作業を保存し、元の ohbaby アプリを終了するか、ohbaby serve を実行しているターミナルで Ctrl+C を押してから再試行してください。",
   "desktop.password": "パスワードの入力を求められる場合があります。",
   "desktop.prepareError":
     "インストールの準備ができませんでした。空き容量と書き込み権限を確認してください。",
-  "desktop.process": "ohbaby サービスのプロセスを確認できません。",
   "desktop.processId": "プロセス ID：{pid}",
   "desktop.quit": "終了",
   "desktop.ready": "アップデートの準備完了",
+  "desktop.recheck": "再確認してアプリをアップデート",
+  "desktop.recordsChanged":
+    "アップデートの準備中にサービスの記録が変わりました。もう一度お試しください。",
   "desktop.release": "ohbaby サービス接続を解放できません。",
   "desktop.reopen": "ohbaby を再度開く",
   "desktop.restart": "再起動してアップデート",

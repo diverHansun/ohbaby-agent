@@ -8,7 +8,13 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
-import { parseDaemonState, readStateForStartup } from "./startup-records.js";
+import {
+  legacyShutdownReportPath,
+  parseDaemonState,
+  parseShutdownReport,
+  readStateForStartup,
+  shutdownReportPath,
+} from "./startup-records.js";
 import type {
   DaemonState,
   DaemonStateFile,
@@ -19,35 +25,14 @@ function isNodeError(error: unknown): error is NodeJS.ErrnoException {
   return error instanceof Error && "code" in error;
 }
 
-export function shutdownReportPath(statePath: string): string {
-  return join(dirname(statePath), "daemon-shutdown.json");
-}
-
-export function legacyShutdownReportPath(
-  statePath: string,
-  token: string,
-): string {
-  return `${statePath}.shutdown-${encodeURIComponent(token)}.json`;
-}
-
 async function readShutdownCleanup(
   path: string,
   run: { readonly pid: number; readonly token: string },
 ): Promise<DaemonShutdownReport["cleanup"] | undefined> {
   try {
-    const report = JSON.parse(
-      await readFile(path, "utf8"),
-    ) as Partial<DaemonShutdownReport>;
-    if (
-      report.pid === run.pid &&
-      report.pidToken === run.token &&
-      (report.cleanup?.status === "confirmed" ||
-        report.cleanup?.status === "unconfirmed") &&
-      Array.isArray(report.cleanup.errors) &&
-      report.cleanup.errors.every((error) => typeof error === "string")
-    ) {
+    const report = parseShutdownReport(await readFile(path, "utf8"));
+    if (report?.pid === run.pid && report.pidToken === run.token)
       return report.cleanup;
-    }
   } catch {
     // An absent or unreadable report does not prove cleanup.
   }
@@ -70,12 +55,11 @@ export async function readMatchingCleanup(
 export class JsonDaemonStateFile implements DaemonStateFile {
   constructor(private readonly path: string) {}
 
-  async writeShutdownReport(report: DaemonShutdownReport): Promise<void> {
-    const path = shutdownReportPath(this.path);
-    await writeFile(path, `${JSON.stringify(report)}\n`, {
-      encoding: "utf8",
-      mode: 0o600,
-    });
+  writeShutdownReport(report: DaemonShutdownReport): Promise<void> {
+    return this.publish(
+      shutdownReportPath(this.path),
+      `${JSON.stringify(report)}\n`,
+    );
   }
 
   readForStartup(): Promise<DaemonState | undefined> {
@@ -108,13 +92,16 @@ export class JsonDaemonStateFile implements DaemonStateFile {
 
   async write(state: DaemonState): Promise<void> {
     await mkdir(dirname(this.path), { mode: 0o700, recursive: true });
+    await this.publish(this.path, `${JSON.stringify(state, null, 2)}\n`);
+  }
+
+  /** An interrupted write leaves the old file or the new one, never a part. */
+  private async publish(path: string, text: string): Promise<void> {
+    // Named after the state file for both, so removeStaleFiles finds leftovers.
     const tempPath = `${this.path}.${String(process.pid)}.${randomUUID()}.tmp`;
     try {
-      await writeFile(tempPath, `${JSON.stringify(state, null, 2)}\n`, {
-        encoding: "utf8",
-        mode: 0o600,
-      });
-      await rename(tempPath, this.path);
+      await writeFile(tempPath, text, { encoding: "utf8", mode: 0o600 });
+      await rename(tempPath, path);
     } catch (error) {
       await unlink(tempPath).catch(() => undefined);
       throw error;

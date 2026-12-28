@@ -66,6 +66,8 @@ module.exports = {
     signIgnore: ["/ohbaby-exec/bin/"],
   },
   win: { target: ["nsis"] },
+  // deb.depends would replace electron-builder's default desktop libraries.
+  deb: { fpm: ["--depends", "procps"] },
   linux: {
     target: ["deb"],
     category: "Development",

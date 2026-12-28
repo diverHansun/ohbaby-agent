@@ -1,6 +1,5 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
 import {
   mkdir,
   mkdtemp,
@@ -8,7 +7,6 @@ import {
   realpath,
   rm,
   stat,
-  symlink,
   writeFile,
 } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
@@ -158,6 +156,10 @@ if (action === "view") {
       HOME: home,
       SHELL: "/bin/zsh",
       OHBABY_HOME: ohbabyHome,
+      OHBABY_DB_PATH: join(root, "ohbaby.db"),
+      OHBABY_STORAGE_ROOT: join(root, "storage"),
+      OHBABY_LOG_DIR: join(root, "logs"),
+      OHBABY_NO_UPDATE_CHECK: "1",
       OHBABY_INSTALL_DIR: installDir,
       OHBABY_NODE_MIRROR: mirror,
       OHBABY_NON_INTERACTIVE: "1",
@@ -322,7 +324,7 @@ if (action === "view") {
       }),
     ).toMatchObject({
       code: 1,
-      stderr: expect.stringContaining("ohbaby serve stop"),
+      stderr: expect.stringContaining("quit the ohbaby app"),
     });
     // The daemon record left by the last run stops this one at the first check.
     const earlyFailure = await install();
@@ -348,7 +350,7 @@ if (action === "view") {
       }),
     ).toMatchObject({
       code: 1,
-      stderr: expect.stringContaining("ohbaby serve stop"),
+      stderr: expect.stringContaining("quit the ohbaby app"),
     });
     await expect(stat(join(otherDir, "current"))).rejects.toMatchObject({
       code: "ENOENT",
@@ -500,98 +502,6 @@ exec /bin/mkdir "$@"
       expect((await stat(contested)).isDirectory()).toBe(true);
     },
   );
-
-  it("reads real multi-line daemon lock and state, and refuses ambiguous records", async () => {
-    const pidPath = join(ohbabyHome, daemonLock);
-    const state = join(ohbabyHome, "server", "daemon-state.json");
-    await writeFile(pidPath, daemonPidRecord(process.pid));
-    expect((await install()).stderr).toContain("ohbaby serve stop");
-    await writeFile(
-      state,
-      JSON.stringify({ status: "stopped", updatedAt: 2 }, null, 2),
-    );
-    expect((await install()).stderr).toContain("ohbaby serve stop");
-    await writeFile(pidPath, '{"pid":');
-    expect((await install()).stderr).toContain("Cannot parse daemon metadata");
-    await writeFile(pidPath, daemonPidRecord(deadPid));
-    await writeFile(
-      state,
-      JSON.stringify(
-        {
-          status: "running",
-          pid: deadPid,
-          pidToken: "daemon-instance",
-          host: "127.0.0.1",
-          port: 80,
-          authToken: "not-a-real-secret",
-          updatedAt: 2,
-        },
-        null,
-        2,
-      ),
-    );
-    expect(await install()).toMatchObject({ code: 0, stderr: "" });
-  });
-
-  it("ignores a reused PID in a stopped or crashed state once the lock is gone", async () => {
-    const state = join(ohbabyHome, "server", "daemon-state.json");
-    const writeState = (status: string): Promise<void> =>
-      writeFile(
-        state,
-        JSON.stringify(
-          { status, pid: process.pid, pidToken: "old", updatedAt: 2 },
-          null,
-          2,
-        ),
-      );
-    await writeState("stopping");
-    expect((await install()).stderr).toContain("ohbaby serve stop");
-    for (const status of ["stopped", "crashed"]) {
-      await writeState(status);
-      expect(await install()).toMatchObject({ code: 0, stderr: "" });
-    }
-    await writeFile(join(ohbabyHome, daemonLock), daemonPidRecord(process.pid));
-    expect((await install()).stderr).toContain("ohbaby serve stop");
-  });
-
-  it("uses the installed private Node to inspect daemon metadata without system JSON readers", async () => {
-    expect((await install()).code).toBe(0);
-    const bin = join(root, "tools");
-    await mkdir(bin);
-    const utilities = [
-      "awk",
-      "basename",
-      "cat",
-      "chmod",
-      "curl",
-      "dirname",
-      "grep",
-      "ldd",
-      "ls",
-      "mkdir",
-      "mktemp",
-      "mv",
-      "od",
-      "rm",
-      "rmdir",
-      "sed",
-      "sh",
-      "uname",
-    ];
-    for (const utility of utilities) {
-      const systemUtility = ["/usr/bin", "/bin"]
-        .map((directory) => join(directory, utility))
-        .find(existsSync);
-      if (systemUtility) await symlink(systemUtility, join(bin, utility));
-    }
-    await writeFile(join(ohbabyHome, daemonLock), daemonPidRecord(deadPid));
-    expect(await install({ PATH: bin })).toMatchObject({ code: 0, stderr: "" });
-    await writeFile(join(ohbabyHome, daemonLock), daemonPidRecord(process.pid));
-    expect(await install({ PATH: bin })).toMatchObject({
-      code: 1,
-      stderr: expect.stringContaining("ohbaby serve stop"),
-    });
-  });
 
   it("refuses a damaged Node download before publishing a runtime", async () => {
     corruptArchive = true;

@@ -72,7 +72,7 @@ function launch(t, attempts) {
     },
     [require.resolve("electron-updater")]: { autoUpdater: {} },
     [src("runtime.cjs")]: {
-      hasLiveDaemon: async () => false,
+      checkInstallation: async ({ waitMs }) => ({ kind: "clear", waitMs }),
       async startRuntime() {
         const result = attempts[seen.starts++];
         if (result instanceof Error) throw result;
@@ -85,7 +85,10 @@ function launch(t, attempts) {
         seen.windows++;
         void updateHandled.then(() => (seen.updateHandled = true));
         setImmediate(() => events.emit("window"));
-        return Object.assign(new EventEmitter(), { loadURL: async () => {} });
+        return Object.assign(new EventEmitter(), {
+          loadURL: async () => {},
+          destroy: () => (seen.destroyed = true),
+        });
       },
     },
     [src("update.cjs")]: {
@@ -95,14 +98,17 @@ function launch(t, attempts) {
       },
     },
     [src("update-window.cjs")]: {
-      desktopUpdates: () => ({
-        open() {},
-        updates: {
-          beforeQuitForUpdate() {},
-          getState: () => ({}),
-          recover: async () => void seen.recover++,
-        },
-      }),
+      desktopUpdates(options) {
+        seen.update = options;
+        return {
+          open() {},
+          updates: {
+            beforeQuitForUpdate() {},
+            getState: () => ({}),
+            recover: async () => void seen.recover++,
+          },
+        };
+      },
     },
   });
   return {
@@ -114,6 +120,28 @@ function launch(t, attempts) {
 }
 
 const service = () => ({ url: "http://127.0.0.1:1/", stop: async () => true });
+
+test("once its service has exited, the App only reads the records", async (t) => {
+  const asked = [];
+  const app = launch(t, [
+    {
+      ...service(),
+      async stopForUpdate(confirmation) {
+        asked.push(confirmation);
+        return { status: "unclean", exited: true };
+      },
+    },
+  ]);
+  await app.next("window");
+  app.lastUpdate.resolve();
+  const { stop, afterStop, inspect } = app.seen.update;
+  assert.equal((await stop("seen")).exited, true);
+  afterStop();
+  assert.equal(app.seen.destroyed, true);
+  assert.deepEqual(await stop(), { status: "absent" });
+  assert.deepEqual(asked, ["seen"]);
+  assert.deepEqual(await inspect(12_000), { kind: "clear", waitMs: 12_000 });
+});
 
 test("an identity conflict prompts at once, adds details when it persists and starts after a retry", async (t) => {
   const error = () => conflict("identity", { pid: 4242 });

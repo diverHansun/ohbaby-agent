@@ -252,6 +252,8 @@ export async function spawnTerminalPty(
   nativeModule ??= import("@lydell/node-pty");
   const nodePty = await nativeModule;
   if (process.platform === "darwin") await ensureMacosSessionSupport();
+  // Verify the session columns before creating a shell we could not clean up.
+  if (process.platform === "linux") await readProcessTable();
   const native = nodePty.spawn(launch.file, launch.args, {
     cwd: launch.cwd,
     env: launch.env,

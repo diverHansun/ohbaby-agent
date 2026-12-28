@@ -44,4 +44,8 @@ export type {
 export type { DaemonState } from "./runtime/daemon/types.js";
 export type { CoreApiHost } from "ohbaby-agent";
 
-export { inspectDaemonForMaintenance } from "./runtime/daemon/stop.js";
+export {
+  inspectDaemonForMaintenance,
+  inspectDaemonForUpgrade,
+  type DaemonUpgradeStatus,
+} from "./runtime/daemon/stop.js";

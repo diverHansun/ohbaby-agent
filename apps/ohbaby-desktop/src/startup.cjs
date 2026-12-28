@@ -58,4 +58,4 @@ async function startWithRetry(start, showMessageBox) {
   }
 }
 
-module.exports = { startWithRetry };
+module.exports = { startWithRetry, logDirectory };

@@ -2,7 +2,11 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { inspectDaemonForMaintenance, stopDaemonFromState } from "./stop.js";
+import {
+  inspectDaemonForMaintenance,
+  inspectDaemonForUpgrade,
+  stopDaemonFromState,
+} from "./stop.js";
 import { resolveDaemonScope } from "./scope.js";
 
 const roots: string[] = [];
@@ -102,6 +106,7 @@ it.each([
       stopDaemonFromState({
         ...f,
         observeProcess: () => (++checks === 1 ? "alive" : "dead"),
+        matchProcess: () => Promise.resolve("same"),
         requestShutdown: () => Promise.resolve(),
       }),
     ).resolves.toMatchObject({
@@ -120,6 +125,7 @@ it("does not report exit for an early stopped file while the original process is
     timeoutMs: 40,
     pollMs: 5,
     observeProcess: () => "alive",
+    matchProcess: () => Promise.resolve("same"),
     requestShutdown: async () => {
       await writeFile(
         f.stateFilePath,
@@ -143,6 +149,7 @@ it("bounds a shutdown request whose transport ignores cancellation", async () =>
     ...f,
     timeoutMs: 35,
     observeProcess: () => "alive",
+    matchProcess: () => Promise.resolve("same"),
     requestShutdown: () => new Promise<void>(() => undefined),
   });
   expect(result.processExit).toBe("unconfirmed");
@@ -182,14 +189,23 @@ describe.each(["stopped", "crashed"])(
       const f = await reusedPidFixture();
       const kill = vi.fn();
       await expect(
-        stopDaemonFromState({ ...f, kill, observeProcess: () => "alive" }),
+        stopDaemonFromState({
+          ...f,
+          kill,
+          matchProcess: () => Promise.resolve("gone"),
+          observeProcess: () => "alive",
+        }),
       ).resolves.toMatchObject({ processExit: "not-running" });
       expect(kill).not.toHaveBeenCalled();
     });
 
     it("passes the maintenance check with its matching cleanup report", async () => {
       const f = await reusedPidFixture();
-      const withoutReport = await inspectDaemonForMaintenance(f);
+      const reused = {
+        ...f,
+        matchProcess: () => Promise.resolve("gone" as const),
+      };
+      const withoutReport = await inspectDaemonForMaintenance(reused);
       expect(withoutReport.kind).toBe("blocked");
       expect(withoutReport.kind === "blocked" && withoutReport.reason).toMatch(
         /^Cleanup/,
@@ -204,6 +220,9 @@ describe.each(["stopped", "crashed"])(
         }),
       );
       await expect(inspectDaemonForMaintenance(f)).resolves.toMatchObject({
+        kind: "blocked",
+      });
+      await expect(inspectDaemonForMaintenance(reused)).resolves.toMatchObject({
         kind: "stopped",
         target: { pid: process.pid, token: "original" },
       });
@@ -231,4 +250,78 @@ it("still treats a live stopped daemon that holds its lock as unsettled", async 
   expect(result.kind === "blocked" && result.reason).toContain(
     "starting, stopping",
   );
+});
+
+it("falls back to the project's records only when the global ones are absent", async () => {
+  const f = await fixture();
+  const workdir = join(f.homeDirectory, "project");
+  const project = join(workdir, ".ohbaby", "server");
+  await mkdir(project, { recursive: true });
+  const inspect = (
+    match: "gone" | "unverified" = "gone",
+  ): ReturnType<typeof inspectDaemonForUpgrade> =>
+    inspectDaemonForUpgrade({
+      homeDirectory: f.homeDirectory,
+      workdir,
+      matchProcess: () => Promise.resolve(match),
+    });
+  const report = (status: string): string =>
+    JSON.stringify({
+      pid: 123,
+      pidToken: "original",
+      recordedAt: 2,
+      cleanup: { status, errors: [] },
+    });
+  const projectLock = join(project, "daemon.pid");
+  const lock = JSON.stringify({ pid: 456, token: "project", startedAt: 1 });
+  await writeFile(projectLock, lock);
+  // The global service decides, so its result is not mixed with the project's.
+  await expect(inspect()).resolves.toMatchObject({
+    kind: "notice",
+    target: { pid: 123, token: "original" },
+  });
+
+  await rm(f.pidFilePath);
+  await rm(f.stateFilePath);
+  await expect(inspect("unverified")).resolves.toMatchObject({
+    kind: "blocked",
+  });
+  await expect(inspect()).resolves.toMatchObject({ kind: "risk" });
+  await rm(projectLock);
+  const clear = await inspect();
+  expect(clear).toMatchObject({ kind: "clear" });
+  // A lone global report still counts, whatever the project says.
+  const globalReport = join(dirname(f.stateFilePath), "daemon-shutdown.json");
+  await writeFile(globalReport, report("unconfirmed"));
+  await expect(inspect()).resolves.toMatchObject({ kind: "risk" });
+  await writeFile(globalReport, "{");
+  await expect(inspect()).resolves.toMatchObject({ kind: "blocked" });
+});
+
+it("stops observing a PID once another process takes it during shutdown", async () => {
+  const f = await fixture();
+  await writeFile(
+    f.pidFilePath,
+    JSON.stringify({
+      pid: 123,
+      token: "original",
+      startedAt: 1,
+      startToken: "fixture",
+    }),
+  );
+  let accepted = false;
+  const result = await stopDaemonFromState({
+    ...f,
+    timeoutMs: 500,
+    observeProcess: () => (accepted ? "unknown" : "alive"),
+    matchProcess: () => Promise.resolve(accepted ? "gone" : "same"),
+    requestShutdown: () => {
+      accepted = true;
+      return Promise.resolve();
+    },
+  });
+  expect(result).toMatchObject({
+    processExit: "confirmed",
+    cleanup: "unknown",
+  });
 });

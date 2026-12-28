@@ -43,9 +43,14 @@ async function previousUpdate(dir, current, detect = probeCli) {
   if (exactVersion(record?.target)) {
     if (semver.lt(current, record.target)) notice = "retry";
     else if (
-      ["updated", "failed", "timeout", "probe-timeout", "unreadable"].includes(
-        record.cli,
-      )
+      [
+        "updated",
+        "failed",
+        "timeout",
+        "probe-timeout",
+        "unreadable",
+        "app-only",
+      ].includes(record.cli)
     ) {
       const cli = await detect();
       // A slow launch is not evidence the user uninstalled the CLI. Keep the
@@ -66,6 +71,7 @@ function createUpdates({
   dir,
   changed,
   stop,
+  inspect,
   afterStop,
   canInstall,
   detect = detectCli,
@@ -73,10 +79,17 @@ function createUpdates({
   requiresMove = () => false,
 }) {
   let state = { status: "idle", currentVersion };
-  let confirmation,
+  // What the window last asked the user to accept: either ending the observed
+  // connections or the exact service records. Good for one attempt.
+  let approval,
     downloaded,
     recovery,
+    synced,
     committing = false;
+  // Our service has exited and taken the main window with it.
+  let detached = false;
+  // The stop made by this app did not end cleanly.
+  let unclean = false;
   let installTimer;
   let allowQuit = false;
   updater.autoDownload = false;
@@ -89,6 +102,8 @@ function createUpdates({
       // The check may finish before the recovery renderer first subscribes.
       if (status === "error") state.reason = recovery;
     }
+    if (detached) state.detached = true;
+    if (synced === "updated") state.cliUpdated = true;
     changed(state);
   }
   function ready(fields = {}) {
@@ -152,8 +167,80 @@ function createUpdates({
     }
   }
 
+  // Only these answers allow an install. A failed inspection is no evidence
+  // that the previous service is gone.
+  async function examine(waitMs) {
+    const found = await inspect(waitMs).catch(() => undefined);
+    return ["clear", "notice", "risk"].includes(found?.kind)
+      ? found
+      : { kind: "blocked", reason: found?.reason };
+  }
+
+  function blocked(reason) {
+    // The reason is not translated. Take only a known file name from it.
+    const file = /\bdaemon(?:-state|-shutdown)?\.(?:json|pid)\b/.exec(reason);
+    if (file)
+      ready({
+        notice: "startupRecord",
+        hint: "startupRecordHelp",
+        file: file[0],
+        showLogs: true,
+      });
+    else ready({ notice: "other", showLogs: true });
+  }
+
+  // Stops our service and checks its records. Resolves to what may be
+  // installed over, or to undefined once the window explains why not.
+  async function prepare(approved) {
+    const result = await stop(approved?.connections);
+    if (result.status === "confirm" && result.confirmation) {
+      approval = { connections: result.confirmation };
+      ready({ confirmStop: true, message: result.message });
+      return;
+    }
+    if (result.exited) {
+      detached = true;
+      afterStop();
+    } else if (result.status !== "absent") {
+      ready({
+        message: result.message,
+        notice: result.notice ?? (result.message ? undefined : "wait"),
+        hint: result.status === "unclean" ? "tryAgain" : undefined,
+      });
+      return;
+    }
+    if (result.status === "unclean") unclean = true;
+    // The user is waiting here, so give a service that is still exiting the
+    // same time as the CLI does.
+    const found = await examine(result.exited ? 0 : 12_000);
+    if (found.kind === "blocked") {
+      blocked(found.reason);
+      return;
+    }
+    const { kind, fingerprint } = found;
+    const ask = unclean || kind !== "clear";
+    if (!ask && approved?.fingerprint && approved.fingerprint !== fingerprint) {
+      ready({ notice: "recordsChanged" });
+      return;
+    }
+    if (ask && approved?.fingerprint !== fingerprint) {
+      approval = { fingerprint };
+      ready({
+        confirmUpdate: true,
+        notice:
+          kind === "notice" && !unclean && !result.exited
+            ? "cleanupMissing"
+            : "cleanupUnconfirmed",
+        showLogs: true,
+      });
+      return;
+    }
+    // The older CLI would judge the same records again without the user.
+    return { fingerprint, appOnly: ask || !!approved?.fingerprint };
+  }
+
   async function install(confirm = false) {
-    if (committing || confirm !== !!confirmation || !canInstall()) return;
+    if (committing || confirm !== !!approval || !canInstall()) return;
     if (state.status === "available") {
       if (requiresMove()) {
         publish("error", {
@@ -179,38 +266,17 @@ function createUpdates({
       if (background) return;
     }
     if (state.status !== "ready" || !canInstall()) return;
-    const approval = confirmation;
-    confirmation = undefined;
+    const approved = approval;
+    approval = undefined;
     committing = true;
     publish("installing", {
       version: downloaded,
       notice: "checkTasks",
     });
+    let target;
     try {
-      const result = await stop(approval);
-      if (result.status === "confirm" && result.confirmation) {
-        confirmation = result.confirmation;
-        ready({ confirmStop: true, message: result.message });
-        return;
-      }
-      if (result.status === "unclean" && !result.exited) {
-        publish("error", {
-          reopen: true,
-          notice: "notExited",
-          hint: "retryOpen",
-        });
-        return;
-      }
-      if (
-        result.status !== "stopped" &&
-        !(result.status === "unclean" && result.exited)
-      ) {
-        ready({
-          message: result.message,
-          notice: result.notice ?? (result.message ? undefined : "wait"),
-        });
-        return;
-      }
+      target = await prepare(approved);
+      if (!target) return;
     } catch {
       ready({
         notice: "verify",
@@ -221,16 +287,29 @@ function createUpdates({
     }
 
     try {
-      afterStop();
       publish("installing", {
         version: downloaded,
         notice: process.platform === "linux" ? "password" : "installing",
       });
-      const result = await sync(downloaded, join(dir, "cli-update.log")).catch(
-        () => "failed",
-      );
+      // Once per run: after a timeout npm may still be writing, and a retry
+      // must not start a second one beside it.
+      if (!target.appOnly)
+        synced ??= await sync(downloaded, join(dir, "cli-update.log")).catch(
+          () => "failed",
+        );
+      const result = synced ?? "app-only";
       const cli = typeof result === "string" ? result : result.status;
       const pid = cli === "timeout" ? result.pid : undefined;
+      // Syncing can take minutes. Look once more right before the hand-off.
+      const last = await examine(0);
+      if (last.kind === "blocked") {
+        blocked(last.reason);
+        return;
+      }
+      if (last.fingerprint !== target.fingerprint) {
+        ready({ notice: "recordsChanged" });
+        return;
+      }
       await writeFile(
         pendingFile(dir),
         JSON.stringify({ target: downloaded, cli, pid }),
@@ -264,8 +343,8 @@ function createUpdates({
     cancel() {
       if (state.status === "downloading" && !state.background)
         publish("downloading", { ...state, background: true });
-      if (confirmation) {
-        confirmation = undefined;
+      if (approval) {
+        approval = undefined;
         ready();
       }
     },

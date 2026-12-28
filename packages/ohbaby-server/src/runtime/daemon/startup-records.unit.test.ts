@@ -1,4 +1,12 @@
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -6,6 +14,9 @@ import type { ProcessMatch } from "ohbaby-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   inspectDaemon,
+  inspectInstallation,
+  inspectInstallationRecords,
+  legacyShutdownReportPath,
   waitForDaemon,
   type InspectDaemonOptions,
 } from "./startup-records.js";
@@ -54,6 +65,35 @@ const matching =
     const run = (Object.keys(pids) as Run[]).find((key) => pids[key] === pid);
     return Promise.resolve((run && matches[run]) ?? "unverified");
   };
+
+describe("installation rechecks", () => {
+  it("uses the remaining wait time when the original service finishes", async () => {
+    await writeFile(paths.statePath, stateOf("a", "stopped"));
+    const matchProcess = vi
+      .fn(matching({ a: "gone" }))
+      .mockResolvedValueOnce("same");
+    const result = await inspectInstallationRecords({
+      ...paths,
+      matchProcess,
+      waitMs: 2500,
+    });
+    expect(result.kind).toBe("notice");
+  });
+
+  it("keeps the instance token in legacy report filenames private", async () => {
+    await writeFile(
+      paths.statePath,
+      stateOf("a", "stopped", { pidToken: SECRET }),
+    );
+    await writeFile(legacyShutdownReportPath(paths.statePath, SECRET), "{");
+    const result = await inspectInstallationRecords({
+      ...paths,
+      matchProcess: matching({ a: "gone" }),
+    });
+    expect(result.kind).toBe("blocked");
+    expect(result.reason).not.toContain(SECRET);
+  });
+});
 
 describe("inspectDaemon", () => {
   it.each<{
@@ -416,5 +456,309 @@ describe("waitForDaemon", () => {
         signal: attempt.signal,
       }),
     ).rejects.toBe(reason);
+  });
+});
+
+describe("inspectInstallation", () => {
+  let server: string;
+  const file = (name: string): string => join(server, name);
+  const check = (
+    matches: Partial<Record<Run, ProcessMatch>> = {},
+    waitMs?: number,
+  ): ReturnType<typeof inspectInstallation> =>
+    inspectInstallation({
+      home: directory,
+      matchProcess: matching(matches),
+      waitMs,
+    });
+  const reportOf = (run: Run, status: string, extra: object = {}): string =>
+    JSON.stringify({
+      pid: pids[run],
+      pidToken: run,
+      recordedAt: 1,
+      cleanup: { status, errors: [SECRET] },
+      ...extra,
+    });
+  const writeReport = (raw: string): Promise<void> =>
+    writeFile(file("daemon-shutdown.json"), raw);
+  const writeLegacyReport = (run: Run, raw: string): Promise<void> =>
+    writeFile(file(`daemon-state.json.shutdown-${run}.json`), raw);
+
+  beforeEach(async () => {
+    server = join(directory, "server");
+    await mkdir(server);
+  });
+
+  const exited = { a: "gone", b: "gone" } as const;
+  it.each<{
+    name: string;
+    lock?: Run;
+    state?: [Run, string];
+    report?: [Run, string];
+    legacyReport?: [Run, string];
+    matches?: Partial<Record<Run, ProcessMatch>>;
+    legacy?: boolean;
+    expected: "clear" | "notice" | "risk" | "blocked";
+  }>([
+    // No service on record. A report alone never names a process to check.
+    { name: "a first install", expected: "clear" },
+    {
+      name: "only a confirmed report",
+      report: ["a", "confirmed"],
+      expected: "clear",
+    },
+    {
+      name: "only an unconfirmed report",
+      report: ["a", "unconfirmed"],
+      expected: "risk",
+    },
+    // One service that has exited.
+    ...(["running", "stopped"] as const).flatMap((status) => [
+      {
+        name: `a confirmed ${status} service`,
+        state: ["a", status] as [Run, string],
+        report: ["a", "confirmed"] as [Run, string],
+        matches: exited,
+        expected: "clear" as const,
+      },
+      {
+        name: `a ${status} service without a report`,
+        state: ["a", status] as [Run, string],
+        matches: exited,
+        expected: "notice" as const,
+      },
+      {
+        name: `a ${status} service beside another confirmed report`,
+        state: ["a", status] as [Run, string],
+        report: ["b", "confirmed"] as [Run, string],
+        matches: exited,
+        expected: "notice" as const,
+      },
+      {
+        name: `a ${status} service with an unconfirmed report`,
+        state: ["a", status] as [Run, string],
+        report: ["a", "unconfirmed"] as [Run, string],
+        matches: exited,
+        expected: "risk" as const,
+      },
+      {
+        name: `a ${status} service beside another unconfirmed report`,
+        state: ["a", status] as [Run, string],
+        report: ["b", "unconfirmed"] as [Run, string],
+        matches: exited,
+        expected: "risk" as const,
+      },
+    ]),
+    {
+      name: "a killed service that left its lock",
+      lock: "a",
+      state: ["a", "running"],
+      matches: exited,
+      expected: "notice",
+    },
+    {
+      name: "a matching report in the older format",
+      state: ["a", "stopped"],
+      report: ["b", "unconfirmed"],
+      legacyReport: ["a", "confirmed"],
+      matches: exited,
+      expected: "clear",
+    },
+    {
+      name: "a crash without a report",
+      state: ["a", "crashed"],
+      matches: exited,
+      expected: "risk",
+    },
+    {
+      name: "an interrupted stop without a report",
+      lock: "a",
+      state: ["a", "stopping"],
+      report: ["b", "confirmed"],
+      matches: exited,
+      expected: "risk",
+    },
+    // Incomplete or mixed records need every recorded process to be gone.
+    {
+      name: "a stale lock alone, even with a confirmed report",
+      lock: "a",
+      report: ["a", "confirmed"],
+      matches: exited,
+      expected: "risk",
+    },
+    {
+      name: "two exited services, even with a confirmed report",
+      lock: "a",
+      state: ["b", "stopped"],
+      report: ["b", "confirmed"],
+      matches: exited,
+      expected: "risk",
+    },
+    {
+      name: "two services of which one is unverified",
+      lock: "a",
+      state: ["b", "stopped"],
+      matches: { a: "gone" },
+      expected: "blocked",
+    },
+    {
+      name: "a starting service",
+      lock: "a",
+      matches: { a: "same" },
+      expected: "blocked",
+    },
+    { name: "an unverified lock", lock: "a", expected: "blocked" },
+    // A service that may still be there.
+    {
+      name: "a verified running service",
+      lock: "a",
+      state: ["a", "running"],
+      matches: { a: "same" },
+      expected: "blocked",
+    },
+    {
+      name: "a running service that lost its lock",
+      state: ["a", "running"],
+      matches: { a: "same" },
+      expected: "blocked",
+    },
+    {
+      name: "a confirmed stop whose process has not exited",
+      state: ["a", "stopped"],
+      report: ["a", "confirmed"],
+      matches: { a: "same" },
+      expected: "blocked",
+    },
+    {
+      name: "a confirmed older stop under a PID that is in use",
+      state: ["a", "stopped"],
+      report: ["a", "confirmed"],
+      legacy: true,
+      expected: "blocked",
+    },
+  ])(
+    "$name: $expected",
+    async ({ lock, state, report, legacyReport, legacy, ...rest }) => {
+      const extra = legacy ? { startToken: undefined } : {};
+      if (lock) await writeFile(file("daemon.pid"), lockOf(lock, extra));
+      if (state)
+        await writeFile(file("daemon-state.json"), stateOf(...state, extra));
+      if (report) await writeReport(reportOf(...report));
+      if (legacyReport)
+        await writeLegacyReport(legacyReport[0], reportOf(...legacyReport));
+      const before = await readdir(server);
+      const found = await check(rest.matches);
+      expect(found.kind).toBe(rest.expected);
+      expect(found.reason === undefined).toBe(rest.expected === "clear");
+      expect(JSON.stringify(found)).not.toContain(SECRET);
+      expect(await readdir(server)).toEqual(before);
+    },
+  );
+
+  it.each([
+    ["the same token under two PIDs", { pid: pids.b }, {}],
+    [
+      "two creation markers for one run",
+      {},
+      { startToken: "linux:boot:other" },
+    ],
+    ["a state without its token", {}, { pidToken: undefined }],
+    ["a finished state without a PID beside a lock", {}, { pid: undefined }],
+  ])("blocks %s, even after every exit", async (_name, lock, state) => {
+    await writeFile(file("daemon.pid"), lockOf("a", lock));
+    await writeFile(file("daemon-state.json"), stateOf("a", "stopped", state));
+    await writeReport(reportOf("a", "confirmed"));
+    expect((await check(exited)).kind).toBe("blocked");
+  });
+
+  it("accepts the oldest finished state, which had no PID", async () => {
+    await writeFile(
+      file("daemon-state.json"),
+      '{"status":"stopped","updatedAt":1}',
+    );
+    expect((await check()).kind).toBe("notice");
+  });
+
+  it.each([
+    ["a truncated report", '{"pid":9001,"pidToken":"fixture-secret'],
+    ["an empty report", ""],
+    ["an unknown result", reportOf("a", "maybe")],
+    ["another PID with the same token", reportOf("a", "confirmed", { pid: 7 })],
+  ])("blocks %s instead of treating it as absent", async (_name, raw) => {
+    await writeFile(file("daemon-state.json"), stateOf("a", "running"));
+    await writeReport(raw);
+    const fixed = await check(exited);
+    expect(fixed).toMatchObject({
+      kind: "blocked",
+      reason: expect.stringContaining("daemon-shutdown.json") as string,
+    });
+    expect(JSON.stringify(fixed)).not.toContain("secret");
+    expect(await readFile(file("daemon-shutdown.json"), "utf8")).toBe(raw);
+    await rm(file("daemon-shutdown.json"));
+    await writeLegacyReport("a", raw);
+    expect((await check(exited)).kind).toBe("blocked");
+  });
+
+  it("changes its fingerprint with the lock, state or report", async () => {
+    await writeFile(file("daemon-state.json"), stateOf("a", "stopped"));
+    const seen = [await check(exited)];
+    expect(await check(exited)).toEqual(seen[0]);
+    await writeReport(reportOf("b", "confirmed"));
+    seen.push(await check(exited));
+    await writeReport(reportOf("b", "confirmed", { recordedAt: 2 }));
+    seen.push(await check(exited));
+    await writeFile(file("daemon.pid"), lockOf("a"));
+    seen.push(await check(exited));
+    await writeFile(file("daemon-state.json"), stateOf("a", "running"));
+    seen.push(await check(exited));
+    expect(new Set(seen.map(({ fingerprint }) => fingerprint)).size).toBe(5);
+  });
+
+  it("waits for a finishing service and then believes its last records", async () => {
+    // This live process stands in for the service; `present` decides its exit.
+    let present = true;
+    await writeFile(file("daemon.pid"), lockOf("own"));
+    await writeFile(file("daemon-state.json"), stateOf("own", "stopping"));
+    const matchProcess = (): Promise<ProcessMatch> =>
+      Promise.resolve(present ? "same" : "gone");
+    const options = { home: directory, matchProcess };
+    await expect(inspectInstallation(options)).resolves.toMatchObject({
+      kind: "blocked",
+      reason: expect.stringContaining("shutting down") as string,
+    });
+    const waiting = inspectInstallation({ ...options, waitMs: 12_000 });
+    await delay(80);
+    await writeFile(file("daemon-state.json"), stateOf("own", "stopped"));
+    await rm(file("daemon.pid"));
+    await writeReport(reportOf("own", "confirmed"));
+    present = false;
+    await expect(waiting).resolves.toMatchObject({ kind: "clear" });
+  });
+
+  it("gives up when another service starts during the wait", async () => {
+    await writeFile(file("daemon-state.json"), stateOf("own", "stopped"));
+    const waiting = check({ own: "same", b: "same" }, 12_000);
+    await delay(80);
+    await writeFile(file("daemon.pid"), lockOf("b"));
+    await expect(waiting).resolves.toMatchObject({
+      kind: "blocked",
+      reason: expect.stringContaining("changed") as string,
+    });
+  });
+
+  it("does not take a finished wait for a reused PID", async () => {
+    const legacy = { startToken: undefined };
+    await writeFile(
+      file("daemon-state.json"),
+      stateOf("own", "stopped", legacy),
+    );
+    await writeReport(reportOf("own", "confirmed"));
+    const started = performance.now();
+    await expect(check({}, 300)).resolves.toMatchObject({
+      kind: "blocked",
+      reason: expect.stringContaining("Cannot verify") as string,
+    });
+    expect(performance.now() - started).toBeGreaterThanOrEqual(300);
+    expect(performance.now() - started).toBeLessThan(1_500);
   });
 });

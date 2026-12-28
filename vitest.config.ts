@@ -65,6 +65,13 @@ export default defineConfig({
         ),
       },
       {
+        find: "ohbaby-agent/process-identity",
+        replacement: resolve(
+          __dirname,
+          "./packages/ohbaby-agent/src/shell/process-identity.ts",
+        ),
+      },
+      {
         find: "ohbaby-agent",
         replacement: resolve(__dirname, "./packages/ohbaby-agent/src/index.ts"),
       },
@@ -75,6 +82,13 @@ export default defineConfig({
       {
         find: "ohbaby-cli",
         replacement: resolve(__dirname, "./packages/ohbaby-cli/src/index.ts"),
+      },
+      {
+        find: "ohbaby-server/startup-records",
+        replacement: resolve(
+          __dirname,
+          "./packages/ohbaby-server/src/runtime/daemon/startup-records.ts",
+        ),
       },
       {
         find: "ohbaby-server",

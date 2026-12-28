@@ -10,7 +10,14 @@ import {
 import { lstat } from "node:fs/promises";
 import { FilePidFile } from "./pid-file.js";
 import type { SharedServiceStatus } from "./shared-service.js";
-import type { MatchProcess } from "./startup-records.js";
+import {
+  QUIT_FIRST,
+  inspectInstallationRecords,
+  type InspectInstallationRecordsOptions,
+  type InstallationCheck,
+  type InstallationRecords,
+  type MatchProcess,
+} from "./startup-records.js";
 import { JsonDaemonStateFile, readMatchingCleanup } from "./state-file.js";
 import { resolveDaemonScope, type ResolveDaemonScopeOptions } from "./scope.js";
 import { daemonAuthHeader } from "../../auth/token.js";
@@ -32,8 +39,12 @@ export interface StopDaemonResult {
 }
 
 export interface StopDaemonFromStateOptions extends ResolveDaemonScopeOptions {
-  /** Uses authenticated idle-only shutdown, bound to the caller's inspection. */
-  readonly idleTarget?: DaemonIdentity;
+  /**
+   * Uses authenticated idle-only shutdown, bound to the caller's inspection.
+   * With a confirmation from inspectDaemonForUpgrade, it only stops a verified
+   * shared service whose connections and work are still the ones seen then.
+   */
+  readonly idleTarget?: DaemonIdentity & { readonly confirmation?: string };
   /** Only interactive manual stops may consent to interrupt work. */
   readonly confirm?: (
     impact: Omit<SharedServiceStatus, "confirmation" | "packageVersion">,
@@ -121,27 +132,23 @@ function matchesIdentity(
   return record?.pid === target.pid && record.token === target.token;
 }
 
-/**
- * The daemon writes its final state before releasing the PID lock. Once the
- * lock is gone, its historical PID may belong to another process.
- */
-function exitedWithoutLock(
+/** A PID lock alone does not identify the process listening on the old port. */
+async function matchOwner(
   state: DaemonState,
   lock: DaemonPidRecord | undefined,
-): boolean {
-  return !lock && (state.status === "stopped" || state.status === "crashed");
-}
-
-/** The recorded service has exited and its PID, if in use, is someone else's. */
-async function hasExited(
-  { pid, startToken }: DaemonState,
   matchProcess: MatchProcess,
-): Promise<boolean> {
-  return (
-    pid !== undefined &&
-    startToken !== undefined &&
-    (await matchProcess({ pid, startToken })) === "gone"
-  );
+): Promise<"same" | "gone" | "unverified"> {
+  if (
+    !state.pid ||
+    (state.startToken &&
+      lock?.startToken &&
+      lock.startToken !== state.startToken)
+  )
+    return "unverified";
+  return matchProcess({
+    pid: state.pid,
+    startToken: lock?.startToken ?? state.startToken,
+  });
 }
 
 class ShutdownRefusedError extends Error {
@@ -243,7 +250,7 @@ async function requestService(
   target: DaemonIdentity,
   signal: AbortSignal,
   path: "/api/shutdown/idle" | "/api/service/stop" | "/api/service/status",
-  extra?: { mode: "manual" | "maintenance"; confirmation?: string },
+  extra?: { mode: "manual" | "maintenance" | "update"; confirmation?: string },
 ): Promise<string | undefined> {
   if (!state.host || !state.port || !state.authToken)
     throw new Error("Daemon authentication identity is unavailable");
@@ -300,12 +307,15 @@ async function readServiceStatus(
   state: DaemonState,
   target: DaemonIdentity,
   timeoutMs = 5000,
+  // "update" also reports work owned by other processes.
+  mode?: "update",
 ): Promise<SharedServiceStatus> {
   const body = await requestService(
     state,
     target,
     AbortSignal.timeout(timeoutMs),
     "/api/service/status",
+    mode && { mode },
   );
   const status = JSON.parse(body ?? "null") as SharedServiceStatus | null;
   if (
@@ -360,7 +370,7 @@ export type DaemonMaintenanceStatus =
 
 /** Reads identity and cleanup records without opening the workspace database. */
 export async function inspectDaemonForMaintenance(
-  options: ResolveDaemonScopeOptions,
+  options: ResolveDaemonScopeOptions & { readonly matchProcess?: MatchProcess },
 ): Promise<DaemonMaintenanceStatus> {
   const blocked = (reason: string): DaemonMaintenanceStatus => ({
     kind: "blocked",
@@ -382,16 +392,17 @@ export async function inspectDaemonForMaintenance(
     const target = { pid: state.pid, token: state.pidToken };
     if (lock && !matchesIdentity(lock, target))
       return blocked("The daemon state and process lock do not match.");
-    const liveness = exitedWithoutLock(state, lock)
-      ? "dead"
-      : observeProcess(target.pid);
-    if (liveness === "unknown")
-      return blocked(`Could not verify daemon process ${String(target.pid)}.`);
-    if (liveness === "alive") {
+    const owner = await matchOwner(
+      state,
+      lock,
+      options.matchProcess ?? matchRecordedProcess,
+    );
+    if (owner !== "gone") {
       if (!lock || state.status !== "running")
         return blocked(
           "The daemon is starting, stopping, or has an unverifiable process lock. Try again after it settles.",
         );
+      if (owner !== "same") return blocked(QUIT_FIRST);
       const desktop = state.shared
         ? (await readServiceStatus(state, target)).desktop
         : state.desktop === true;
@@ -410,6 +421,109 @@ export async function inspectDaemonForMaintenance(
     return { kind: "stopped", target };
   } catch (error) {
     return blocked(error instanceof Error ? error.message : String(error));
+  }
+}
+
+export type DaemonUpgradeStatus =
+  | (Pick<InstallationCheck, "fingerprint" | "reason"> & {
+      readonly kind: "clear" | "notice" | "risk";
+      /** The service whose exit was verified, when the records name one. */
+      readonly target?: DaemonIdentity;
+    })
+  | {
+      readonly kind: "running";
+      readonly fingerprint: string;
+      readonly target: DaemonIdentity;
+      readonly service: SharedServiceStatus;
+    }
+  | { readonly kind: "blocked"; readonly reason: string };
+
+interface InspectDaemonForUpgradeOptions
+  extends
+    ResolveDaemonScopeOptions,
+    Pick<InspectInstallationRecordsOptions, "waitMs" | "onWaiting"> {
+  readonly matchProcess?: MatchProcess;
+}
+
+const SEVERITY: readonly InstallationRecords["kind"][] = [
+  "clear",
+  "notice",
+  "risk",
+  "running",
+  "blocked",
+];
+
+/**
+ * Upgrades check old cleanup reports separately from a manual stop or uninstall.
+ */
+export async function inspectDaemonForUpgrade({
+  matchProcess = matchRecordedProcess,
+  onWaiting,
+  waitMs,
+  ...scopeOptions
+}: InspectDaemonForUpgradeOptions = {}): Promise<DaemonUpgradeStatus> {
+  try {
+    const scope = await resolveDaemonScope(scopeOptions);
+    const inspect = (
+      pidPath: string,
+      statePath: string,
+    ): Promise<InstallationRecords> =>
+      inspectInstallationRecords({
+        matchProcess,
+        onWaiting,
+        pidPath,
+        statePath,
+        waitMs,
+      });
+    let found = await inspect(scope.pidFilePath, scope.stateFilePath);
+    let { fingerprint } = found;
+    if (
+      found.kind !== "blocked" &&
+      !found.records.lock &&
+      !found.records.state
+    ) {
+      // Services used to keep their records in the project.
+      const legacy = await inspect(
+        scope.legacyPidFilePath,
+        scope.legacyStateFilePath,
+      );
+      fingerprint += legacy.fingerprint;
+      if (SEVERITY.indexOf(legacy.kind) > SEVERITY.indexOf(found.kind))
+        found = legacy;
+    }
+    const { kind, reason, records } = found;
+    if (kind === "blocked") return { kind, reason: reason ?? QUIT_FIRST };
+    const { state } = records;
+    const target =
+      state?.pid && state.pidToken
+        ? { pid: state.pid, token: state.pidToken }
+        : undefined;
+    if (kind !== "running") return { kind, reason, fingerprint, target };
+    if (!state?.shared || !target)
+      return {
+        kind: "blocked",
+        reason: `An older ohbaby service is still running. ${QUIT_FIRST}`,
+      };
+    try {
+      const service = await readServiceStatus(
+        state,
+        target,
+        undefined,
+        "update",
+      );
+      return { kind, fingerprint, target, service };
+    } catch (error) {
+      const detail =
+        error instanceof ShutdownRefusedError
+          ? error.message
+          : "The running ohbaby service did not report its status.";
+      return { kind: "blocked", reason: `${detail} ${QUIT_FIRST}` };
+    }
+  } catch (error) {
+    return {
+      kind: "blocked",
+      reason: error instanceof Error ? error.message : String(error),
+    };
   }
 }
 
@@ -462,9 +576,7 @@ async function observeDaemonStop(
         ...(reason ? { reason } : {}),
       };
     };
-    const initial = exitedWithoutLock(state, lock)
-      ? "dead"
-      : observe(target.pid);
+    const initial = observe(target.pid);
     if (initial === "unknown")
       return failure("Process liveness could not be verified", target);
     if (initial === "dead") {
@@ -477,10 +589,22 @@ async function observeDaemonStop(
         "Refusing to stop daemon: state does not match the live pid lock",
         target,
       );
+    // Neither an idle check nor manual consent authorizes a replacement PID.
+    const bound = options.idleTarget?.confirmation;
+    const owner = await matchOwner(
+      state,
+      lock,
+      options.matchProcess ?? matchRecordedProcess,
+    );
+    if ((bound !== undefined && !state.shared) || owner !== "same")
+      return failure(QUIT_FIRST, target);
     // Recheck the lock immediately before the only shutdown request. Production
     // uses authenticated HTTP, so a recycled unrelated PID is never signalled.
     const current = await pidFile.read();
-    if (!matchesIdentity(current, target))
+    if (
+      !matchesIdentity(current, target) ||
+      current?.startToken !== lock?.startToken
+    )
       return failure(
         "Daemon pid lock identity changed before shutdown",
         target,
@@ -500,7 +624,7 @@ async function observeDaemonStop(
           signal,
           "/api/service/stop",
           options.idleTarget
-            ? { mode: "maintenance" }
+            ? { mode: "maintenance", confirmation: bound }
             : { mode: "manual", confirmation },
         );
       else if (options.idleTarget)
@@ -522,12 +646,25 @@ async function observeDaemonStop(
       }
       requestError = error instanceof Error ? error.message : String(error);
     }
+    let nextCheck = 0;
     while (Date.now() < deadlineAt) {
       const liveness = observe(target.pid);
       if (liveness === "dead")
         return await confirmed(requestError === undefined);
-      if (liveness === "unknown")
-        return failure("Process liveness could not be verified", target);
+      if (
+        liveness === "unknown" ||
+        (state.startToken && Date.now() >= nextCheck)
+      ) {
+        const current = await matchOwner(
+          state,
+          lock,
+          options.matchProcess ?? matchRecordedProcess,
+        );
+        if (current === "gone")
+          return await confirmed(requestError === undefined);
+        if (current !== "same") return failure(QUIT_FIRST, target);
+        nextCheck = Date.now() + 1000;
+      }
       const currentLock = await pidFile.read();
       if (
         currentLock &&
@@ -560,21 +697,28 @@ export async function stopDaemonFromState(
   try {
     const files = await readDaemonIdentity(options);
     const { state, lock } = files;
-    // Settle this before any request: another program may own the PID and the
-    // port by now. Upgrade checks keep their own rules.
+    // Check before sending credentials, and again after a possible user prompt.
     if (
       !options.idleTarget &&
       state?.pid &&
       state.pidToken &&
+      (state.startToken || lock?.startToken || state.shared || !lock) &&
       (!lock ||
-        matchesIdentity(lock, { pid: state.pid, token: state.pidToken })) &&
-      (await hasExited(state, options.matchProcess ?? matchRecordedProcess))
-    )
-      return {
-        processExit: "not-running",
-        cleanup: "unknown",
-        target: { pid: state.pid, token: state.pidToken },
-      };
+        matchesIdentity(lock, { pid: state.pid, token: state.pidToken }))
+    ) {
+      const owner = await matchOwner(
+        state,
+        lock,
+        options.matchProcess ?? matchRecordedProcess,
+      );
+      if (owner !== "same")
+        return {
+          processExit: owner === "gone" ? "not-running" : "unconfirmed",
+          cleanup: "unknown",
+          target: { pid: state.pid, token: state.pidToken },
+          ...(owner === "unverified" ? { reason: QUIT_FIRST } : {}),
+        };
+    }
     let confirmation: string | undefined;
     if (
       !options.idleTarget &&

@@ -4,25 +4,37 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ProcessMatch } from "ohbaby-agent";
+import type { DaemonUpgradeStatus } from "ohbaby-server";
 import {
+  reviewUpgrade,
+  runUninstallPreflight,
   runUpgradePreflight,
-  type UpgradePreflightOptions,
+  type InstallPreflightOptions,
+  type UpgradePreflightRuntime,
 } from "./preflight.js";
 import * as windowsProcesses from "./windows-processes.js";
 
-const { resolveOhbabyHome } =
+const { resolveOhbabyHome, readProcessStart } =
   await vi.importActual<typeof import("ohbaby-agent")>("ohbaby-agent");
-const { inspectDaemonForMaintenance, stopDaemonFromState } =
-  await vi.importActual<typeof import("ohbaby-server")>("ohbaby-server");
+const {
+  inspectDaemonForMaintenance,
+  inspectDaemonForUpgrade,
+  stopDaemonFromState,
+} = await vi.importActual<typeof import("ohbaby-server")>("ohbaby-server");
 
 const deadPid = 2_000_000_000;
 const currentPid = process.pid;
+const current = await readProcessStart(currentPid);
+if (current.state !== "present") throw new Error("Process start unavailable");
+const marker = (pid: number) =>
+  pid === currentPid ? current.startToken : undefined;
 const pidToken = "original";
 let home: string;
 let daemon: string;
 
-function preflight(overrides: Partial<UpgradePreflightOptions> = {}) {
-  return runUpgradePreflight(
+function preflight(overrides: Partial<InstallPreflightOptions> = {}) {
+  return runUninstallPreflight(
     {
       installMethod: { kind: "script", installDir: join(home, "install") },
       env: { ...process.env, OHBABY_HOME: home },
@@ -50,6 +62,7 @@ async function writeDaemonState(
     JSON.stringify({
       pid,
       pidToken: token,
+      startToken: marker(pid),
       status: "running",
       updatedAt: 1,
       ...endpoint,
@@ -62,7 +75,7 @@ async function writeDaemonState(
 async function writeLock(pid: number, token = pidToken) {
   await writeFile(
     join(daemon, "daemon.pid"),
-    JSON.stringify({ pid, token, startedAt: 1 }),
+    JSON.stringify({ pid, token, startedAt: 1, startToken: marker(pid) }),
   );
 }
 
@@ -94,7 +107,7 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true });
 });
 
-describe("upgrade preflight", () => {
+describe("uninstall preflight", () => {
   it("protects a legacy desktop service before Windows checks or shutdown", async () => {
     const list = vi
       .spyOn(windowsProcesses, "findWindowsInstallBlockers")
@@ -283,4 +296,255 @@ describe("upgrade preflight", () => {
       }
     });
   }
+});
+
+describe("upgrade review and preflight", () => {
+  const script = { kind: "script" as const, installDir: "/install" };
+  let match: ProcessMatch;
+  let stop: ReturnType<
+    typeof vi.fn<UpgradePreflightRuntime["stopDaemonFromState"]>
+  >;
+
+  beforeEach(() => {
+    match = "gone";
+    stop = vi.fn();
+  });
+
+  /** Real records on disk, unless a test scripts what the service reports. */
+  function runtime(
+    ...scripted: readonly DaemonUpgradeStatus[]
+  ): Omit<UpgradePreflightRuntime, "inspectDaemonForMaintenance"> {
+    const remaining = [...scripted];
+    return {
+      resolveOhbabyHome,
+      stopDaemonFromState: stop,
+      inspectDaemonForUpgrade: (options) => {
+        const next = remaining.shift();
+        return next
+          ? Promise.resolve(next)
+          : inspectDaemonForUpgrade({
+              ...options,
+              workdir: home,
+              matchProcess: () => Promise.resolve(match),
+            });
+      },
+    };
+  }
+
+  const environment = (): NodeJS.ProcessEnv => ({
+    OHBABY_HOME: home,
+    OHBABY_LOG_DIR: join(home, "logs"),
+  });
+
+  async function review(using = runtime(), platform?: NodeJS.Platform) {
+    return reviewUpgrade({ env: environment(), platform }, using);
+  }
+
+  async function approve(using = runtime()) {
+    const result = await review(using);
+    if (!result.ok) throw new Error(result.reasons.join("\n"));
+    return result;
+  }
+
+  it("asks nothing extra without records or after a confirmed exit", async () => {
+    for (const prepare of [
+      () => Promise.resolve(),
+      async () => {
+        await writeDaemonState(deadPid);
+        await writeReport("daemon-shutdown.json");
+      },
+    ]) {
+      await prepare();
+      const { daemon, needsYes, warnings } = await approve();
+      expect({ needsYes, warnings }).toEqual({ needsYes: false, warnings: [] });
+      await expect(
+        runUpgradePreflight(
+          { approved: daemon, installMethod: script, env: environment() },
+          runtime(),
+        ),
+      ).resolves.toEqual({ ok: true, stoppedDaemon: false });
+    }
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  it("reminds about a missing report and needs a yes for an unconfirmed one", async () => {
+    await writeDaemonState(deadPid);
+    const reminder = await approve();
+    expect(reminder.needsYes).toBe(false);
+    expect(reminder.warnings.join("\n")).toContain(
+      "Tasks may still be running",
+    );
+    await writeReport("daemon-shutdown.json", pidToken, "unconfirmed");
+    const risk = await approve();
+    expect(risk.needsYes).toBe(true);
+    expect(risk.warnings.join("\n")).toContain(join(home, "logs", "serve"));
+
+    const options = {
+      installMethod: script,
+      env: environment(),
+    };
+    await expect(
+      runUpgradePreflight({ ...options, approved: risk.daemon }, runtime()),
+    ).resolves.toMatchObject({ ok: true });
+    // The reminder was about other evidence, so its answer no longer counts.
+    await expect(
+      runUpgradePreflight({ ...options, approved: reminder.daemon }, runtime()),
+    ).resolves.toMatchObject({
+      ok: false,
+      reasons: [expect.stringContaining("changed")],
+    });
+    await writeLock(deadPid, "successor");
+    await expect(
+      runUpgradePreflight({ ...options, approved: risk.daemon }, runtime()),
+    ).resolves.toMatchObject({ ok: false });
+  });
+
+  it("blocks an unverified process and names the logs", async () => {
+    await writeDaemonState(currentPid);
+    await writeLock(currentPid);
+    match = "unverified";
+    await expect(review()).resolves.toMatchObject({
+      ok: false,
+      reasons: [
+        expect.stringContaining("Cannot verify"),
+        expect.stringContaining(join(home, "logs", "serve")),
+      ],
+    });
+  });
+
+  const target = { pid: deadPid, token: pidToken };
+  const running = (
+    service: object = {},
+    fingerprint = "running",
+  ): Extract<DaemonUpgradeStatus, { kind: "running" }> => ({
+    kind: "running",
+    fingerprint,
+    target,
+    service: {
+      desktop: false,
+      foreground: false,
+      web: 0,
+      tui: 0,
+      reasons: [],
+      confirmation: "seen",
+      packageVersion: "0.1.27",
+      ...service,
+    },
+  });
+
+  it("explains which connections an update would end", async () => {
+    await expect(approve(runtime(running()))).resolves.toMatchObject({
+      needsYes: false,
+      warnings: [],
+    });
+    const connected = await approve(
+      runtime(running({ foreground: true, web: 1, tui: 2 })),
+    );
+    expect(connected.needsYes).toBe(true);
+    expect(connected.warnings[0]).toContain(
+      "end the foreground ohbaby serve command and disconnect 1 Web client and disconnect 2 remote TUIs",
+    );
+    await expect(
+      review(runtime(running({ desktop: true })), "darwin"),
+    ).resolves.toMatchObject({
+      ok: false,
+      reasons: [expect.stringContaining("Command+Q")],
+    });
+    await expect(
+      review(runtime(running({ reasons: ["Active \u001b[31mprompt"] }))),
+    ).resolves.toMatchObject({
+      ok: false,
+      reasons: [expect.stringContaining("unfinished work"), "Active prompt"],
+    });
+  });
+
+  const preflightRunning = (
+    ...later: readonly DaemonUpgradeStatus[]
+  ): ReturnType<typeof runUpgradePreflight> =>
+    runUpgradePreflight(
+      { approved: running(), installMethod: script, env: environment() },
+      runtime(...later),
+    );
+  const exited = {
+    processExit: "confirmed",
+    cleanup: "confirmed",
+    requestAccepted: true,
+    target,
+  } as const;
+
+  it("binds the stop to the connections that were approved", async () => {
+    stop.mockResolvedValue(exited);
+    await expect(
+      preflightRunning(running(), {
+        kind: "clear",
+        fingerprint: "after",
+        target,
+      }),
+    ).resolves.toEqual({ ok: true, stoppedDaemon: true });
+    expect(stop).toHaveBeenCalledOnce();
+    expect(stop).toHaveBeenCalledWith(
+      expect.objectContaining({
+        idleTarget: { ...target, confirmation: "seen" },
+      }),
+    );
+    stop.mockClear();
+    for (const changed of [
+      running({ confirmation: "other" }),
+      running({}, "successor"),
+      { kind: "clear", fingerprint: "running" } as const,
+    ])
+      await expect(preflightRunning(changed)).resolves.toMatchObject({
+        ok: false,
+        reasons: [expect.stringContaining("changed")],
+      });
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { kind: "notice", fingerprint: "after", target } as const,
+    { kind: "risk", fingerprint: "after", target } as const,
+    { kind: "blocked", reason: "unverified" } as const,
+    {
+      kind: "clear",
+      fingerprint: "after",
+      target: { ...target, token: "successor" },
+    } as const,
+  ])(
+    "does not install when its own stop leaves $kind behind",
+    async (after) => {
+      stop.mockResolvedValue({ ...exited, cleanup: "unknown" });
+      await expect(preflightRunning(running(), after)).resolves.toMatchObject({
+        ok: false,
+        stoppedDaemon: true,
+        reasons: expect.arrayContaining([
+          expect.stringContaining("run ohbaby update again"),
+        ]) as string[],
+      });
+    },
+  );
+
+  it("ignores only a verified running service in the Windows npm check", async () => {
+    const list = vi
+      .spyOn(windowsProcesses, "findWindowsInstallBlockers")
+      .mockResolvedValue([71]);
+    const check = (
+      approved: Parameters<typeof runUpgradePreflight>[0]["approved"],
+    ) =>
+      runUpgradePreflight(
+        {
+          approved,
+          env: environment(),
+          installMethod: { kind: "npm", prefix: home },
+          platform: "win32",
+        },
+        runtime(approved),
+      );
+    await expect(check(running())).resolves.toMatchObject({
+      ok: false,
+      reasons: [expect.stringContaining("PID 71")],
+    });
+    await check({ kind: "notice", fingerprint: "reused", target });
+    expect(list.mock.calls.map(([, pid]) => pid)).toEqual([deadPid, undefined]);
+    expect(stop).not.toHaveBeenCalled();
+  });
 });

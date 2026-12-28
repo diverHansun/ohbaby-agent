@@ -73,7 +73,7 @@ async function uninstall(
       dataRoot: join(home, ".ohbaby", "data"),
       databasePath: join(home, ".ohbaby", "data", "ohbaby.db"),
     }),
-    runUpgradePreflight: () =>
+    runUninstallPreflight: () =>
       Promise.resolve({ ok: true as const, stoppedDaemon: false }),
     setExitCode: (code: number) => {
       exitCode = code;

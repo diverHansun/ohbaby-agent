@@ -31,7 +31,10 @@
     const change =
       version && currentVersion ? `${currentVersion} → ${version}` : current;
     // Without a main window behind it, this one also has to offer a way out.
-    const quit = recovery ? [QUIT] : [];
+    const quit = recovery || state.detached ? [QUIT] : [];
+    const logs =
+      state.showLogs && state.logs && t("logLocation", { path: state.logs });
+    const cliUpdated = state.cliUpdated && t("cliUpdated");
 
     if (state.confirmStop)
       return {
@@ -44,6 +47,16 @@
             label: t("stop"),
             primary: true,
           },
+        ],
+      };
+    if (state.confirmUpdate)
+      return {
+        title: t("waiting"),
+        meta: change,
+        body: [message, logs, cliUpdated || t("appOnly")],
+        actions: [
+          { action: "cancel", label: t("cancel"), focus: true },
+          { action: "confirm", label: t("recheck"), primary: true },
         ],
       };
 
@@ -98,7 +111,13 @@
         return {
           title: message ? t("waiting") : t("ready"),
           meta: change,
-          body: [message || t("finish")],
+          body: [
+            message || t("finish"),
+            hint && t(hint),
+            state.file && t("fileName", { file: state.file }),
+            logs,
+            message && cliUpdated,
+          ],
           notes: true,
           ring: "progress",
           percent: 100,
@@ -128,6 +147,7 @@
           body: [
             state.detail && t(state.detail),
             state.errorCode,
+            cliUpdated,
             hint && t(hint),
             state.reason,
           ],

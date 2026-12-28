@@ -1438,6 +1438,7 @@ describe("startDaemonServer", () => {
         stopDaemonFromState({
           homeDirectory: tempDir,
           kill,
+          matchProcess: () => Promise.resolve("same"),
           observeProcess: vi
             .fn()
             .mockReturnValueOnce("alive")
