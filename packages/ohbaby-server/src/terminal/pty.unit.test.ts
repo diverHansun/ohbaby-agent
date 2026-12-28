@@ -3,10 +3,32 @@ import { afterEach, expect, it, vi } from "vitest";
 afterEach(() => {
   vi.doUnmock("@lydell/node-pty");
   vi.doUnmock("./macos-session.js");
+  vi.doUnmock("./process-tree.js");
   vi.doUnmock("node:fs");
   vi.doUnmock("node:path");
   vi.resetModules();
   vi.unstubAllGlobals();
+});
+
+it("refuses to start a Linux shell without process inspection", async () => {
+  vi.stubGlobal(
+    "process",
+    Object.create(process, { platform: { value: "linux" } }),
+  );
+  const spawn = vi.fn();
+  vi.doMock("@lydell/node-pty", () => ({ spawn }));
+  vi.doMock("./process-tree.js", () => ({
+    readProcessTable: (): Promise<never> =>
+      Promise.reject(new Error("Install procps")),
+  }));
+  const { spawnTerminalPty } = await import("./pty.js");
+  await expect(
+    spawnTerminalPty(
+      { file: "/bin/sh", args: [], cwd: "/tmp", env: {} },
+      { cols: 80, rows: 24 },
+    ),
+  ).rejects.toThrow("Install procps");
+  expect(spawn).not.toHaveBeenCalled();
 });
 
 it.each(["Path", "PATH", "path"])(

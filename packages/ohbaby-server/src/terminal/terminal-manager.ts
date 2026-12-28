@@ -8,7 +8,7 @@ import {
   type TerminalInfo,
 } from "ohbaby-sdk";
 import type { TerminalPty } from "./pty.js";
-import { TerminalError } from "./errors.js";
+import { LINUX_PS_REQUIRED, TerminalError } from "./errors.js";
 import { TerminalSession, type TerminalRecord } from "./terminal-session.js";
 
 export interface TerminalLocation {
@@ -324,8 +324,18 @@ export class TerminalManager {
       const failures = results.flatMap((result) =>
         result.status === "rejected" ? [result.reason as unknown] : [],
       );
-      if (failures.length)
-        throw new AggregateError(failures, "Terminal cleanup failed");
+      if (failures.length) {
+        // The shutdown report contains the aggregate message only. Preserve
+        // actionable dependency guidance without copying arbitrary PTY errors.
+        const missingPs = failures.some(
+          (error) =>
+            error instanceof Error && error.message === LINUX_PS_REQUIRED,
+        );
+        throw new AggregateError(
+          failures,
+          missingPs ? LINUX_PS_REQUIRED : "Terminal cleanup failed",
+        );
+      }
     })();
     return this.stopPromise;
   }
