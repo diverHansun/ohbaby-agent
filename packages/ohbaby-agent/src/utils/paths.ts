@@ -52,6 +52,22 @@ export function contains(parent: string, child: string): boolean {
   );
 }
 
+/**
+ * The macOS and Windows apps read this code from runtime.asar. The system cannot
+ * start or open a file inside an archive, so use the real copy packed beside it.
+ */
+export function unpackedPath(file: string): string {
+  if (
+    !("resourcesPath" in process) ||
+    typeof process.resourcesPath !== "string"
+  )
+    return file;
+  const archive = path.join(process.resourcesPath, "runtime.asar");
+  return file.startsWith(archive + path.sep)
+    ? archive + ".unpacked" + file.slice(archive.length)
+    : file;
+}
+
 export function overlaps(first: string, second: string): boolean {
   return containsOrEqual(first, second) || containsOrEqual(second, first);
 }
