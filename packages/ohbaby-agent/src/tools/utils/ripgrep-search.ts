@@ -1,3 +1,4 @@
+import { unpackedPath } from "../../utils/paths.js";
 import { sliceHeadSafe } from "../../utils/truncate.js";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
@@ -64,7 +65,8 @@ export function resolveBundledRipgrepPath(): string {
     // Keep platform package resolution lazy: a missing optional package must not
     // prevent importing tools or starting the application.
     const require = createRequire(import.meta.url);
-    return (require("@vscode/ripgrep") as { rgPath: string }).rgPath;
+    const { rgPath } = require("@vscode/ripgrep") as { rgPath: string };
+    return unpackedPath(rgPath);
   } catch (error) {
     throw new Error(
       "Search unavailable: the bundled ripgrep platform package is missing or damaged. Reinstall application dependencies including optional packages.",

@@ -287,10 +287,12 @@ test("a new service inherits the completed login PATH", async (t) => {
 
 test("desktop leaves database and storage defaults to the Web CLI", async (t) => {
   const { start, cliDir } = await fixture(t);
+  process.env.ELECTRON_NO_ASAR = "1";
   await writeFile(
     join(cliDir, "dist", "bin.js"),
     `
     const assert = require("node:assert/strict");
+    assert.equal(process.env.ELECTRON_NO_ASAR, undefined);
     assert.equal(process.env.OHBABY_SHARED_DAEMON, "1");
     assert.equal(process.env.OHBABY_DESKTOP_KEY,undefined);
     assert.equal(process.env.OHBABY_DB_PATH, undefined);
@@ -1100,6 +1102,11 @@ test("the deadline cancels a pending attach but not an established connection", 
 test("a packaged app loads the same checks from its bundled runtime", async (t) => {
   const { start, server, cliDir } = await fixture(t);
   const resources = join(cliDir, "resources");
+  const modules = join(
+    resources,
+    process.platform === "linux" ? "runtime" : "runtime.asar",
+    "node_modules",
+  );
   const previous = process.resourcesPath;
   process.resourcesPath = resources;
   t.after(() => (process.resourcesPath = previous));
@@ -1113,7 +1120,7 @@ test("a packaged app loads the same checks from its bundled runtime", async (t) 
       "ohbaby-server/dist/startup-records.js",
     ],
   ]) {
-    const path = join(resources, "runtime", "node_modules", target);
+    const path = join(modules, target);
     await mkdir(dirname(path), { recursive: true });
     await writeFile(join(dirname(path), "package.json"), '{"type":"module"}');
     await writeFile(
@@ -1133,7 +1140,7 @@ test("a packaged app loads the same checks from its bundled runtime", async (t) 
   assert.match(found.reason, /\bdaemon-state\.json\b/);
   // The Linux package smoke test runs under Node, outside Electron.
   delete process.resourcesPath;
-  const packagedCli = join(resources, "runtime", "node_modules", "ohbaby-cli");
+  const packagedCli = join(modules, "ohbaby-cli");
   await require("node:fs/promises").cp(
     join(cliDir, "dist"),
     join(packagedCli, "dist"),

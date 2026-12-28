@@ -1,7 +1,10 @@
 import { accessSync, constants, statSync } from "node:fs";
+import { createRequire } from "node:module";
 import { basename, delimiter, isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 import type { IPty } from "@lydell/node-pty";
+import { unpackedPath } from "ohbaby-agent";
 import { ensureMacosSessionSupport } from "./macos-session.js";
 import { shellLaunchCandidates, type ShellLaunch } from "./shell-launch.js";
 import {
@@ -39,7 +42,18 @@ interface Exit {
 interface Disposable {
   dispose(): void;
 }
-let nativeModule: Promise<typeof import("@lydell/node-pty")> | undefined;
+type NodePty = typeof import("@lydell/node-pty");
+let nativeModule: Promise<NodePty> | undefined;
+
+// node-pty finds its helper program and worker scripts next to its own code,
+// so in a packaged app all of it has to load from outside the archive.
+async function loadNodePty(): Promise<NodePty> {
+  const file = createRequire(import.meta.url).resolve("@lydell/node-pty");
+  const real = unpackedPath(file);
+  return real === file
+    ? import("@lydell/node-pty")
+    : ((await import(pathToFileURL(real).href)) as NodePty);
+}
 
 class NativeTerminalPty implements TerminalPty {
   private readonly dataListeners = new Set<(data: string) => void>();
@@ -298,7 +312,7 @@ export async function spawnTerminalPty(
   if (!["darwin", "linux", "win32"].includes(process.platform))
     throw new Error("Terminal is unsupported on this platform");
   // Cache the rejected promise as well: a missing native binary must not break serve startup.
-  nativeModule ??= import("@lydell/node-pty");
+  nativeModule ??= loadNodePty();
   const nodePty = await nativeModule;
   if (process.platform === "darwin") await ensureMacosSessionSupport();
   // Verify the session columns before creating a shell we could not clean up.

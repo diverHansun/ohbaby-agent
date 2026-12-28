@@ -81,7 +81,6 @@ for (const name of packages) {
     rmSync(join(from, "node_modules", dep), { recursive: true, force: true });
   cpSync(join(root, "packages", name, "dist"), join(from, "dist"), {
     recursive: true,
-    filter: (file) => !file.endsWith(".map") && !file.endsWith(".d.ts"),
   });
   cpSync(join(root, "LICENSE"), join(from, "LICENSE"));
   renameSync(from, to);
@@ -97,6 +96,9 @@ for (const entry of readdirSync(modules, {
     rmSync(path, { recursive: true });
   if (entry.isSymbolicLink())
     assert.equal(basename(entry.parentPath), ".bin", path);
+  // Nothing reads type declarations or source maps at run time.
+  if (entry.isFile() && /\.(?:d\.ts|map)$/.test(entry.name))
+    rmSync(path, { force: true });
 }
 verify(join(modules, "ohbaby-exec"), "full");
 // Preserve the original artwork, adding transparent margins to meet the macOS icon size.

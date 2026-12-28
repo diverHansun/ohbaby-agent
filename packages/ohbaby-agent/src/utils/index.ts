@@ -4,7 +4,13 @@ export type {
   LoadRuntimeEnvOptions,
   LoadRuntimeEnvResult,
 } from "./project-env.js";
-export { contains, containsOrEqual, normalizePath, overlaps } from "./paths.js";
+export {
+  contains,
+  containsOrEqual,
+  normalizePath,
+  overlaps,
+  unpackedPath,
+} from "./paths.js";
 export { lazy, lazyAsync } from "./lazy.js";
 export {
   isScopedSessionKeyForSession,

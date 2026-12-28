@@ -28,6 +28,7 @@ CLI 和 Web 的升级已由 [CLI 升级](../2026-11-16-cli-upgrade/README.md)议
 | [00 决策记录](improve-2/00-discussion.md) | Q1～Q4、切换顺序和失败恢复 |
 | [02 实施方案](improve-2/02-optimization-plan-and-change-scope.md) | 整体自检、交叉审查、改动范围和发布顺序 |
 | [04 测试与验收](improve-2/04-test-and-acceptance.md) | 真机数据、自动化用例、连续升级和发布条件 |
+| [05 实施与验证记录](improve-2/05-implementation-and-acceptance.md) | 各阶段已执行的验证与限制 |
 
 第二轮覆盖第一轮的 CLI 同步方式、后端打包及相应发布顺序。停服和清理检查继续生效。
 

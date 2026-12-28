@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
+import { unpackedPath } from "../../utils/paths.js";
 
 const version = z
   .string()
@@ -28,8 +29,8 @@ export function binaryName(platform: string): string {
   return platform === "win32" ? "ohbaby-exec.exe" : "ohbaby-exec";
 }
 export function readRelease(
-  root = dirname(
-    createRequire(import.meta.url).resolve("ohbaby-exec/package.json"),
+  root = unpackedPath(
+    dirname(createRequire(import.meta.url).resolve("ohbaby-exec/package.json")),
   ),
 ): Release {
   const data = z

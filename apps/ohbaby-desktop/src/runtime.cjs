@@ -42,6 +42,16 @@ function localized(error) {
     : error;
 }
 
+// Electron reads the backend from an archive. The Linux package runs it with a
+// standalone Node, which needs ordinary files.
+function bundledModules() {
+  return join(
+    process.resourcesPath,
+    process.platform === "linux" ? "runtime" : "runtime.asar",
+    "node_modules",
+  );
+}
+
 // Share the service's own reading of its records without loading the service.
 // Like the language files, these two modules run from source in development.
 function loadRecords(packaged, cli) {
@@ -57,7 +67,7 @@ function loadRecords(packaged, cli) {
   const root = !packaged
     ? resolve(__dirname, "../../../packages")
     : process.resourcesPath
-      ? join(process.resourcesPath, "runtime", "node_modules")
+      ? bundledModules()
       : resolve(cli, "..");
   const { matchRecordedProcess: matchProcess } = require(join(root, agent));
   const {
@@ -167,6 +177,8 @@ function launch(cliDir, home, cwd, packaged, signal) {
   };
   if (electron) env.ELECTRON_RUN_AS_NODE = "1";
   else delete env.ELECTRON_RUN_AS_NODE;
+  // Inherited from a terminal, this would hide the archived backend.
+  delete env.ELECTRON_NO_ASAR;
   delete env.OHBABY_DESKTOP;
   delete env.OHBABY_DESKTOP_KEY;
   env.OHBABY_SHARED_DAEMON = "1";
@@ -315,7 +327,7 @@ async function connect(
   const cli =
     cliDir ??
     (app.isPackaged
-      ? join(process.resourcesPath, "runtime", "node_modules", "ohbaby-cli")
+      ? join(bundledModules(), "ohbaby-cli")
       : resolve(__dirname, "../../../packages/ohbaby-cli"));
   const version = (await readRecord(join(cli, "package.json")))?.version;
   if (!version) throw new Error(t("missingVersion"));

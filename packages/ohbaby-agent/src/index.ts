@@ -218,6 +218,7 @@ export {
 export * from "./services/workspace-registry/index.js";
 export * from "./skill/index.js";
 export * from "./utils/index.js";
+export { resolveBundledRipgrepPath } from "./tools/utils/ripgrep-search.js";
 
 export {
   collectCleanup,
