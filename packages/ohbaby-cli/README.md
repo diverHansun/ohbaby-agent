@@ -25,7 +25,7 @@ Use your own model API and connect MCP servers or skills.
 ## Highlights
 
 - **Any model**: OpenAI, Anthropic, Zhipu, DeepSeek, Qwen/DashScope, or any OpenAI-compatible endpoint, local ones included.
-- Run `ohbaby` in the terminal or `ohbaby serve` in your browser. The [desktop app](https://github.com/diverHansun/ohbaby-agent/releases/tag/v0.1.25) shares the same local session history.
+- Run `ohbaby` for the terminal UI or `ohbaby serve` to open the web UI. Both share your local session history with the [desktop app](https://github.com/diverHansun/ohbaby-agent/releases/latest).
 - **Built-in tools**: read and edit files, run shell commands, search the web, and keep a todo list.
 - **Permissions**: risky actions wait for your approval; switch to Full access with `/permission` when you trust the task.
 - **MCP and skills**: connect [MCP](https://modelcontextprotocol.io) servers, and add skills that show up as slash commands.
@@ -33,7 +33,7 @@ Use your own model API and connect MCP servers or skills.
 
 ## Install
 
-**Upgrading from v0.1.24?** Back up your data before opening v0.1.25. The older version cannot read the upgraded database. See the [upgrade notes and desktop downloads](https://github.com/diverHansun/ohbaby-agent/releases/tag/v0.1.25).
+**Upgrading from v0.1.24 or earlier?** [Back up your data first](https://github.com/diverHansun/ohbaby-agent/releases/tag/v0.1.25). Older versions can't read the upgraded database.
 
 Each method below installs the terminal and web interfaces. Compatible versions of the desktop app and `ohbaby serve` share one local service.
 
@@ -57,9 +57,9 @@ The scripts bring their own Node.js, so you don't need to install it first.
 npm install -g ohbaby-cli
 ```
 
-This installs the `ohbaby` command. Run `ohbaby update` to update the CLI, bundled web UI and service. Update the desktop app from **Settings → About**. Run `ohbaby uninstall` to remove the CLI.
+Run `ohbaby update` to update the CLI, web UI and local service. Update the desktop app from **Settings → About**. Run `ohbaby uninstall` to remove the CLI.
 
-Finish active work and close built-in terminals before updating. If a previous shutdown couldn't be verified, check your tasks and run `ohbaby update` without `-y` to review the warning. If this update stops the service but can't confirm cleanup, it cancels the installation. Once you've checked the service, run the command again. To restore web access, run `ohbaby serve` from the original directory with the same options.
+Finish active tasks and close built-in terminals before updating. If you see a shutdown warning, check for running tasks before retrying `ohbaby update` without `-y`. To reopen the web UI, run `ohbaby serve` again with the same options from the original directory.
 
 ## Quick start
 

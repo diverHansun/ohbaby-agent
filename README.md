@@ -31,7 +31,7 @@
 
 ## Install
 
-**Upgrading from v0.1.24?** Back up your data before opening v0.1.27 in any interface. The older version cannot read the upgraded database. See the [upgrade notes](https://github.com/diverHansun/ohbaby-agent/releases/tag/v0.1.25).
+**Upgrading from v0.1.24 or earlier?** [Back up your data first](docs/releases/v0.1.25.md#before-upgrading). Older versions can't read the upgraded database.
 
 ### Desktop app
 
@@ -41,11 +41,9 @@
 | Windows x64 | [EXE](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/ohbaby-0.1.27-win-x64.exe) |
 | Linux (Ubuntu) | [x64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/ohbaby-0.1.27-linux-amd64.deb) · [ARM64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/ohbaby-0.1.27-linux-arm64.deb) |
 
-The desktop app includes its own runtime. It leaves your PATH alone and does not install the CLI. If you use v0.1.25, download and install v0.1.27 manually. The macOS app is not notarized and the Windows installer is unsigned. Your OS may warn you or block launch. Check the file against the release checksums before opening it.
+The desktop app runs on its own. To update it, go to **Settings → About** or use the installer above. For the terminal and web UI, [install the CLI separately](#terminal-and-web-ui).
 
-Starting with v0.1.26, the app and web UI can share one local service. Install the CLI separately and run `ohbaby serve` to open the web UI. The default TUI runs independently. While one window is running a task, other windows can read the conversation and draft the next message.
-
-Check **Settings → About** or use the sidebar update notice. Starting with 0.1.28, the app can also prepare an older CLI installed by the official script if the CLI supports this feature and shares the same data directory. You can retry the CLI download or update only the app. For global npm installs, the app only shows a reminder. Closing the update window during download lets you choose **Restart to update** later. Finish active tasks and close built-in terminals first. If the service is shared, the app asks before disconnecting other clients. Only the app restarts. Run `ohbaby serve` again to reopen web access.
+The macOS app isn't notarized, and the Windows installer is unsigned. Check your download against the [SHA-256 checksums](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/SHA256SUMS) before opening it.
 
 ### Terminal and web UI
 
@@ -71,9 +69,7 @@ The install script sets up its own Node.js runtime, so you don't need Node insta
 npm install -g ohbaby-cli
 ```
 
-Once installed, the CLI is available as `ohbaby`. Use `ohbaby update` to upgrade and `ohbaby uninstall` to remove it.
-
-`ohbaby update` updates the CLI, TUI and web UI. Update the desktop app from within the app. If the previous service exited without confirming cleanup, check for leftover tasks before accepting the warning during a manual update. If cleanup fails during this update, installation stops. The app keeps the download. Retrying and accepting the warning updates only the app. Run `ohbaby serve` again to resume web access after a CLI upgrade.
+Run `ohbaby` to start the CLI. Use `ohbaby update` to update the CLI and web UI, or `ohbaby uninstall` to remove them. After an update, run `ohbaby serve` again to reopen the web UI.
 
 ## Quick start
 
@@ -124,7 +120,7 @@ From your project directory, run:
 ohbaby serve
 ```
 
-From v0.1.26, the first command starts or reuses the daemon, stays in the foreground and opens the browser once. Use `--no-open` to skip the browser. Repeating the command prints the address and exits. Closing the browser leaves the service running. Ctrl+C closes access for web and remote TUI clients while keeping the desktop app and active tasks running. Use `ohbaby serve stop` to stop the entire service.
+`ohbaby serve` starts or reuses the local service, runs in the foreground and opens your browser. Use `--no-open` to skip the browser. Repeating the command prints the address and exits. Closing the browser leaves the service running. Ctrl+C closes access for web and remote TUI clients while keeping the desktop app and active tasks running. Use `ohbaby serve stop` to stop the entire service.
 
 On Windows and Linux, close the main window to quit. On macOS, closing the window or pressing ⌘W hides it. Press ⌘Q to quit. If a foreground `ohbaby serve` is connected, quitting the app leaves work running, but you lose terminal tabs in unsent drafts. Otherwise, the app asks before interrupting work or closing terminals.
 

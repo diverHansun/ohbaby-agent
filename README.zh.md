@@ -31,7 +31,7 @@
 
 ## 安装
 
-**从 v0.1.24 升级时，请先备份数据。** 首次启动 v0.1.27 时，ohbaby 会升级三种界面共用的数据库。升级后，v0.1.24 无法再打开它。详见[升级说明](https://github.com/diverHansun/ohbaby-agent/releases/tag/v0.1.25)。
+从 v0.1.24 或更早版本升级时，**请先[备份数据](docs/releases/v0.1.25.md#before-upgrading)**。旧版无法打开升级后的数据库。
 
 ### 桌面版
 
@@ -41,11 +41,9 @@
 | Windows x64 | [EXE](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/ohbaby-0.1.27-win-x64.exe) |
 | Linux（Ubuntu） | [x64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/ohbaby-0.1.27-linux-amd64.deb) · [ARM64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/ohbaby-0.1.27-linux-arm64.deb) |
 
-桌面版自带运行环境，可以单独使用。安装 App 不会安装终端命令或修改 PATH。如果你用的是 v0.1.25，请手动下载安装 v0.1.27。macOS 安装包未经 Apple 公证，Windows 安装包没有发布者签名。系统可能会提示风险或阻止启动，打开前请核对发布页的校验值。
+桌面版可独立运行。你可以在 **Settings → About** 检查更新，也可以手动安装上方的新版。需要终端或 Web 界面时，请[单独安装 CLI](#终端和-web-界面)。
 
-从 v0.1.26 起，桌面版和 Web 可以同时打开，共用本机后台。需要 Web 时请单独安装 CLI，再运行 `ohbaby serve`。默认 TUI 独立运行。多个窗口可以查看同一会话，发起任务的窗口负责操作，其他窗口可以先写草稿。
-
-在 **Settings → About** 检查更新，或点击侧栏的新版提示。从 0.1.28 起，App 可以同时更新官方脚本安装的 CLI。CLI 也需支持这项功能，并与 App 共用数据目录。准备失败时可重试或仅更新 App。npm 全局安装的 CLI 只提示。下载期间关闭更新窗口会继续下载，稍后点击 **Restart to update** 即可安装。请先等任务结束并关闭内置终端。共享后台时会先请你确认断开连接。升级只重启 App，需要 Web 时请重新运行 `ohbaby serve`。
+macOS 版未经 Apple 公证，Windows 安装包未签名。打开前请核对 [SHA-256 校验值](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/SHA256SUMS)。
 
 ### 终端和 Web 界面
 
@@ -71,9 +69,7 @@ irm https://cdn.jsdelivr.net/npm/ohbaby-cli/install.ps1 | iex
 npm install -g ohbaby-cli
 ```
 
-装好后直接用 `ohbaby` 命令启动，后续可用 `ohbaby update` 更新、`ohbaby uninstall` 卸载。
-
-`ohbaby update` 更新 CLI、TUI 和 Web，桌面版请在 App 内更新。若上次服务已退出但未能确认清理结果，请先检查遗留任务。手动升级时可以确认风险后继续。如果本次停服清理异常，安装会中止。App 会保留下载，重试并确认风险后只更新 App。CLI 升级后如需继续使用 Web，请重新运行 `ohbaby serve`。
+运行 `ohbaby` 启动 CLI。用 `ohbaby update` 更新 CLI 和 Web 界面，用 `ohbaby uninstall` 卸载。更新后如需继续使用 Web 界面，请重新运行 `ohbaby serve`。
 
 ## 快速开始
 
@@ -124,7 +120,7 @@ ohbaby
 ohbaby serve
 ```
 
-从 v0.1.26 起，第一个命令启动或复用后台，保持前台运行，默认打开一次浏览器。用 `--no-open` 可以跳过这一步。重复执行只显示服务地址。关闭浏览器不会停止服务。按 Ctrl+C 会关闭 Web 和远程 TUI 的接入，已打开的 App 和正在运行的任务继续工作。要停止整个后台，请用 `ohbaby serve stop`。
+`ohbaby serve` 会启动或复用本地服务，在前台运行并打开浏览器。用 `--no-open` 可以跳过这一步。重复执行只显示服务地址。关闭浏览器不会停止服务。按 Ctrl+C 会关闭 Web 和远程 TUI 的接入，已打开的 App 和正在运行的任务继续工作。要停止整个后台，请用 `ohbaby serve stop`。
 
 在 Windows 和 Linux 上，关闭主窗口会请求退出。macOS 上，关窗或按 ⌘W 会隐藏窗口，按 ⌘Q 才退出。如果前台 `ohbaby serve` 仍在运行，退出 App 会保留后台工作，未发送草稿中的终端标签会丢失。否则，App 会在中断工作或关闭终端前请你确认。
 
