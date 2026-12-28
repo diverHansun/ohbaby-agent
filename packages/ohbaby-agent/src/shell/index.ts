@@ -55,3 +55,5 @@ export const Shell = {
   killTree,
   preferred,
 } as const;
+
+export { loadWindowsJobApi, observeWindowsTree } from "./windows-job.js";

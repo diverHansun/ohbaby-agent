@@ -4,6 +4,7 @@ afterEach(() => {
   vi.doUnmock("@lydell/node-pty");
   vi.doUnmock("./macos-session.js");
   vi.doUnmock("./process-tree.js");
+  vi.doUnmock("./windows-processes.js");
   vi.doUnmock("node:fs");
   vi.doUnmock("node:path");
   vi.resetModules();
@@ -64,6 +65,10 @@ it.each(["Path", "PATH", "path"])(
       }),
     );
     vi.doMock("@lydell/node-pty", () => ({ spawn }));
+    vi.doMock("./windows-processes.js", () => ({
+      ensureWindowsProcessSupport: (): void => undefined,
+      observeWindowsShell: (): Promise<undefined> => Promise.resolve(undefined),
+    }));
     const { createTerminalPty } = await import("./pty.js");
     const env = { [pathKey]: "C:\\Missing;C:\\Tools\\PowerShell" };
     const result = await createTerminalPty({
