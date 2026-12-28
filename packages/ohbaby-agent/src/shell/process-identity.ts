@@ -1,7 +1,5 @@
-import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { promisify } from "node:util";
 
 // The desktop main process loads this file on its own: directly from source in
 // development, from dist when packaged. Keep it free of relative imports and of
@@ -20,10 +18,10 @@ export type ProcessIdentity =
 export interface ProcessIdentityOptions {
   readonly platform?: NodeJS.Platform;
   readonly readFile?: (path: string) => Promise<string>;
-  readonly readMacos?: (pid: number) => Promise<string>;
+  readonly readMacos?: (pid: number) => MacosInfo;
   readonly readWindows?: (pid: number) => string;
   readonly probePid?: (pid: number) => void;
-  /** Ends a system query that would outlast the caller. */
+  /** Skip the system query when the caller has already left. */
   readonly signal?: AbortSignal;
 }
 
@@ -54,22 +52,6 @@ const BSD_INFO = {
   startMicros: 128,
 } as const;
 
-// Static libproc bridge, matching Darwin's 136-byte proc_bsdinfo ABI. Numeric
-// arguments only; no shell, app automation, third-party FFI or compiled helper.
-const MACOS_SCRIPT = `
-ObjC.import('Foundation');
-ObjC.bindFunction('proc_pidinfo', ['int', ['int', 'int', 'unsigned long long', 'void *', 'int']]);
-ObjC.bindFunction('__error', ['int *', []]);
-function run(argv) {
-  if (argv.length !== 1 || !/^[1-9][0-9]*$/.test(argv[0]) || Number(argv[0]) > 2147483647) throw new Error('Invalid PID');
-  var pid = Number(argv[0]);
-  var data = $.NSMutableData.dataWithLength(136);
-  var bytes = $.proc_pidinfo(pid, 3, 0, data.mutableBytes, 136);
-  var errno = bytes <= 0 ? $.__error()[0] : 0;
-  return JSON.stringify({pid: pid, bytes: bytes, errno: errno, data: ObjC.unwrap(data.base64EncodedStringWithOptions(0))});
-}`;
-const exec = promisify(execFile);
-
 function unknown(reason: string): ProcessIdentity {
   return { state: "unknown", reason };
 }
@@ -78,34 +60,40 @@ function validPid(pid: number): boolean {
   return Number.isSafeInteger(pid) && pid > 0 && pid <= 2147483647;
 }
 
-async function readMacos(pid: number, signal?: AbortSignal): Promise<string> {
-  const { stdout } = await exec(
-    "/usr/bin/osascript",
-    ["-l", "JavaScript", "-e", MACOS_SCRIPT, String(pid)],
-    {
-      encoding: "utf8",
-      timeout: 3000,
-      maxBuffer: 4096,
-      signal,
-    },
-  );
-  return stdout;
+interface MacosInfo {
+  bytes: number;
+  errno: number;
+  data: Buffer;
 }
 
-function parseMacos(text: string, pid: number): ProcessIdentity {
-  const value: unknown = JSON.parse(text);
-  if (!value || typeof value !== "object")
-    return unknown("Invalid macOS process response");
-  const row = value as Record<string, unknown>;
-  if (row.pid !== pid) return unknown("Process response PID mismatch");
-  if (row.bytes === 0 && row.errno === 3) return { state: "absent" };
-  if (
-    row.bytes !== BSD_INFO.size ||
-    row.errno !== 0 ||
-    typeof row.data !== "string"
-  )
+// Use the same proc_bsdinfo fields as the old osascript bridge, without
+// launching another process on every identity check.
+let macosInfo: ((pid: number) => MacosInfo) | undefined;
+function bindMacosInfo(koffi: Koffi): (pid: number) => MacosInfo {
+  const read = koffi
+    .load("/usr/lib/libproc.dylib")
+    .func(
+      "int proc_pidinfo(int pid, int flavor, uint64_t arg, _Out_ void *buffer, int size)",
+    );
+  return (pid) => {
+    const data = Buffer.alloc(BSD_INFO.size);
+    const bytes = read(pid, 3, 0, data, data.length) as number;
+    return { bytes, errno: bytes <= 0 ? koffi.errno() : 0, data };
+  };
+}
+
+function readMacos(pid: number): MacosInfo {
+  macosInfo ??= bindMacosInfo(createRequire(import.meta.url)("koffi") as Koffi);
+  return macosInfo(pid);
+}
+
+function parseMacos(
+  { bytes, errno, data }: MacosInfo,
+  pid: number,
+): ProcessIdentity {
+  if (bytes === 0 && errno === 3) return { state: "absent" };
+  if (bytes !== BSD_INFO.size || errno !== 0)
     return unknown("macOS process identity unavailable");
-  const data = Buffer.from(row.data, "base64");
   if (data.length !== BSD_INFO.size || data.readUInt32LE(BSD_INFO.pid) !== pid)
     return unknown("Unexpected proc_bsdinfo ABI");
   const pgid = data.readUInt32LE(BSD_INFO.pgid);
@@ -189,10 +177,8 @@ export async function readProcessIdentity(
   try {
     switch (options.platform ?? process.platform) {
       case "darwin":
-        return parseMacos(
-          await (options.readMacos?.(pid) ?? readMacos(pid, options.signal)),
-          pid,
-        );
+        options.signal?.throwIfAborted();
+        return parseMacos((options.readMacos ?? readMacos)(pid), pid);
       case "linux":
         return await readLinux(
           pid,
