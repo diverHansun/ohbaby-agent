@@ -381,10 +381,11 @@ if (action === "view") {
           await expect(stat(`${installDir}.lock`)).rejects.toMatchObject({
             code: "ENOENT",
           });
-          const runtime = await readdir(join(installDir, "runtime"));
-          expect(
-            runtime.filter((name) => name.startsWith(".download-")),
-          ).toEqual([]);
+          expect((await readdir(installDir)).sort()).toEqual([
+            "releases",
+            "runtime",
+          ]);
+          expect(await readdir(join(installDir, "runtime"))).toEqual([]);
         },
       );
     });

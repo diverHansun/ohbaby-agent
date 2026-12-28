@@ -1,4 +1,6 @@
 #!/bin/sh
+# ohbaby-prepare-v1
+# The desktop app looks for the line above before it sets OHBABY_PREPARE_ONLY=1.
 
 fail() {
     printf 'ohbaby installer: %s\n' "$*" >&2
@@ -37,7 +39,7 @@ init_display() {
 }
 
 stage() {
-    printf "$out_gold%s$out_reset %s\\n" "[$1/4]" "$2"
+    printf "$out_gold%s$out_reset %s\\n" "[$1/$stage_count]" "$2"
 }
 
 home_path() {
@@ -443,63 +445,80 @@ take_install_lock() {
     fi
 }
 
+# Ownership ends first. A signal in between must not remove a later owner's lock.
+release_install_lock() {
+    [ "$lock_owned" = 1 ] || return 0
+    lock_owned=0
+    rm -f "$install_lock/pid" || :
+    rmdir "$install_lock" || warn "Cannot release $install_lock."
+}
+
 cleanup_on_exit() {
     # A non-interactive shell starts background jobs with SIGINT ignored, so
-    # Ctrl-C does not stop curl. End it before its directory is removed.
-    if [ -n "$curl_pid" ]; then
-        kill "$curl_pid" 2>/dev/null || :
-        wait "$curl_pid" 2>/dev/null || :
-        curl_pid=
-    fi
+    # Ctrl-C does not stop curl. End it before its directory is removed. The
+    # next preparation deletes what an unfinished cleanup leaves behind.
+    for child in $curl_pid $cleaner_pid; do
+        kill "$child" 2>/dev/null || :
+        wait "$child" 2>/dev/null || :
+    done
+    curl_pid=
+    cleaner_pid=
     if [ "$cursor_hidden" = 1 ]; then
         printf '\r\033[K\033[?25h' >&2 || :
         cursor_hidden=0
     fi
-    if [ -n "$download_dir" ]; then rm -rf "$download_dir" || :; fi
     if [ -n "$launcher_temp" ]; then rm -f "$launcher_temp" || :; fi
-    if [ "$lock_owned" = 1 ]; then
-        if [ -n "$current_temp" ]; then rm -f "$current_temp" || :; fi
-        rm -f "$install_lock/pid" || :
-        rmdir "$install_lock" || warn "Cannot release $install_lock."
-    fi
+    if [ -n "$current_temp" ]; then rm -f "$current_temp" || :; fi
+    release_install_lock
     if [ "$reclaim_owned" = 1 ]; then
         rmdir "$reclaim_lock" || warn "Cannot release $reclaim_lock."
     fi
+    # It may hold thousands of files, and only this process uses it.
+    if [ -n "$work_dir" ]; then rm -rf "$work_dir" || :; fi
 }
 
-download() {
-    curl -fsSL --connect-timeout 15 "$1" -o "$2" ||
-        fail "Download failed: $1. Check your proxy or set OHBABY_NODE_MIRROR."
-}
-
-# Run curl in the background and poll the file size, as opencode's installer
-# does. ls reads the size without reading the file, unlike busybox wc -c.
-download_node_archive() {
-    if [ "$draw_progress_bar" != 1 ]; then
-        download "$1" "$2"
-        return 0
-    fi
-    headers="$download_dir/headers"
-    curl_errors="$download_dir/curl-errors"
-    poll=1
-    if sleep 0.1 2>/dev/null; then poll=0.1; fi
-    terminal_columns
-    curl -fsSL --connect-timeout 15 -D "$headers" -o "$2" "$1" 2>"$curl_errors" &
-    curl_pid=$!
-    printf '\033[?25l' >&2
-    cursor_hidden=1
-    while kill -0 "$curl_pid" 2>/dev/null; do
-        draw_progress "$(file_bytes "$2")" "$(content_length "$headers")"
-        sleep "$poll"
+# Each run works in its own directory, named after its process. The next run
+# removes what a killed one left behind, and nothing with another kind of name.
+create_work_dir() {
+    for leftover in "$install_dir"/.work-* "$install_dir".prepare-*; do
+        [ -d "$leftover" ] && [ ! -L "$leftover" ] || continue
+        owner=${leftover##*.}
+        owner=${owner#*-}
+        case "${owner#*-}" in *[!0-9A-Za-z]*) continue ;; ????????) ;; *) continue ;; esac
+        if process_is_gone "${owner%%-*}"; then rm -rf "$leftover" 2>/dev/null || :; fi
     done
+    work_dir=$(mktemp -d "$1-$$-XXXXXXXX") ||
+        fail "Cannot create a temporary directory at $1."
+}
+
+# Arguments: URL, file, variable that selects another server, and "bar" to show
+# progress. curl runs in the background, so a signal ends a stalled download at
+# once. ls reads the size without reading the file, unlike busybox wc -c.
+download() {
+    headers="$work_dir/headers"
+    curl_errors="$work_dir/curl-errors"
+    curl -fsSL --connect-timeout 15 --speed-limit 1024 --speed-time 60 \
+        -D "$headers" -o "$2" "$1" 2>"$curl_errors" &
+    curl_pid=$!
+    if [ "${4:-}" = bar ] && [ "$draw_progress_bar" = 1 ]; then
+        poll=1
+        if sleep 0.1 2>/dev/null; then poll=0.1; fi
+        terminal_columns
+        printf '\033[?25l' >&2
+        cursor_hidden=1
+        while kill -0 "$curl_pid" 2>/dev/null; do
+            draw_progress "$(file_bytes "$2")" "$(content_length "$headers")"
+            sleep "$poll"
+        done
+        printf '\r\033[K\033[?25h' >&2
+        cursor_hidden=0
+    fi
     curl_status=0
     wait "$curl_pid" || curl_status=$?
     curl_pid=
-    printf '\r\033[K\033[?25h' >&2
-    cursor_hidden=0
     if [ "$curl_status" != 0 ]; then
         cat "$curl_errors" >&2 || :
-        fail "Download failed: $1. Check your proxy or set OHBABY_NODE_MIRROR."
+        fail "Download failed: $1. Check your proxy or set $3."
     fi
 }
 
@@ -515,40 +534,69 @@ file_sha256() (
     printf '%s\n' "${result%% *}"
 )
 
-prepare_node() {
-    if [ ! -e "$node_dir" ]; then
-        stage 2 "Downloading Node.js $NODE_VERSION for $os-$arch"
-        node_archive="node-v$NODE_VERSION-$os-$arch.tar.gz"
-        if command -v xz >/dev/null 2>&1; then node_archive="${node_archive%.gz}.xz"; fi
-        node_url="${OHBABY_NODE_MIRROR:-https://nodejs.org/dist}"
-        node_url="${node_url%/}/v$NODE_VERSION"
-        download_dir=$(mktemp -d "$runtime_dir/.download-XXXXXXXX")
-        download_node_archive "$node_url/$node_archive" "$download_dir/$node_archive"
-        download "$node_url/SHASUMS256.txt" "$download_dir/SHASUMS256.txt"
-        expected=$(awk -v name="$node_archive" '$2 == name {print $1}' "$download_dir/SHASUMS256.txt")
-        actual=$(file_sha256 "$download_dir/$node_archive") ||
-            fail "Cannot compute SHA-256 for $node_archive."
-        [ -n "$expected" ] && [ "$actual" = "$expected" ] ||
-            fail "SHA-256 verification failed for $node_archive."
-        printf '      Node.js %s  %s MB  verified\n' "$NODE_VERSION" \
-            "$(megabytes "$(file_bytes "$download_dir/$node_archive")")"
-        node_partial="$runtime_dir/.node-v$NODE_VERSION.partial"
-        rm -rf "$node_partial"
-        mkdir "$node_partial"
-        tar -xf "$download_dir/$node_archive" -C "$node_partial" --strip-components=1 ||
-            fail "Cannot extract $node_archive."
-        verify_node "$node_partial"
-        mv "$node_partial" "$node_dir"
-    else
-        stage 2 "Node.js $NODE_VERSION is already present"
-        verify_node "$node_dir"
-    fi
+# Prints the digest listed for a file. The list must name it exactly once.
+listed_sha256() {
+    awk -v name="$1" '
+        { sub(/\r$/, "") }
+        $2 == name || $2 == "*" name { digest = $1; count++ }
+        END { if (count != 1 || length(digest) != 64) exit 1; print digest }
+    ' < "$2"
 }
 
-verify_node() {
-    installed_node=$("$1/bin/node" --version) &&
-        [ "$installed_node" = "v$NODE_VERSION" ] ||
-        fail "Node.js $NODE_VERSION could not run at $1. Check whether this system supports it."
+verify_download() {
+    expected=$(listed_sha256 "$1" "$2") && actual=$(file_sha256 "$work_dir/$1") &&
+        [ "$actual" = "$expected" ] ||
+        fail "SHA-256 verification failed for $1."
+    printf '      %s  %s MB  verified\n' "$3" "$(megabytes "$(file_bytes "$work_dir/$1")")"
+}
+
+node_works() {
+    installed_node=$("$1/bin/node" --version) && [ "$installed_node" = "v$NODE_VERSION" ]
+}
+
+# Moves a verified directory into place and sets a damaged one there aside.
+publish_directory() {
+    [ "$1" != "$2" ] || fail "$2 changed in the meantime. Retry."
+    if [ -e "$2" ] || [ -L "$2" ]; then
+        retire_directory "$2" || fail "Cannot replace the damaged directory at $2."
+    fi
+    mv "$1" "$2" || fail "Cannot move the new files to $2."
+}
+
+# Sets ready_node to the installed Node or to a verified copy in the work
+# directory. A damaged Node is replaced only if the active release uses another.
+stage_node() {
+    ready_node=$node_dir
+    if [ -e "$node_dir" ]; then
+        if node_works "$node_dir"; then
+            stage 2 "Node.js $NODE_VERSION is already present"
+            return 0
+        fi
+        [ "$(cat "$releases_dir/$previous/node-version" 2>/dev/null)" != "$NODE_VERSION" ] ||
+            fail "Node.js $NODE_VERSION could not run at $node_dir. Check whether this system supports it."
+    fi
+    stage 2 "Downloading Node.js $NODE_VERSION for $os-$arch"
+    node_archive="node-v$NODE_VERSION-$os-$arch.tar.gz"
+    if command -v xz >/dev/null 2>&1; then node_archive="${node_archive%.gz}.xz"; fi
+    node_url="${OHBABY_NODE_MIRROR:-https://nodejs.org/dist}"
+    node_url="${node_url%/}/v$NODE_VERSION"
+    download "$node_url/$node_archive" "$work_dir/$node_archive" OHBABY_NODE_MIRROR bar
+    download "$node_url/SHASUMS256.txt" "$work_dir/SHASUMS256.txt" OHBABY_NODE_MIRROR
+    verify_download "$node_archive" "$work_dir/SHASUMS256.txt" "Node.js $NODE_VERSION"
+    ready_node="$work_dir/node"
+    mkdir "$ready_node"
+    tar -xf "$work_dir/$node_archive" -C "$ready_node" --strip-components=1 ||
+        fail "Cannot extract $node_archive."
+    node_works "$ready_node" ||
+        fail "Node.js $NODE_VERSION could not run on this system. Check whether it is supported."
+}
+
+# Another run may have changed the target since stage_node looked at it.
+publish_node() {
+    if [ ! -e "$node_dir" ] || ! node_works "$node_dir"; then
+        publish_directory "$ready_node" "$node_dir"
+    fi
+    ready_node=$node_dir
 }
 
 run_private_npm() (
@@ -560,28 +608,69 @@ release_works() (
     rel_dir=$1
     rel_node_version=$(cat "$rel_dir/node-version" 2>/dev/null) || exit 1
     version_is_safe "$rel_node_version" || exit 1
-    rel_node="$runtime_dir/node-v$rel_node_version/bin/node"
-    rel_output=$("$rel_node" "$rel_dir/node_modules/ohbaby-cli/dist/bin.js" --version) && [ "$rel_output" = "$version" ]
+    rel_node="$runtime_dir/node-v$rel_node_version"
+    if [ "$rel_node_version" = "$NODE_VERSION" ]; then rel_node=$ready_node; fi
+    rel_output=$("$rel_node/bin/node" "$rel_dir/node_modules/ohbaby-cli/dist/bin.js" --version) && [ "$rel_output" = "$version" ]
 )
 
-prepare_release() {
-    release="$releases_dir/$version"
-    if [ -e "$release" ] || [ -L "$release" ]; then
-        stage 3 "ohbaby $version is already installed"
-        release_works "$release" ||
-            fail "Existing release at $release did not pass the version check. Repair that directory before retrying."
-        return
+# Prebuilt packages start with 0.1.28. Older versions, including its
+# prereleases, and other platforms install from npm.
+has_package() {
+    case "$os-$arch" in darwin-arm64|linux-x64|linux-arm64) ;; *) return 1 ;; esac
+    printf '%s\n' "$version" | awk -F '[.-]' '{
+        exit !($1 > 0 || $2 > 1 || ($2 == 1 && ($3 > 28 || ($3 == 28 && NF == 3))))
+    }'
+}
+
+# A failure here never falls back to npm.
+fetch_package() {
+    stage 3 "Downloading ohbaby $version for $os-$arch"
+    # The native modules only load in a Node.js of the same architecture.
+    [ "$("$ready_node/bin/node" -p process.arch)" = "$arch" ] ||
+        fail "The private Node.js at $ready_node does not match $os-$arch."
+    package="ohbaby-cli-$version-$os-$arch.tar.gz"
+    package_url="${OHBABY_RELEASE_BASE_URL:-https://github.com/diverHansun/ohbaby-agent/releases/download}"
+    package_url="${package_url%/}/v$version"
+    package_sums=${OHBABY_RELEASE_SUMS:-}
+    if [ -z "$package_sums" ]; then
+        package_sums="$work_dir/SHA256SUMS"
+        download "$package_url/SHA256SUMS" "$package_sums" OHBABY_RELEASE_BASE_URL
     fi
-    stage 3 "Installing ohbaby $version"
-    partial="$release.partial"
-    rm -rf "$partial"
-    mkdir "$partial"
-    run_private_npm install --prefix "$partial" --global=false --ignore-scripts --omit=dev --include=optional \
-        --no-audit --no-fund "ohbaby-cli@$version" ||
-        fail "Could not install ohbaby-cli@$version."
-    printf '%s\n' "$NODE_VERSION" > "$partial/node-version"
-    release_works "$partial" || fail "The installed ohbaby-cli@$version did not pass the version check."
-    mv "$partial" "$release"
+    listed_sha256 "$package" "$package_sums" >/dev/null ||
+        fail "SHA256SUMS of ohbaby $version does not list $package exactly once."
+    download "$package_url/$package" "$work_dir/$package" OHBABY_RELEASE_BASE_URL bar
+    verify_download "$package" "$package_sums" "ohbaby $version"
+    # As root, tar would otherwise keep the owner recorded by the build machine.
+    tar -xf "$work_dir/$package" -C "$ready_release" --no-same-owner ||
+        fail "Cannot extract $package."
+}
+
+# Sets ready_release like stage_node. The active release is never replaced.
+stage_release() {
+    release="$releases_dir/$version"
+    ready_release=$release
+    if release_works "$release"; then
+        stage 3 "ohbaby $version is already installed"
+        return 0
+    fi
+    [ "$version" != "$previous" ] ||
+        fail "Existing release at $release did not pass the version check. Repair that directory before retrying."
+    ready_release="$work_dir/release"
+    mkdir "$ready_release"
+    if has_package; then
+        fetch_package
+    else
+        stage 3 "Installing ohbaby $version"
+        run_private_npm install --prefix "$ready_release" --global=false --ignore-scripts --omit=dev \
+            --include=optional --no-audit --no-fund "ohbaby-cli@$version" ||
+            fail "Could not install ohbaby-cli@$version."
+    fi
+    printf '%s\n' "$NODE_VERSION" > "$ready_release/node-version"
+    release_works "$ready_release" || fail "The installed ohbaby-cli@$version did not pass the version check."
+}
+
+publish_release() {
+    release_works "$release" || publish_directory "$ready_release" "$release"
 }
 
 # npm uses a direct symlink to dist/bin.js. Resolve its directory so nvm and
@@ -696,44 +785,91 @@ configure_path() {
     path_note="Added to $path_files. For this terminal, run: $path_command"
 }
 
-remove_old_directory() (
-    obsolete=$1
-    trash="$(dirname "$obsolete")/.trash-$(basename "$obsolete")-$$"
-    if [ -e "$trash" ] || [ -L "$trash" ] || ! mv "$obsolete" "$trash"; then
-        warn "Could not rename $obsolete for cleanup. It can be removed later."
-    elif ! rm -rf "$trash"; then
-        warn "Could not remove $trash. It can be removed later."
+retire_directory() (
+    trash="$(dirname "$1")/.trash-$(basename "$1")-$$"
+    if [ -e "$trash" ] || [ -L "$trash" ] || ! mv "$1" "$trash"; then
+        warn "Could not rename $1 for cleanup. It can be removed later."
+        exit 1
     fi
 )
 
-clean_old_installations() {
+empty_trash() {
     for trash in "$releases_dir"/.trash-* "$runtime_dir"/.trash-*; do
         if [ -e "$trash" ] || [ -L "$trash" ]; then
             rm -rf "$trash" || warn "Could not remove $trash. It can be removed later."
         fi
     done
+}
+
+# Starts rm itself, so that cleanup_on_exit can stop it.
+empty_trash_in_background() {
+    set --
+    for trash in "$releases_dir"/.trash-* "$runtime_dir"/.trash-*; do
+        if [ -e "$trash" ] || [ -L "$trash" ]; then set -- "$@" "$trash"; fi
+    done
+    [ "$#" -gt 0 ] || return 0
+    rm -rf "$@" >/dev/null 2>&1 &
+    cleaner_pid=$!
+}
+
+# Prints the releases a preparation keeps besides the active one and the target.
+# No record names the previous version. Only two kinds are certain not to be it:
+# those below the highest version under the active one, and higher versions
+# prepared after the last switch, which never were active.
+releases_to_keep() (
+    for candidate in "$releases_dir"/*; do
+        version_is_safe "${candidate##*/}" || continue
+        # A second field marks a release that is newer than the pointer.
+        printf '%s %s\n' "${candidate##*/}" \
+            "$(find "$candidate/node-version" -newer "$install_dir/current" 2>/dev/null)"
+    done | awk -v active="$previous" '
+        # Prereleases of one version share a rank, so none of them is removed.
+        function rank(text, part) {
+            split(text, part, /[.-]/)
+            return sprintf("%09d%09d%09d%d", part[1], part[2], part[3], (text !~ /-/))
+        }
+        { ranks[$1] = rank($1); recent[$1] = (NF > 1) }
+        ranks[$1] < rank(active) && ranks[$1] > below { below = ranks[$1] }
+        END {
+            for (name in ranks) {
+                if (ranks[name] < below) continue
+                if (ranks[name] > rank(active) && recent[name]) continue
+                printf "%s ", name
+            }
+        }
+    '
+)
+
+# process_list is empty unless services may keep running during the cleanup.
+# The part of the path that is checked is ASCII, whatever ps does to the rest.
+in_use() {
+    case "$process_list" in *"/$1/"*) return 0 ;; *) return 1 ;; esac
+}
+
+# Keeps the target, the version active before this run and any in kept_versions.
+retire_old_installations() {
     for old_release in "$releases_dir"/*; do
         [ -d "$old_release" ] || continue
         old_version=${old_release##*/}
         version_is_safe "${old_version%.partial}" || continue
-        if [ "$old_version" != "$version" ] && [ "$old_version" != "$previous" ]; then
-            remove_old_directory "$old_release"
-        fi
+        case " $version $previous $kept_versions " in *" $old_version "*) continue ;; esac
+        in_use "releases/$old_version" || retire_directory "$old_release" || :
     done
 
-    current_runtime=$(cat "$release/node-version")
-    previous_runtime=
-    if [ -n "$previous" ]; then
-        previous_runtime=$(cat "$releases_dir/$previous/node-version" 2>/dev/null) || return 0
-        version_is_safe "$previous_runtime" || return 0
-    fi
+    # Every release that is still there needs its Node.
+    kept_runtimes=" $NODE_VERSION"
+    for kept_release in "$releases_dir"/*; do
+        version_is_safe "${kept_release##*/}" || continue
+        kept_runtime=$(cat "$kept_release/node-version" 2>/dev/null) || return 0
+        version_is_safe "$kept_runtime" || return 0
+        kept_runtimes="$kept_runtimes $kept_runtime"
+    done
     for old_node in "$runtime_dir"/node-v*; do
         [ -d "$old_node" ] || continue
         old_runtime=${old_node##*/node-v}
         version_is_safe "$old_runtime" || continue
-        if [ "$old_runtime" != "$current_runtime" ] && [ "$old_runtime" != "$previous_runtime" ]; then
-            remove_old_directory "$old_node"
-        fi
+        case "$kept_runtimes " in *" $old_runtime "*) continue ;; esac
+        in_use "runtime/node-v$old_runtime" || retire_directory "$old_node" || :
     done
 }
 
@@ -782,7 +918,8 @@ finish_install() {
         warn "ohbaby $version is active, but PATH setup failed. Fix your shell configuration and rerun the installer."
         status=1
     fi
-    if [ "$previous" != "$version" ]; then clean_old_installations; fi
+    if [ "$previous" != "$version" ]; then retire_old_installations; fi
+    empty_trash
     if ! offer_npm_removal; then
         warn "ohbaby $version is active, but the optional npm uninstall did not complete."
         status=1
@@ -804,32 +941,8 @@ finish_install() {
     return "$status"
 }
 
-main() {
-    set -eu
-    umask 077
-    NODE_VERSION=24.22.3
-    ohbaby_home_arg=$(printf '%s\n' "${OHBABY_HOME:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-    ohbaby_home=$(normalize_directory "${ohbaby_home_arg:-$HOME/.ohbaby}") ||
-        fail "OHBABY_HOME must be an absolute directory path."
-    install_dir=$(normalize_directory "${OHBABY_INSTALL_DIR:-$HOME/.ohbaby/install}") ||
-        fail "OHBABY_INSTALL_DIR must be an absolute directory path."
-    log_dir=${OHBABY_LOG_DIR:-$ohbaby_home/logs}
-    shell_name=${SHELL:-}
-
-    init_display
-    stage 1 "Checking the current installation"
-    select_platform
-    daemon_records=$(daemon_snapshot) || exit 1
-    check_daemon "$(cat "$install_dir/current" 2>/dev/null)" || exit 1
-    requested=${OHBABY_INSTALL_VERSION:-latest}
-    [ "$requested" = latest ] || version_is_safe "$requested" ||
-        fail "OHBABY_INSTALL_VERSION must name a single version."
-
-    launcher_dir="$HOME/.local/bin"
-    launcher="$launcher_dir/ohbaby"
-    existing=$(command -v ohbaby || :)
-    npm_prefix=$(npm_prefix_for "$existing" || :)
-    mkdir -p "$(dirname "$install_dir")"
+# Resolves the directories and arms the cleanup. The parent must exist.
+open_install_dir() {
     install_parent=$(CDPATH='' cd -P "$(dirname "$install_dir")" && pwd -P)
     install_dir="${install_parent%/}/$(basename "$install_dir")"
     if [ -d "$install_dir" ]; then
@@ -849,16 +962,104 @@ main() {
     install_lock="$install_dir.lock"
     reclaim_lock="$install_lock.reclaim"
     current_temp=
-    download_dir=
+    work_dir=
     launcher_temp=
     lock_owned=0
     reclaim_owned=0
     curl_pid=
+    cleaner_pid=
     cursor_hidden=0
+    kept_versions=
+    process_list=
     trap cleanup_on_exit 0
     trap 'exit 129' HUP
     trap 'exit 130' INT
     trap 'exit 143' TERM
+}
+
+require_expected_current() {
+    [ "$(cat "$install_dir/current" 2>/dev/null)" = "$previous" ] && [ -d "$releases_dir/$previous" ] ||
+        fail "The installation at $install_dir is missing or no longer at ohbaby $previous."
+}
+
+# Adds a verified release next to the active one while ohbaby keeps running.
+# Nothing here may write current, the launcher or PATH. The lock is held only to
+# rename directories. An uninstall may run in between, so the work directory is
+# outside the installation and the final step checks the installation again.
+prepare_only() {
+    version=${OHBABY_INSTALL_VERSION:-}
+    previous=${OHBABY_EXPECTED_CURRENT:-}
+    if ! version_is_safe "$version" || ! version_is_safe "$previous"; then
+        fail "OHBABY_PREPARE_ONLY needs exact versions in OHBABY_INSTALL_VERSION and OHBABY_EXPECTED_CURRENT."
+    fi
+    [ "$version" != "$previous" ] || fail "ohbaby $version is already the active version."
+    has_package || fail "There is no prebuilt package of ohbaby $version for $os-$arch."
+    [ -d "$install_dir" ] || fail "There is no installation at $install_dir."
+    open_install_dir
+
+    # Refuse a busy or unsuitable installation before downloading anything.
+    take_install_lock
+    require_expected_current
+    active_node=$(release_node "$previous") &&
+        [ "$("$active_node" -p process.arch 2>/dev/null)" = "$arch" ] ||
+        fail "The private Node.js of ohbaby $previous does not run or is not built for $os-$arch."
+    if process_list=$(ps -A -ww -o args= 2>/dev/null); then
+        kept_versions=$(releases_to_keep)
+        retire_old_installations
+    fi
+    release_install_lock
+
+    create_work_dir "$install_dir.prepare"
+    empty_trash_in_background
+    stage_node
+    stage_release
+
+    take_install_lock
+    require_expected_current
+    publish_node
+    publish_release
+    release_install_lock
+    printf '\nPrepared ohbaby %s. The active version is still %s.\n' "$version" "$previous"
+}
+
+main() {
+    set -eu
+    umask 077
+    NODE_VERSION=24.22.3
+    case "${OHBABY_PREPARE_ONLY:-}" in
+        ''|0) stage_count=4 ;;
+        1) stage_count=3 ;;
+        *) fail "OHBABY_PREPARE_ONLY must be 1 or unset." ;;
+    esac
+    ohbaby_home_arg=$(printf '%s\n' "${OHBABY_HOME:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+    ohbaby_home=$(normalize_directory "${ohbaby_home_arg:-$HOME/.ohbaby}") ||
+        fail "OHBABY_HOME must be an absolute directory path."
+    install_dir=$(normalize_directory "${OHBABY_INSTALL_DIR:-$HOME/.ohbaby/install}") ||
+        fail "OHBABY_INSTALL_DIR must be an absolute directory path."
+    log_dir=${OHBABY_LOG_DIR:-$ohbaby_home/logs}
+    shell_name=${SHELL:-}
+
+    init_display
+    stage 1 "Checking the current installation"
+    select_platform
+    [ "${OHBABY_INSTALL_ARCH:-$arch}" = "$arch" ] ||
+        fail "OHBABY_INSTALL_ARCH is $OHBABY_INSTALL_ARCH, but this system uses $arch."
+    if [ "${OHBABY_PREPARE_ONLY:-}" = 1 ]; then
+        prepare_only
+        exit 0
+    fi
+    daemon_records=$(daemon_snapshot) || exit 1
+    check_daemon "$(cat "$install_dir/current" 2>/dev/null)" || exit 1
+    requested=${OHBABY_INSTALL_VERSION:-latest}
+    [ "$requested" = latest ] || version_is_safe "$requested" ||
+        fail "OHBABY_INSTALL_VERSION must name a single version."
+
+    launcher_dir="$HOME/.local/bin"
+    launcher="$launcher_dir/ohbaby"
+    existing=$(command -v ohbaby || :)
+    npm_prefix=$(npm_prefix_for "$existing" || :)
+    mkdir -p "$(dirname "$install_dir")"
+    open_install_dir
     take_install_lock
 
     previous=
@@ -868,11 +1069,17 @@ main() {
         fi
     fi
     mkdir -p "$runtime_dir" "$releases_dir"
-    prepare_node
-    if ! version=$(run_private_npm view "ohbaby-cli@$requested" version --json=false --color=false) || ! version_is_safe "$version"; then
-        fail "The npm registry did not return ohbaby-cli@$requested. A mirror may not have synced the version yet. Retry later."
+    create_work_dir "$install_dir/.work"
+    stage_node
+    publish_node
+    version=$requested
+    if [ "$requested" = latest ] || ! has_package; then
+        if ! version=$(run_private_npm view "ohbaby-cli@$requested" version --json=false --color=false) || ! version_is_safe "$version"; then
+            fail "The npm registry did not return ohbaby-cli@$requested. A mirror may not have synced the version yet. Retry later."
+        fi
     fi
-    prepare_release
+    stage_release
+    publish_release
     stage 4 "Activating ohbaby $version"
     prepare_launcher
 
