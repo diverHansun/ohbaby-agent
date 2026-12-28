@@ -11,7 +11,7 @@ CLI 和 Web 的升级已由 [CLI 升级](../2026-11-16-cli-upgrade/README.md)议
 | 轮次 | 开启日期 | 触发 | 范围 | 状态 |
 |---|---|---|---|---|
 | [improve-1](improve-1/00-discussion.md) | 2026-12-23 | 首轮 | 三个平台的应用内升级、App 升级时同步已安装的 CLI、启动恢复、Web 与 App 共用后台、发布流程 | 本地已实施，发行前验收待补齐 |
-| [improve-2](improve-2/00-discussion.md) | 2026-12-28 | Windows 下载后约 11 分钟才可用 | 三端安装提速、独立 CLI 的同步范围与共享服务的切换顺序 | Q1～Q4 已确认，按四阶段实施与验收 |
+| [improve-2](improve-2/00-discussion.md) | 2026-12-28 | Windows 下载后约 11 分钟才可用 | 三端安装提速、独立 CLI 的同步范围与共享服务的切换顺序 | [四阶段本地验证记录](improve-2/05-implementation-and-acceptance.md)，正式发行前仍需实装验收 |
 
 第二轮 Q1 已确认。App 只协调官方脚本安装的 CLI，对 npm 全局安装的 CLI 只提示。CLI 不反向升级 App。
 

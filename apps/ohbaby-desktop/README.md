@@ -70,7 +70,11 @@ pnpm desktop:e2e
 
 安装版在启动 10 秒后检查一次，之后每 4 小时检查一次。`OHBABY_NO_UPDATE_CHECK=1` 关闭定时检查。用户可在 Settings → About 手动检查。只有版本不一致时才显示终端 CLI 提示。macOS 和 Linux 从登录 Shell 读取 PATH，只用于当前进程及子进程。
 
-点击 Update and restart 后开始下载。下载时关闭更新窗口，稍后可点击 Restart to update。后台有任务或内置终端时不会强制安装。共享服务空闲时先确认断开连接，再停服、同步已安装的旧版 CLI、安装并重启 App。CLI 同步失败不阻止 App 升级。未安装的 CLI 不会自动安装。
+点击 Update and restart 后开始下载。从 0.1.28 起，App 只协调 PATH 上第一份生效的 CLI。它必须由官方脚本安装、支持安装信息查询、与 App 使用同一数据目录且版本低于目标。未安装不补装，npm 全局安装只提示，来源未确认时只能选择仅更新 App。旧版发起的更新仍按旧规则处理。
+
+下载 App 时同时准备所选的 CLI。桌面包先就绪时仍可继续工作。准备失败可单独重试，也可仅更新 App。等待过 CLI、重试过或下载时关过窗口，都需要再点一次重启。任务或内置终端仍在运行时不会强制安装。共享服务空闲时先确认断开连接，再停服并安装 App。
+
+只有目标 App 首次启动才会尝试切换 CLI。复核失败或安装锁被占用时保留原 CLI，随后启动或复用共享服务。可在 Settings → About 查看修复方法。CLI 不反向更新 App。
 
 如果这次停服无法确认清理结果，App 会保留已下载的安装包并中止安装。请检查任务和终端，再选择是否重新检查并更新。确认旧进程已退出且记录有效后，异常恢复只更新 App。需要更新 CLI 时请另行运行 `ohbaby update`。如果服务仍在运行或身份不明，请先从原入口退出，切勿按旧进程号强制结束程序。
 
@@ -94,13 +98,15 @@ export OHBABY_EXEC_TARBALL="$PWD/candidate/ohbaby-exec-$(node -p "require('./pac
 pnpm desktop:dist
 ```
 
+CI 在同一次构建中运行 `node scripts/pack-cli-release.mjs apps/ohbaby-desktop/dist/stage/node_modules apps/ohbaby-desktop/dist/installers`，生成该平台的独立 CLI 包。macOS 和 Linux 使用 tar.gz，Windows 使用 ZIP。汇总附件时加入同一提交的 `install.sh`、`install.ps1` 和 `SHA256SUMS`。这些 CLI 附件不写入桌面更新源。
+
 成品位于 `apps/ohbaby-desktop/dist/installers/`。打包会校验版本、目标架构和四个文件的 SHA-256。Mac 签名时保留 Exec 原始字节。Linux 安装命令为 `ohbaby-desktop`，不覆盖 CLI 的 `ohbaby`。下载页面需说明签名状态和系统可能显示的提示，并提供安装包校验值。
 
 生产构建从 GitHub Releases 读取更新。只在本地测试包构建时设置 `OHBABY_DESKTOP_TEST_FEED=http://127.0.0.1:端口/`，输出在 `dist/test-installers/`。运行中的 App 不读取这个变量。
 
 正式候选包需要在工作流勾选 `release`，在 Actions secrets 配置 `CSC_LINK`（Base64 编码的加密 P12）与 `CSC_KEY_PASSWORD`，在变量中配置 `OHBABY_MAC_CERT_SHA1`（40 位无冒号指纹）。离线保管签名证书和密钥。临时签名的 macOS 包仅供开发。发布前在 macOS 上指定同一指纹，执行 `node scripts/check-desktop-release.mjs <草稿附件目录>`，核对清单、校验值和签名。
 
-正式发布前，先用工作流中的 `test/packaged.cjs` 从成品运行图片处理、终端模块、搜索和服务启停检查。再从实际安装的 App 启动图形窗口，检查右栏、真实终端、SSH、退出和卸载。Ubuntu 需实装 DEB 验证沙箱，不能只用解压测试代替。所有目标通过后再发布同一份 Exec、五个 JS 包和桌面附件。
+正式发布前，先用工作流中的 `test/packaged.cjs` 从成品运行图片处理、终端模块、搜索和服务启停检查。再从实际安装的 App 启动图形窗口，检查右栏、真实终端、SSH、退出和卸载。Ubuntu 需实装 DEB 验证沙箱，不能只用解压测试代替。所有目标通过后按[过渡和发布顺序](../../docs/problem-lists/2026-12-23-app-update/improve-2/02-optimization-plan-and-change-scope.md#5-发布和过渡)发布。先用临时 npm 标签发布 CLI，确认 GitHub Release 附件公开可取后再移动 npm 的 `latest`。
 
 ## 在 Mac 上验收开发分支
 

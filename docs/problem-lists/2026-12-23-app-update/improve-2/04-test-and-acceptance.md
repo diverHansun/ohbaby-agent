@@ -1,6 +1,6 @@
 # 第二轮测试与验收
 
-[决策记录](00-discussion.md) · [实施方案](02-optimization-plan-and-change-scope.md)。2026-12-28 的数据来自旧版和隔离实验。下面的正式验收需要新代码和新发行包，尚未执行。
+[决策记录](00-discussion.md) · [实施方案](02-optimization-plan-and-change-scope.md)。2026-12-28 的数据来自旧版和隔离实验。四个阶段的实际结果和公开发行前待测项见[实施与验证记录](05-implementation-and-acceptance.md)。
 
 ## 分阶段验收
 
@@ -26,14 +26,14 @@
 - Mac 已验证原生模块、rg、前台服务、Web 和停服，另做过临时 ASAR 实验，见[平台验证](00-discussion.md#平台验证)。
 - Windows 先用系统 tar.exe 解到普通路径，再用 .NET ZipFile 解到含中文和空格的路径。两轮均返回 0.1.27，sharp、node-pty、koffi、keyring 加载成功，rg 能执行，临时指针能替换。路径、解压工具和缓存同时变化，各测一次，不能把差异归因于中文路径。查版本第一次超过现有 Windows 30 秒探测上限。
 - 树莓派保留原有 0.1.20。GitHub 直连超时后由 Mac 中转 [0.1.27 ARM64 deb](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/ohbaby-0.1.27-linux-arm64.deb)，两端与发行附件摘要核对一致。仅用 `dpkg-deb -x` 提取。表中两次分别用普通路径和含中文空格路径，都能加载 sharp、node-pty、koffi、keyring，执行 rg，并替换临时指针。
-- 树莓派另一次解压为 12.35 秒，连续查版本为 1.08、0.94、0.94 秒。临时前台服务首页返回 200，包含 Web 启动信息。首次 8.45 秒的原因还不能确定。现有 [CLI 探测](../../../../apps/ohbaby-desktop/src/cli-sync.cjs#L52)在非 Windows 上限为 3.5 秒，不能据此判定候选损坏或 CLI 不存在。
+- 树莓派另一次解压为 12.35 秒，连续查版本为 1.08、0.94、0.94 秒。临时前台服务首页返回 200，包含 Web 启动信息。首次 8.45 秒的原因还不能确定。现有 [CLI 探测](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/apps/ohbaby-desktop/src/cli-sync.cjs#L52)在非 Windows 上限为 3.5 秒，不能据此判定候选损坏或 CLI 不存在。
 - 树莓派再次独立解压用时 10.06 秒，查版本 2.96 秒。两轮从启动前台命令到 Web 可访问分别为 13.07 秒和 10.86 秒。给临时前台命令发送 SIGINT 后，两次退出码都为 0，服务记录仍是 `running`。第二次继续轮询，约 0.5 秒后原 PID 消失，状态为 `stopped`，清理为 `confirmed`，两份记录的 PID 和进程标识都与启动时一致。这个间隔不固定，升级不能只等命令退出或写死延时。
 
 这些实验没有替换正式安装、重启在用服务或操作用户数据库。临时指针测试只验证同目录文件替换。它无法证明断电恢复、锁竞争或新版切换流程已经通过。树莓派不能覆盖 Linux x64、图形环境、系统授权和 deb 原位升级。
 
 ### 为什么查版本也会慢
 
-Mac 和 Windows 分别用 Node 模块加载钩子跟踪 0.1.27 的 CLI，单次 `--version` 在两台机器上各加载 946 个不同文件，包含 OpenAI、Anthropic、Zod 等依赖。[命令入口](../../../../packages/ohbaby-cli/src/bin.ts#L786)在解析参数前就[加载了 Agent](../../../../packages/ohbaby-cli/src/bin.ts#L447)。这说明查版本做了额外工作，无法单凭文件数解释 Windows 首次耗时。
+Mac 和 Windows 分别用 Node 模块加载钩子跟踪 0.1.27 的 CLI，单次 `--version` 在两台机器上各加载 946 个不同文件，包含 OpenAI、Anthropic、Zod 等依赖。[命令入口](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/packages/ohbaby-cli/src/bin.ts#L786)在解析参数前就[加载了 Agent](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/packages/ohbaby-cli/src/bin.ts#L447)。这说明查版本做了额外工作，无法单凭文件数解释 Windows 首次耗时。
 
 Windows 再用已安装 App 的后端交替测三轮。相同 Node 只读包版本用时 0.25、0.13、0.07 秒，完整 `--version` 用时 2.52、2.21、2.68 秒。只读元数据是对照组，不能证明命令可运行，也不能当作优化后的成绩。
 
@@ -41,11 +41,11 @@ Windows 再用已安装 App 的后端交替测三轮。相同 Node 只读包版�
 
 ## 自动化检查
 
-在仓库根目录运行。本轮在 Mac 上验证旧版基线，合计通过 278 项，跳过 2 项。桌面测试通过 103 项，跳过 1 项 Windows 专用测试。发布检查通过 5 项，下列六个 Vitest 文件通过 135 项。安装脚本集成测试通过 35 项，跳过 1 项 Windows 用例。最后一条桌面端到端命令列为实施后的验收项，本轮未执行。
+在仓库根目录运行。实施前在 Mac 上验证旧版基线，合计通过 278 项，跳过 2 项。桌面测试通过 103 项，跳过 1 项 Windows 专用测试。发布检查通过 5 项，下列六个 Vitest 文件通过 135 项。安装脚本集成测试通过 35 项，跳过 1 项 Windows 用例。旧版基线没有跑最后一条桌面端到端命令。实施后的结果见[实施与验证记录](05-implementation-and-acceptance.md)。
 
 ```sh
 pnpm desktop:test
-node --test scripts/check-desktop-release.test.mjs
+node --test scripts/check-desktop-release.test.mjs scripts/pack-cli-release.test.mjs scripts/release-patch.test.mjs
 pnpm exec vitest run \
   packages/ohbaby-cli/src/install/install-method.unit.test.ts \
   packages/ohbaby-cli/src/install/script-uninstall.unit.test.ts \

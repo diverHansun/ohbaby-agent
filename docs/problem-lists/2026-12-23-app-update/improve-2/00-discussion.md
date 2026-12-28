@@ -24,7 +24,7 @@ App 只协调通过官方脚本安装的 CLI。对于 npm 全局安装的 CLI，
 | 卸载旧 App | 约 76 秒 | 从首个归档版再往上升，才不用删旧版的两万多个散文件 |
 | 解压、复制新 App | 约 109 秒、166 秒 | 归档后端，减少逐文件操作。实测安装时间后再评估安装器 |
 
-现在[桌面更新流程](../../../../apps/ohbaby-desktop/src/update.cjs#L243)会在停服后调用 [CLI 同步](../../../../apps/ohbaby-desktop/src/cli-sync.cjs#L94)，再复查、交给安装器。300 秒只限制等待，不能保证 npm 退出。把同一条 `ohbaby update` 改到后台也行不通。[CLI 会拒绝在 App 使用服务时安装](../../../../packages/ohbaby-cli/src/update/preflight.ts#L152)，脚本在改版本前还会复查。上次能完成，靠的是桌面安装器耗时够长。
+0.1.27 的[桌面更新流程](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/apps/ohbaby-desktop/src/update.cjs#L243)会在停服后调用 [CLI 同步](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/apps/ohbaby-desktop/src/cli-sync.cjs#L94)，再复查、交给安装器。300 秒只限制等待，不能保证 npm 退出。把同一条 `ohbaby update` 改到后台也行不通。[CLI 会拒绝在 App 使用服务时安装](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/packages/ohbaby-cli/src/update/preflight.ts#L152)，脚本在改版本前还会复查。上次能完成，靠的是桌面安装器耗时够长。
 
 ## 谁更新谁
 
@@ -39,33 +39,33 @@ App 和 CLI 可以独立安装、卸载。App 自带后端，终端有自己的�
 | 执行 `ohbaby update` | 只更这一份 CLI。App 正在使用服务时仍提示退出。若停了前台服务，提示用原终端、原目录、原参数重开 `ohbaby serve`，不自动开放 Web |
 | 停服清理异常 | 先中止，保留下载。沿用已有的重新检查和明确确认流程，只允许恢复升级 App。身份不明或进程仍活着时不能继续 |
 
-现在 [App 探测](../../../../apps/ohbaby-desktop/src/cli-sync.cjs#L52)只能拿到路径和版本，不能据此推断安装方式。建议让支持新流程的 CLI 复用[已有识别逻辑](../../../../packages/ohbaby-cli/src/install/install-method.ts#L17)，只读报告安装方式、根目录和版本。安装目录与数据目录可以不同。
+0.1.27 的 [App 探测](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/apps/ohbaby-desktop/src/cli-sync.cjs#L52)只能拿到路径和版本，不能据此推断安装方式。建议让支持新流程的 CLI 复用[已有识别逻辑](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/packages/ohbaby-cli/src/install/install-method.ts#L17)，只读报告安装方式、根目录和版本。安装目录与数据目录可以不同。
 
 ### 版本错开时，哪些操作还能用
 
-- [App](../../../../apps/ohbaby-desktop/src/runtime.cjs#L129)和[远程 TUI](../../../../packages/ohbaby-cli/src/bin.ts#L404)要求服务同版。App 还核对 Web 页面。遇到旧 CLI 抢先启动的旧服务，不强杀、不再开第二个。先保存工作，从原入口停服，再打开新版 App。
-- [前台 ohbaby serve](../../../../packages/ohbaby-cli/src/cli/foreground.ts#L197)允许较旧 CLI 借用同版或更新服务提供的 Web。反过来不行。这个特例不代表旧程序能独立读新数据库。
+- [App](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/apps/ohbaby-desktop/src/runtime.cjs#L129)和[远程 TUI](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/packages/ohbaby-cli/src/bin.ts#L404)要求服务同版。App 还核对 Web 页面。遇到旧 CLI 抢先启动的旧服务，不强杀、不再开第二个。先保存工作，从原入口停服，再打开新版 App。
+- [前台 ohbaby serve](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/packages/ohbaby-cli/src/cli/foreground.ts#L197)允许较旧 CLI 借用同版或更新服务提供的 Web。反过来不行。这个特例不代表旧程序能独立读新数据库。
 - [已有旧程序打不开新库的记录](../../2026-12-27-desktop-lifecycle/improve-1/01-problem-analysis-and-current-state.md#L23)。恢复时优先升级落后的一端，不自动回退数据库。App 落后时保留无需启动服务就能更新的入口。CLI 落后时提示退出 App 后运行 `ohbaby update <目标版本>` 或按原渠道修复。
 
 ## Q2 已确认 · 按需下载预构建 CLI 包
 
 CI 统一构建 App 和 CLI，按平台把独立 CLI 和依赖压缩成单独的包，随同版本的 GitHub Release 发布。App 只在协调官方脚本版 CLI 时下载它。只用桌面的人不多下载一份，单独用官方脚本的人也能用同一个包。npm 全局安装继续走 npm。
 
-上一轮倾向于提前执行 `npm install`，担心预构建要另起一套发布流程。这次核对发现，[现有构建步骤](../../../../.github/workflows/desktop.yml#L98)已经在四种环境中准备好了 CLI 的生产依赖。[stage.mjs](../../../../apps/ohbaby-desktop/scripts/stage.mjs#L44)按锁文件安装依赖，放入 CLI、Web、服务和执行器。生成 ASAR 前，直接从这份目录多产出一个压缩包即可。独立 CLI 仍由普通 Node 运行，不需要安装 Electron。
+上一轮倾向于提前执行 `npm install`，担心预构建要另起一套发布流程。这次核对发现，[现有构建步骤](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/.github/workflows/desktop.yml#L98)已经在四种环境中准备好了 CLI 的生产依赖。[stage.mjs](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/apps/ohbaby-desktop/scripts/stage.mjs#L44)按锁文件安装依赖，放入 CLI、Web、服务和执行器。生成 ASAR 前，直接从这份目录多产出一个压缩包即可。独立 CLI 仍由普通 Node 运行，不需要安装 Electron。
 
 ### 建议的实施细节
 
-1. **发布时打包。** macOS 和 Linux 用 tar.gz，Windows 用 ZIP，复用[现有 Windows 解压逻辑](../../../../packages/ohbaby-cli/install.ps1#L451)对中文路径的处理。把包加入现有发布附件和 [SHA256SUMS 校验清单](../../../../scripts/check-desktop-release.mjs#L37)，不改桌面更新源的 `latest*.yml`。
+1. **发布时打包。** macOS 和 Linux 用 tar.gz，Windows 用 ZIP，复用[现有 Windows 解压逻辑](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/packages/ohbaby-cli/install.ps1#L451)对中文路径的处理。把包加入现有发布附件和 [SHA256SUMS 校验清单](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/scripts/check-desktop-release.mjs#L37)，不改桌面更新源的 `latest*.yml`。
 2. **准备时只取所需版本。** App 已有明确目标版本，按该版本、系统和 CLI 配套 Node 的架构选包，不再用 `npm view` 查一次版本。校验摘要后解到独立临时目录，写入 `node-version`，用配套 Node 检查 CLI 版本。验证通过才放入 `releases/<版本>`，此时不改 `current`。私有 Node 版本符合时复用，缺失或版本变化时仍需准备 Node。包里不重复携带 Node。
-3. **沿用官方脚本的安装布局。** 复用[安装脚本](../../../../packages/ohbaby-cli/install.sh#L567)的锁、目录、启动器和指针。独立安装和旧客户端仍有脚本入口。目标版安装脚本作为独立附件随 Release 发布，核对摘要和能力标记后才能用于“仅准备”。按 Q4，新版 App 在进程内切换，不为激活单独下载或执行脚本。
+3. **沿用官方脚本的安装布局。** 复用[安装脚本](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/packages/ohbaby-cli/install.sh#L567)的锁、目录、启动器和指针。独立安装和旧客户端仍有脚本入口。目标版安装脚本作为独立附件随 Release 发布，核对摘要和能力标记后才能用于“仅准备”。按 Q4，新版 App 在进程内切换，不为激活单独下载或执行脚本。
 
 首轮覆盖现有桌面构建的 macOS ARM64、Windows x64、Linux x64 和 ARM64。Intel Mac、Windows ARM64 及历史版本的独立脚本安装保留原渠道。对明确支持的平台，下载失败或校验失败就报告 CLI 未准备好，不能偷偷改跑一轮 npm。如何继续由 Q3 决定。
 
 ### 发布时避免出现“查得到新版，下载不到包”
 
-[第一轮发布顺序](../improve-1/02-optimization-plan-and-change-scope.md#L236)先发 npm，再公开 Release。[CLI 检查最新版](../../../../packages/ohbaby-cli/src/update/version-check.ts#L75)会先看到 npm 新版，可能遇到尚未公开的附件。直接颠倒顺序也有问题，旧 App 看见新版后会按[精确版本取安装脚本](../../../../packages/ohbaby-cli/src/cli/commands/update.ts#L61)。
+[第一轮发布顺序](../improve-1/02-optimization-plan-and-change-scope.md#L236)先发 npm，再公开 Release。[CLI 检查最新版](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/packages/ohbaby-cli/src/update/version-check.ts#L75)会先看到 npm 新版，可能遇到尚未公开的附件。直接颠倒顺序也有问题，旧 App 看见新版后会按[精确版本取安装脚本](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/packages/ohbaby-cli/src/cli/commands/update.ts#L61)。
 
-建议先验齐草稿附件，确保四份 CLI 包列入[构建上传与摘要生成](../../../../.github/workflows/desktop.yml#L175)和发布校验。然后用[临时 npm 标签](https://docs.npmjs.com/cli/v11/commands/npm-dist-tag/)发布 `ohbaby-cli`，暂不移动 `latest`。确认精确版本和旧脚本地址可用后公开 Release。验证公开附件可下载且摘要一致，再让 `latest` 指向新版。这里调整的是推荐版本的可见时机，原有 npm 依赖发布顺序不变。
+建议先验齐草稿附件，确保四份 CLI 包列入[构建上传与摘要生成](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/.github/workflows/desktop.yml#L175)和发布校验。然后用[临时 npm 标签](https://docs.npmjs.com/cli/v11/commands/npm-dist-tag/)发布 `ohbaby-cli`，暂不移动 `latest`。确认精确版本和旧脚本地址可用后公开 Release。验证公开附件可下载且摘要一致，再让 `latest` 指向新版。这里调整的是推荐版本的可见时机，原有 npm 依赖发布顺序不变。
 
 ### Mac 上的临时试验
 
@@ -82,9 +82,9 @@ CI 统一构建 App 和 CLI，按平台把独立 CLI 和依赖压缩成单独的
 1. **正常情况一键升级。** 桌面包下载完成时只判断一次。用户点过“更新并重启”、更新窗口未关过，且 CLI 已就绪或无需协调，就按原流程检查任务和连接。
 2. **准备期间不停服。** CLI 还在下载、解压或校验时，用户可以继续工作，或点“仅更新 App 并重启”。
 3. **失败时保留桌面包。** 提供“重试 CLI”和“仅更新 App 并重启”。只重试同一版本的 CLI。关掉普通更新窗口就是稍后处理。
-4. **等待后手动重启。** 等待、失败、重试或[关窗转后台](../../../../apps/ohbaby-desktop/test/update.test.cjs#L80)后，即使两端都已就绪，也要等用户点击重启。
+4. **等待后手动重启。** 等待、失败、重试或[关窗转后台](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/apps/ohbaby-desktop/test/update.test.cjs#L80)后，即使两端都已就绪，也要等用户点击重启。
 5. **本次范围由用户决定。** 选了仅更新 App，迟到的 CLI 结果不得覆盖停服确认、改变安装范围或在重启后补装。
-6. **启动恢复只更新 App。** [恢复窗口](../../../../apps/ohbaby-desktop/src/update-window.cjs#L120)不等待 CLI，提供“仅更新 App”和“退出”。
+6. **启动恢复只更新 App。** [恢复窗口](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/apps/ohbaby-desktop/src/update-window.cjs#L120)不等待 CLI，提供“仅更新 App”和“退出”。
 
 在原更新窗口内切换状态，文案只写当前情况和必要的下一步。仅更新 App 时可提示“旧版 CLI 可能无法打开新版数据”。不为等待、重试或跳过 CLI 另开弹窗。保留必要的停服和异常清理确认。
 
@@ -109,15 +109,15 @@ CI 统一构建 App 和 CLI，按平台把独立 CLI 和依赖压缩成单独的
 ### 正常升级
 
 1. **备齐再停。** 旧 App 和服务继续工作。按 Q2 下载和验证候选，按 Q3 确定范围。临时目录每次独立，准备期间不改启动器、PATH 或 `current`，也不动用户数据库。目标 CLI 通过版本检查后才放入 `releases/<目标版本>`。
-2. **结束旧服务。** 沿用[任务和连接检查](../../../../packages/ohbaby-server/src/runtime/daemon/shared-service.ts#L250)。有未完成工作就等待，断开其他连接前明确确认。核实进程已退出、清理结果有效，交接前复查。若本次停服清理异常，中止并保留下载，按原规则重新确认后只更 App。
-3. **交给系统安装器。** 复用 [update-pending.json](../../../../apps/ohbaby-desktop/src/update.cjs#L12)，每次交接前原子覆盖。只有用户选择联动且候选已验证时才记录待切换信息，绑定目标版本、原 CLI 版本、已核实的安装目录、数据目录和停服记录指纹。仅更 App、恢复升级或明确取消时，旧的联动信息作废。若无法可靠记录本次范围，不交接，保留重试入口。
+2. **结束旧服务。** 沿用[任务和连接检查](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/packages/ohbaby-server/src/runtime/daemon/shared-service.ts#L250)。有未完成工作就等待，断开其他连接前明确确认。核实进程已退出、清理结果有效，交接前复查。若本次停服清理异常，中止并保留下载，按原规则重新确认后只更 App。
+3. **交给系统安装器。** 复用 [update-pending.json](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/apps/ohbaby-desktop/src/update.cjs#L12)，每次交接前原子覆盖。只有用户选择联动且候选已验证时才记录待切换信息，绑定目标版本、原 CLI 版本、已核实的安装目录、数据目录和停服记录指纹。仅更 App、恢复升级或明确取消时，旧的联动信息作废。若无法可靠记录本次范围，不交接，保留重试入口。
 4. **目标 App 首启，只尝试一次。** 在本次启动中读出并消费联动信息，成功消费后才允许写指针。旧版 App 重开、目标不符、缺失或损坏的记录都不能授权切换。旧格式只核对 App 结果，CLI 的实际版本留到关于页查看，不能触发安装。中断后不自动重放，实际版本以安装目录的 `current` 为准。
-5. **切换 CLI。** 从 CLI 安装模块抽出[已有的安装锁](../../../../packages/ohbaby-cli/src/install/script-uninstall.ts#L56)，让新版 App 在进程内调用。同一把锁拿不到就跳过，不抢锁。锁内复核原安装、数据目录、候选和[停服现场](../../../../packages/ohbaby-server/src/runtime/daemon/startup-records.ts#L660)。已是目标版就结束。只有指针仍为原版本、目标更高、现场未变且启动未取消时，才在同一目录写临时文件，原子替换 `current` 后放锁。其他情况保留现场。
-6. **启动服务。** 等本地切换明确结束或跳过，再由 App 使用自己的后端启动或复用同版服务，沿用[身份和 Web 页面验证](../../../../apps/ohbaby-desktop/src/runtime.cjs#L461)。更新成功不弹窗。前台 `ohbaby serve` 仍由用户从原入口恢复。
+5. **切换 CLI。** 从 CLI 安装模块抽出[已有的安装锁](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/packages/ohbaby-cli/src/install/script-uninstall.ts#L56)，让新版 App 在进程内调用。同一把锁拿不到就跳过，不抢锁。锁内复核原安装、数据目录、候选和[停服现场](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/packages/ohbaby-server/src/runtime/daemon/startup-records.ts#L660)。已是目标版就结束。只有指针仍为原版本、目标更高、现场未变且启动未取消时，才在同一目录写临时文件，原子替换 `current` 后放锁。其他情况保留现场。
+6. **启动服务。** 等本地切换明确结束或跳过，再由 App 使用自己的后端启动或复用同版服务，沿用[身份和 Web 页面验证](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/apps/ohbaby-desktop/src/runtime.cjs#L461)。更新成功不弹窗。前台 `ohbaby serve` 仍由用户从原入口恢复。
 
 这次切换只影响下次执行的 CLI 命令，已经运行的进程不会换版本。不要在启动时执行完整安装脚本、联网、重做解压或清理目录。旧版本清理推迟到下次准备，保留当前版、上一版、本次候选及所需 Node。安装锁和服务启动锁独立，仍须处理其他入口抢先启动的情况。
 
-[当前启动流程](../../../../apps/ohbaby-desktop/src/main.cjs#L296)并行执行 `previousUpdate()` 和 `startRuntime()`。实施时拆开待切换记录和事后提示。普通启动不等 CLI 外部探测；有联动记录时，本地切换在服务启动前只执行一次，不能放在每次启动重试都会调用的函数里。关闭启动窗仍取消启动，未提交时放弃切换，已提交则保留实际结果。不允许用超时直接放行仍可能改写指针的操作。
+[当前启动流程](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/apps/ohbaby-desktop/src/main.cjs#L296)并行执行 `previousUpdate()` 和 `startRuntime()`。实施时拆开待切换记录和事后提示。普通启动不等 CLI 外部探测；有联动记录时，本地切换在服务启动前只执行一次，不能放在每次启动重试都会调用的函数里。关闭启动窗仍取消启动，未提交时放弃切换，已提交则保留实际结果。不允许用超时直接放行仍可能改写指针的操作。
 
 ### 失败后怎么恢复
 
@@ -125,7 +125,7 @@ CI 统一构建 App 和 CLI，按平台把独立 CLI 和依赖压缩成单独的
 | --- | --- |
 | App 安装失败、取消或中断 | CLI 仍指向原版。原更新窗口还在就用“重新打开”。旧版能启动就重试更新。若已无可用 App，从发行页重新安装，不能承诺系统安装器自动还原 |
 | 安装后没有立即重启 | 保持原 CLI，直到目标 App 首次打开。期间用户已改装、卸载或换过版本时不覆盖 |
-| 已消费记录后崩溃，或锁忙、候选缺失 | 不自动补切。App 按原规则尝试启动。CLI 落后时复用[设置中的关于页](../../../../apps/ohbaby-web/src/ui/settings/AboutVersion.tsx#L93)给出修复指引，不弹窗 |
+| 已消费记录后崩溃，或锁忙、候选缺失 | 不自动补切。App 按原规则尝试启动。CLI 落后时复用[设置中的关于页](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/apps/ohbaby-web/src/ui/settings/AboutVersion.tsx#L93)给出修复指引，不弹窗 |
 | 写指针时中断，或写完后崩溃 | 读取实际指针。指向目标版就保留，指向旧版就按未切换处理。无法确认时不猜版本，用官方安装脚本修复 |
 | 安装期间旧 CLI 启动了旧服务 | 不强停、不起第二个服务。用原启动提示显示“请先退出旧版服务，再重试”，提供“重试”和“退出”。重试只重新连接或启动服务 |
 | CLI 已切换，新服务启动失败 | 保留实际版本，沿用启动重试。数据库或服务比 App 新时走只更新 App 的恢复入口。没有更高版本且同版损坏时，引导从发行页重装。不要自动降级程序或回滚数据库 |
@@ -138,7 +138,7 @@ Gemini 支持启动服务前切换。Opus 更看重启动失败时保留旧 CLI�
 
 ## 平台验证
 
-[构建配置](../../../../apps/ohbaby-desktop/electron-builder.config.cjs#L80)当前把后端依赖整棵复制到外部目录。[后端启动方式](../../../../apps/ohbaby-desktop/src/runtime.cjs#L155)决定归档能不能直接用。[Electron 的 ASAR 说明](https://www.electronjs.org/docs/latest/tutorial/asar-archives)解释了虚拟目录与真实路径的区别。
+[构建配置](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/apps/ohbaby-desktop/electron-builder.config.cjs#L80)当前把后端依赖整棵复制到外部目录。[后端启动方式](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/apps/ohbaby-desktop/src/runtime.cjs#L155)决定归档能不能直接用。[Electron 的 ASAR 说明](https://www.electronjs.org/docs/latest/tutorial/asar-archives)解释了虚拟目录与真实路径的区别。
 
 | 平台 | 证据与下一步 |
 | --- | --- |
@@ -146,7 +146,7 @@ Gemini 支持启动服务前切换。Opus 更看重启动失败时保留旧 CLI�
 | macOS | 本轮在 Apple Silicon 上，用 0.1.27 的 stage 和 Electron 45.8.2 临时归档。原 node_modules 有 26,068 个文件，实验产物为 1 个归档和 16 个外置文件。调整临时测试副本里的资源路径后，版本、原生模块、图片处理、共享服务启动、Web 校验及升级停服通过。rg 从归档路径启动报 ENOTDIR，指向解包路径后通过。仍要测签名版更新、PTY、SSH 和实际耗时 |
 | Linux | deb 包为避开 GLib 与 sharp/libvips 冲突，使用独立 Node。本轮在 Mac 上用普通 Node 24.20.0 直接运行归档入口，报找不到模块。保留 Linux 的独立 Node，先裁剪确认无用的声明与映射文件，实测 deb 安装。仍慢再试构建时合并 JS。不能把 Mac 试验当成 Linux 验收，也不能在首次启动时全量解压 |
 
-打包时还需调整 [ohbaby-exec 校验路径](../../../../apps/ohbaby-desktop/electron-builder.config.cjs#L104)，保留签名前后校验。原生库、rg、PTY 辅助程序和远端执行器等需要真实文件的资源放在归档外，逐项实跑。
+打包时还需调整 [ohbaby-exec 校验路径](https://github.com/diverHansun/ohbaby-agent/blob/1e7eec887159ecafb79c0b0d40e012d08c8541b3/apps/ohbaby-desktop/electron-builder.config.cjs#L104)，保留签名前后校验。原生库、rg、PTY 辅助程序和远端执行器等需要真实文件的资源放在归档外，逐项实跑。
 
 ## 评审和验收
 

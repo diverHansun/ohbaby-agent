@@ -45,7 +45,7 @@ The desktop app includes its own runtime. It leaves your PATH alone and does not
 
 Starting with v0.1.26, the app and web UI can share one local service. Install the CLI separately and run `ohbaby serve` to open the web UI. The default TUI runs independently. While one window is running a task, other windows can read the conversation and draft the next message.
 
-Check **Settings → About** or use the sidebar update notice. The app also tries to update an existing older CLI. Closing the update window during download lets you choose **Restart to update** later. Finish active tasks and close built-in terminals first. If the service is shared, the app asks before disconnecting other clients. Only the app restarts. Run `ohbaby serve` again to reopen web access.
+Check **Settings → About** or use the sidebar update notice. Starting with 0.1.28, the app can also prepare an older CLI installed by the official script if the CLI supports this feature and shares the same data directory. You can retry the CLI download or update only the app. For global npm installs, the app only shows a reminder. Closing the update window during download lets you choose **Restart to update** later. Finish active tasks and close built-in terminals first. If the service is shared, the app asks before disconnecting other clients. Only the app restarts. Run `ohbaby serve` again to reopen web access.
 
 ### Terminal and web UI
 
