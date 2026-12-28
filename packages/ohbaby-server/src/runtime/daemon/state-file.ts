@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import {
@@ -101,7 +102,23 @@ export class JsonDaemonStateFile implements DaemonStateFile {
     const tempPath = `${this.path}.${String(process.pid)}.${randomUUID()}.tmp`;
     try {
       await writeFile(tempPath, text, { encoding: "utf8", mode: 0o600 });
-      await rename(tempPath, path);
+      // A Windows reader can briefly deny replacement. Retry the same
+      // atomic rename, never remove the previous record to make room.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await rename(tempPath, path);
+          return;
+        } catch (error) {
+          if (
+            process.platform !== "win32" ||
+            attempt >= 4 ||
+            !isNodeError(error) ||
+            !["EPERM", "EACCES", "EBUSY"].includes(error.code ?? "")
+          )
+            throw error;
+          await delay(15 * 2 ** attempt);
+        }
+      }
     } catch (error) {
       await unlink(tempPath).catch(() => undefined);
       throw error;
