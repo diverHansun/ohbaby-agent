@@ -121,7 +121,7 @@ describe("uninstall preflight", () => {
       }),
     ).toMatchObject({
       ok: false,
-      reasons: [expect.stringContaining("Settings > About")],
+      reasons: [expect.stringContaining("before uninstalling the CLI")],
     });
     expect(list).not.toHaveBeenCalled();
   });
@@ -454,7 +454,12 @@ describe("upgrade review and preflight", () => {
       review(runtime(running({ reasons: ["Active \u001b[31mprompt"] }))),
     ).resolves.toMatchObject({
       ok: false,
-      reasons: [expect.stringContaining("unfinished work"), "Active prompt"],
+      reasons: [
+        expect.stringMatching(
+          /unfinished work.*ohbaby serve stop.*all clients/u,
+        ),
+        "Active prompt",
+      ],
     });
   });
 

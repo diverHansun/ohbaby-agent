@@ -156,7 +156,7 @@ export async function reviewUpgrade(
     );
   if (reasons.length)
     return refuse(
-      "The ohbaby service still has unfinished work. Finish or stop it, then try again.",
+      "The ohbaby service still has unfinished work. Save your work, finish tasks and close terminals before retrying. Use ohbaby serve stop only to stop the whole service for all clients.",
       ...reasons,
     );
   const effects = [
@@ -274,7 +274,7 @@ export async function runUninstallPreflight(
   if (initial.kind === "blocked") return unsafeDaemon(initial.reason);
   if (initial.kind === "running" && initial.desktop)
     return refuse(
-      "The ohbaby desktop app is running. Quit it and try again. To update, you can also use Settings > About in the app.",
+      "The ohbaby desktop app is running. Quit it before uninstalling the CLI.",
     );
 
   const blocker = await findInstallBlocker(

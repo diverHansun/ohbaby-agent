@@ -123,6 +123,7 @@ export interface DaemonServerAppHandle {
   hasActiveOwner(clientId: string, sessionId: string | null): boolean;
   expireClient(clientId: string): void;
   interactionReasons(): readonly string[];
+  pendingInteractionIds(): readonly string[];
   readonly app: Hono;
   dispose(): Promise<void>;
   start(): Promise<void>;
@@ -510,6 +511,7 @@ export function createDaemonServerApp(
     },
     interactionReasons: (): readonly string[] =>
       [...runtime.interactionIds].map((id) => "Pending interaction " + id),
+    pendingInteractionIds: (): readonly string[] => [...runtime.interactionIds],
     dispose(): Promise<void> {
       return runtime.dispose();
     },
