@@ -58,6 +58,8 @@ export class GoalService {
   private readonly driving = new Map<string, Promise<void>>();
   private readonly epochs = new Map<string, number>();
   private readonly tickets = new Map<string, Set<GoalTurnTicket>>();
+  /** A turn settles shortly before its lease is released, so tickets are not enough. */
+  private readonly goalByTurn = new WeakMap<symbol, string>();
   private readonly ownedRuns = new Map<string, Set<string>>();
   private readonly interrupting = new Map<string, Set<Promise<void>>>();
   private readonly requested = new Set<string>();
@@ -152,6 +154,31 @@ export class GoalService {
     if (!this.deps.persistence.activeOwner) return true;
     const owner = this.deps.persistence.activeOwner(sessionId);
     return owner?.goalId === goalId && owner.local;
+  }
+
+  /**
+   * Goals advanced here, including one only waiting for its subagents, and any
+   * goal whose turn has a result that is not saved yet.
+   */
+  unfinishedGoals(): readonly {
+    readonly goalId: string;
+    readonly sessionId: string;
+  }[] {
+    const active = [...this.initializedStores].flatMap(([sessionId, store]) => {
+      const goalId = store.getSnapshot()?.goalId;
+      return goalId !== undefined && this.ownsActiveGoal(sessionId, goalId)
+        ? [{ goalId, sessionId }]
+        : [];
+    });
+    const unsettled = [...this.tickets].flatMap(([sessionId, tickets]) =>
+      [...tickets].map(({ goalId }) => ({ goalId, sessionId })),
+    );
+    return [...active, ...unsettled];
+  }
+
+  /** The goal behind a turn, kept until its execution lease is dropped. */
+  goalForTurn(token: symbol): string | undefined {
+    return this.goalByTurn.get(token);
   }
 
   getTicketForRun(
@@ -263,6 +290,7 @@ export class GoalService {
     const tickets = this.tickets.get(sessionId) ?? new Set<GoalTurnTicket>();
     tickets.add(ticket);
     this.tickets.set(sessionId, tickets);
+    this.goalByTurn.set(ticket.token, goalId);
     return ticket;
   }
 

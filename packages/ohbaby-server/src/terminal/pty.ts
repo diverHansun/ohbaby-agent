@@ -12,6 +12,11 @@ import {
   sameProcess,
   type TerminalProcess,
 } from "./process-tree.js";
+import {
+  ensureWindowsProcessSupport,
+  observeWindowsShell,
+  type WindowsProcesses,
+} from "./windows-processes.js";
 
 export interface TerminalPty {
   pid: number;
@@ -37,7 +42,6 @@ interface Disposable {
 let nativeModule: Promise<typeof import("@lydell/node-pty")> | undefined;
 
 class NativeTerminalPty implements TerminalPty {
-  readonly pid: number;
   private readonly dataListeners = new Set<(data: string) => void>();
   private readonly exitListeners = new Set<(event: Exit) => void>();
   private readonly dataSubscription: Disposable;
@@ -48,10 +52,14 @@ class NativeTerminalPty implements TerminalPty {
   private paused = false;
   private cleanup: Promise<void> | undefined;
   private sessionSealed = false;
+  private windowsProcesses: WindowsProcesses | undefined;
+  // Output that arrives while a Windows shell is still being registered.
+  private early: string[] | undefined;
 
   constructor(private readonly native: IPty) {
-    this.pid = native.pid;
+    if (process.platform === "win32") this.early = [];
     this.dataSubscription = native.onData((data) => {
+      this.early?.push(data);
       // A listener installed at the SSH handshake boundary starts on the next chunk.
       for (const listener of [...this.dataListeners]) listener(data);
     });
@@ -75,6 +83,19 @@ class NativeTerminalPty implements TerminalPty {
     }
   }
 
+  /** Windows publishes the PID after spawn, so do not cache it. */
+  get pid(): number {
+    return this.native.pid;
+  }
+
+  /** Finish before any input reaches the shell, so user commands are counted. */
+  async observeWindows(): Promise<void> {
+    this.windowsProcesses = await observeWindowsShell(
+      this.native,
+      () => this.exit !== undefined,
+    );
+  }
+
   write(data: string): void {
     this.native.write(data);
   }
@@ -95,8 +116,16 @@ class NativeTerminalPty implements TerminalPty {
   }
   onData(listener: (data: string) => void): Disposable {
     if (!this.exit) this.dataListeners.add(listener);
+    const early = this.early;
+    this.early = undefined;
+    let disposed = false;
+    if (early?.length)
+      queueMicrotask(() => {
+        for (const data of early) if (!disposed) listener(data);
+      });
     return {
       dispose: (): void => {
+        disposed = true;
         this.dataListeners.delete(listener);
       },
     };
@@ -173,14 +202,34 @@ class NativeTerminalPty implements TerminalPty {
     }
     return members;
   }
+  private async closeWindows(): Promise<void> {
+    // Closing the pseudoconsole ends the programs attached to it. Windows
+    // node-pty rejects signal arguments.
+    if (!this.exit) this.native.kill();
+    const deadline = Date.now() + 3000;
+    const processes = this.windowsProcesses;
+    while (
+      (!this.exit || (processes && processes.activeProcesses() !== 0)) &&
+      Date.now() < deadline
+    )
+      await delay(25);
+    if (!this.exit)
+      throw new Error(`Terminal shell ${String(this.pid)} did not exit`);
+    // The shell's exit says nothing about its children. Survivors may be
+    // detached or windowed programs, so report them instead of ending them.
+    const active = processes?.activeProcesses();
+    if (active === undefined)
+      throw new Error("Terminal cleanup unconfirmed: cannot count processes");
+    if (active > 0)
+      throw new Error(
+        `Terminal cleanup unconfirmed: ${String(active)} process(es) started here are still running`,
+      );
+    processes?.close();
+  }
   private async close(): Promise<void> {
     this.resume();
     if (process.platform === "win32") {
-      if (!this.exit) this.native.kill(); // Windows node-pty rejects signal arguments.
-      const deadline = Date.now() + 3000;
-      while (!this.exit && Date.now() < deadline) await delay(25);
-      if (!this.exit)
-        throw new Error(`Terminal shell ${String(this.pid)} did not exit`);
+      await this.closeWindows();
       return;
     }
     const captured = await this.inspectProcesses();
@@ -254,6 +303,7 @@ export async function spawnTerminalPty(
   if (process.platform === "darwin") await ensureMacosSessionSupport();
   // Verify the session columns before creating a shell we could not clean up.
   if (process.platform === "linux") await readProcessTable();
+  if (process.platform === "win32") ensureWindowsProcessSupport();
   const native = nodePty.spawn(launch.file, launch.args, {
     cwd: launch.cwd,
     env: launch.env,
@@ -263,5 +313,15 @@ export async function spawnTerminalPty(
     // ConPTY always uses UTF-8. node-pty warns on stderr for any explicit encoding.
     ...(process.platform !== "win32" && { encoding: "utf8" }),
   });
-  return new NativeTerminalPty(native);
+  const pty = new NativeTerminalPty(native);
+  if (process.platform === "win32") {
+    try {
+      await pty.observeWindows();
+    } catch (error) {
+      // Still untracked, so this always rejects. Report why tracking failed.
+      await pty.terminate().catch(() => undefined);
+      throw error;
+    }
+  }
+  return pty;
 }

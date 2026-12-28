@@ -1,123 +1,21 @@
 "use strict";
-// Runs the real main process and window code with Electron replaced, so the
-// startup prompts are covered without a display, a daemon or a network.
+// The startup prompts of the real main process and window code.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { EventEmitter, once } = require("node:events");
+const { EventEmitter } = require("node:events");
 const { mkdtempSync, readFileSync, rmSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { setImmediate: turn } = require("node:timers/promises");
 const language = require("../src/language.cjs");
 const { startWithRetry } = require("../src/startup.cjs");
-
-const src = (name) => require.resolve("../src/" + name);
-
-function load(t, target, stubs) {
-  const saved = new Map();
-  for (const [path, exports] of [[target], ...Object.entries(stubs)]) {
-    saved.set(path, require.cache[path]);
-    if (exports) require.cache[path] = { id: path, loaded: true, exports };
-    else delete require.cache[path];
-  }
-  t.after(() => {
-    for (const [path, module] of saved)
-      if (module) require.cache[path] = module;
-      else delete require.cache[path];
-  });
-  return require(target);
-}
+const { launch, load, src } = require("./main-app.cjs");
 
 const conflict = (startupReason, fields) =>
   Object.assign(new Error("raw daemon error, token=secret"), {
     startupReason,
     ...fields,
   });
-
-// Each attempt either throws or becomes the service. Prompts wait for answer().
-function launch(t, attempts) {
-  const previous = process.env;
-  process.env = { ...previous, OHBABY_HOME: "/ohbaby-test" };
-  delete process.env.OHBABY_LOG_DIR;
-  t.after(() => (process.env = previous));
-  const events = new EventEmitter();
-  const lastUpdate = Promise.withResolvers();
-  const seen = { prompts: [], windows: 0, starts: 0, queries: 0, recover: 0 };
-  let answer;
-  const app = Object.assign(new EventEmitter(), {
-    isPackaged: false,
-    requestSingleInstanceLock: () => true,
-    whenReady: async () => {},
-    setAppUserModelId() {},
-    getPath: () => join(__dirname, "missing-profile"),
-    getVersion: () => "1.0.0",
-    getPreferredSystemLanguages: () => ["en"],
-    quit: () => events.emit("quit"),
-  });
-  load(t, src("main.cjs"), {
-    [require.resolve("electron")]: {
-      app,
-      autoUpdater: new EventEmitter(),
-      Menu: { buildFromTemplate() {}, setApplicationMenu() {} },
-      dialog: {
-        showErrorBox: (_title, message) => events.emit("error", message),
-        showMessageBox(options) {
-          seen.prompts.push(options);
-          const reply = Promise.withResolvers();
-          answer = (response) => reply.resolve({ response });
-          setImmediate(() => events.emit("prompt", options));
-          return reply.promise;
-        },
-      },
-    },
-    [require.resolve("electron-updater")]: { autoUpdater: {} },
-    [src("runtime.cjs")]: {
-      checkInstallation: async ({ waitMs }) => ({ kind: "clear", waitMs }),
-      async startRuntime() {
-        const result = attempts[seen.starts++];
-        if (result instanceof Error) throw result;
-        return result;
-      },
-    },
-    [src("browser.cjs")]: { browserSession: () => ({}) },
-    [src("window.cjs")]: {
-      createWindow(_service, _profile, _updates, updateHandled) {
-        seen.windows++;
-        void updateHandled.then(() => (seen.updateHandled = true));
-        setImmediate(() => events.emit("window"));
-        return Object.assign(new EventEmitter(), {
-          loadURL: async () => {},
-          destroy: () => (seen.destroyed = true),
-        });
-      },
-    },
-    [src("update.cjs")]: {
-      previousUpdate() {
-        seen.queries++;
-        return lastUpdate.promise;
-      },
-    },
-    [src("update-window.cjs")]: {
-      desktopUpdates(options) {
-        seen.update = options;
-        return {
-          open() {},
-          updates: {
-            beforeQuitForUpdate() {},
-            getState: () => ({}),
-            recover: async () => void seen.recover++,
-          },
-        };
-      },
-    },
-  });
-  return {
-    seen,
-    lastUpdate,
-    next: async (name) => (await once(events, name))[0],
-    answer: (response) => answer(response),
-  };
-}
 
 const service = () => ({ url: "http://127.0.0.1:1/", stop: async () => true });
 

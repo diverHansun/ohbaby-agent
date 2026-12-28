@@ -433,8 +433,6 @@ export const en = {
   "desktop.available": "Update available",
   "desktop.background":
     "The download is running in the background. When it finishes, choose Restart to update.",
-  "desktop.busy":
-    "The service is still busy. Wait for tasks to finish and close any open terminals before quitting.",
   "desktop.changed": "The ohbaby service identity changed.",
   "desktop.check": "Check for updates",
   "desktop.checkConnection": "Check your connection and try again.",
@@ -501,11 +499,36 @@ export const en = {
     "Couldn’t prepare the installation. Check available space and write permissions.",
   "desktop.processId": "Process ID: {pid}",
   "desktop.quit": "Quit",
+  "desktop.quitChanged": "Your work has changed. Please confirm again.",
+  "desktop.quitCheckFailed":
+    "Couldn’t check for active work. It may keep running in the background.",
+  "desktop.quitClose": "Close app",
+  "desktop.quitEffects": "Quitting will {effects}.",
+  "desktop.quitJobsOne": "stop {count} background task",
+  "desktop.quitJobsOther": "stop {count} background tasks",
+  "desktop.quitOnlyApp": "Close app only",
+  "desktop.quitQueuedOne":
+    "{count} queued message will be kept but not sent automatically.",
+  "desktop.quitQueuedOther":
+    "{count} queued messages will be kept but not sent automatically.",
+  "desktop.quitRecheck": "Check again",
+  "desktop.quitRequestsOne": "cancel {count} pending request",
+  "desktop.quitRequestsOther": "cancel {count} pending requests",
+  "desktop.quitRunning": "The service may still be running in the background.",
+  "desktop.quitRunsOne": "stop {count} running task",
+  "desktop.quitRunsOther": "stop {count} running tasks",
+  "desktop.quitStop": "End and quit",
+  "desktop.quitTerminalsOne": "close {count} terminal",
+  "desktop.quitTerminalsOther": "close {count} terminals",
+  "desktop.quitTitle": "Quit ohbaby agent?",
+  "desktop.quitUncleaned":
+    "Couldn’t confirm that cleanup finished. Check for leftover tasks.",
+  "desktop.quitUnknown":
+    "Couldn’t confirm whether the service is stopping. Work may keep running in the background.",
   "desktop.ready": "Ready to update",
   "desktop.recheck": "Check again and update app",
   "desktop.recordsChanged":
     "The service records changed while the update was being prepared. Try again.",
-  "desktop.release": "Unable to release the ohbaby service connection.",
   "desktop.reopen": "Reopen ohbaby",
   "desktop.restart": "Restart to update",
   "desktop.restartAfter": "ohbaby will restart when it's done.",
@@ -540,6 +563,10 @@ export const en = {
   "desktop.version": "Version {version}",
   "desktop.wait":
     "Wait for active tasks to finish and close open terminals, then try again.",
+  "desktop.waitAlone":
+    "Can’t find a terminal? Save your work, quit ohbaby and choose “End and quit”. Then reopen it to update.",
+  "desktop.waitShared":
+    "Can’t find a terminal? You can run ohbaby serve stop to stop the whole service. This affects every client, so save your work first.",
   "desktop.waiting": "Update on hold",
   "desktop.web": "Cannot verify the local ohbaby Web UI and service.",
   "desktop.window": "ohbaby agent update",

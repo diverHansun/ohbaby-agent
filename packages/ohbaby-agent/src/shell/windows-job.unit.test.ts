@@ -6,6 +6,7 @@ import {
 } from "./process.js";
 import {
   createWindowsJob,
+  observeWindowsTree,
   type WindowsJobApi,
   type WindowsJobAttachment,
 } from "./windows-job.js";
@@ -38,6 +39,22 @@ function jobWith(
 }
 
 describe("createWindowsJob", () => {
+  it("keeps kill-on-close for commands and only observes terminal descendants", () => {
+    const create = vi.fn(() => ({ handle: 1 }));
+    const close = vi.fn();
+    const terminate = vi.fn(() => true);
+    const api = fakeApi({ create, close, terminate, activeProcesses: () => 2 });
+    const terminal = observeWindowsTree(7, api);
+    if (terminal.kind !== "job") throw new Error(terminal.reason);
+    expect(create).toHaveBeenCalledWith(false);
+    expect(terminal.job.activeProcesses()).toBe(2);
+    terminal.job.close();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(terminate).not.toHaveBeenCalled();
+    createWindowsJob(8, api);
+    expect(create).toHaveBeenLastCalledWith(true);
+  });
+
   it("reports a load failure as native-unavailable instead of throwing", () => {
     expect(createWindowsJob(7, { error: "koffi missing" })).toEqual({
       kind: "unavailable",

@@ -205,7 +205,8 @@ function createUpdates({
       ready({
         message: result.message,
         notice: result.notice ?? (result.message ? undefined : "wait"),
-        hint: result.status === "unclean" ? "tryAgain" : undefined,
+        hint:
+          result.hint ?? (result.status === "unclean" ? "tryAgain" : undefined),
       });
       return;
     }

@@ -1901,3 +1901,23 @@ it("B8 returns the reserved resource once and never spawns after a failed final 
   expect(spawn).not.toHaveBeenCalled();
   expect(release).toHaveBeenCalledOnce();
 });
+
+it("names a background command while it starts and until a failed start is recorded", async () => {
+  const { ShellJobRegistry } = await import("./registry.js");
+  const registry = new ShellJobRegistry({ createJobId: () => "job" });
+  let fail!: (error: Error) => void;
+  const checking = new Promise<void>((_resolve, reject) => {
+    fail = reject;
+  });
+  const start = registry.start({
+    background: true,
+    sessionId: "session",
+    timeoutMs: 1000,
+    spawn: vi.fn(),
+    beforeSpawn: () => checking,
+  });
+  expect(registry.getExitJobs()).toEqual([{ jobId: "job", background: true }]);
+  fail(new Error("directory removed"));
+  await expect(start).rejects.toThrow("directory removed");
+  expect(registry.getExitJobs()).toEqual([]);
+});

@@ -439,8 +439,6 @@ export const ko = {
   "desktop.available": "업데이트 가능",
   "desktop.background":
     "백그라운드에서 다운로드 중입니다. 다운로드가 끝나면 버튼을 눌러 다시 시작하세요.",
-  "desktop.busy":
-    "서비스가 아직 사용 중입니다. 종료하기 전에 작업이 끝날 때까지 기다리고 열려 있는 모든 터미널을 닫으세요.",
   "desktop.changed": "ohbaby 서비스 ID가 변경되었습니다.",
   "desktop.check": "업데이트 확인",
   "desktop.checkConnection": "네트워크 연결을 확인한 후 다시 시도하세요.",
@@ -509,11 +507,36 @@ export const ko = {
     "설치를 준비하지 못했습니다. 디스크 여유 공간과 쓰기 권한을 확인하세요.",
   "desktop.processId": "프로세스 ID: {pid}",
   "desktop.quit": "종료",
+  "desktop.quitChanged": "작업 상태가 변경되었습니다. 다시 확인하세요.",
+  "desktop.quitCheckFailed":
+    "작업을 확인할 수 없습니다. 백그라운드에서 계속 실행될 수 있습니다.",
+  "desktop.quitClose": "앱 닫기",
+  "desktop.quitEffects": "종료하면 다음과 같이 처리됩니다: {effects}.",
+  "desktop.quitJobsOne": "백그라운드 작업 {count}개 중단",
+  "desktop.quitJobsOther": "백그라운드 작업 {count}개 중단",
+  "desktop.quitOnlyApp": "앱만 닫기",
+  "desktop.quitQueuedOne":
+    "대기 중인 메시지 {count}개는 보관되지만 자동으로 전송되지 않습니다.",
+  "desktop.quitQueuedOther":
+    "대기 중인 메시지 {count}개는 보관되지만 자동으로 전송되지 않습니다.",
+  "desktop.quitRecheck": "다시 확인",
+  "desktop.quitRequestsOne": "승인 또는 답변 대기 요청 {count}개 취소",
+  "desktop.quitRequestsOther": "승인 또는 답변 대기 요청 {count}개 취소",
+  "desktop.quitRunning": "서비스가 아직 백그라운드에서 실행 중일 수 있습니다.",
+  "desktop.quitRunsOne": "실행 중인 작업 {count}개 중단",
+  "desktop.quitRunsOther": "실행 중인 작업 {count}개 중단",
+  "desktop.quitStop": "중단하고 종료",
+  "desktop.quitTerminalsOne": "터미널 {count}개 닫기",
+  "desktop.quitTerminalsOther": "터미널 {count}개 닫기",
+  "desktop.quitTitle": "ohbaby agent를 종료할까요?",
+  "desktop.quitUncleaned":
+    "정리 완료 여부를 확인하지 못했습니다. 남아 있는 작업을 확인하세요.",
+  "desktop.quitUnknown":
+    "서비스가 중지되고 있는지 확인할 수 없습니다. 백그라운드에서 계속 실행될 수 있습니다.",
   "desktop.ready": "업데이트 준비 완료",
   "desktop.recheck": "다시 확인하고 앱 업데이트",
   "desktop.recordsChanged":
     "업데이트를 준비하는 동안 서비스 기록이 변경되었습니다. 다시 시도하세요.",
-  "desktop.release": "ohbaby 서비스 연결을 해제할 수 없습니다.",
   "desktop.reopen": "ohbaby 다시 열기",
   "desktop.restart": "다시 시작하여 업데이트",
   "desktop.restartAfter": "완료되면 ohbaby가 다시 시작됩니다.",
@@ -549,6 +572,10 @@ export const ko = {
   "desktop.version": "버전 {version}",
   "desktop.wait":
     "활성 작업이 끝날 때까지 기다리고 열려 있는 터미널을 닫은 뒤 다시 시도하세요.",
+  "desktop.waitAlone":
+    "터미널을 찾을 수 없다면 작업을 저장하고 ohbaby를 종료하면서 “중단하고 종료”를 선택하세요. 그런 다음 다시 열어 업데이트하세요.",
+  "desktop.waitShared":
+    "터미널을 찾을 수 없다면 ohbaby serve stop을 실행해 전체 서비스를 중지할 수 있습니다. 모든 클라이언트에 영향을 주므로 먼저 작업을 저장하세요.",
   "desktop.waiting": "업데이트 보류 중",
   "desktop.web": "로컬 ohbaby Web UI와 서비스를 확인할 수 없습니다.",
   "desktop.window": "ohbaby agent 업데이트",

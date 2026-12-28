@@ -9,7 +9,7 @@ export interface WindowsJob {
   /** Active member count, or undefined when the query fails. */
   activeProcesses(): number | undefined;
   terminate(): boolean;
-  /** Closing a non-empty Job ends its members (KILL_ON_JOB_CLOSE). */
+  /** Only command Jobs set KILL_ON_JOB_CLOSE. Terminal observers just release the handle. */
   close(): void;
   readonly closed: boolean;
 }
@@ -20,13 +20,14 @@ export type WindowsJobAttachment =
 
 /** Native calls, injectable for tests. Handles are opaque. */
 export interface WindowsJobApi {
-  create(): unknown;
+  create(killOnClose: boolean): unknown;
   assign(job: unknown, pid: number): boolean;
   activeProcesses(job: unknown): number | undefined;
   terminate(job: unknown): boolean;
   close(job: unknown): void;
 }
 
+const JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x0800;
 const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000;
 const JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION = 1;
 const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9;
@@ -108,12 +109,16 @@ function createKoffiApi(koffi: Koffi): WindowsJobApi {
   const terminateJob = fn("TerminateJobObject", "bool", [HANDLE, "uint32"]);
   const closeHandle = fn("CloseHandle", "bool", [HANDLE]);
   return {
-    create(): unknown {
+    create(killOnClose): unknown {
       const job = createJobObject(null, null);
       if (!job) return undefined;
       const limits = {
         BasicLimitInformation: {
-          LimitFlags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+          // A terminal must not block a program explicitly opening outside
+          // its Job. Ordinary descendants stay in the count.
+          LimitFlags: killOnClose
+            ? JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            : JOB_OBJECT_LIMIT_BREAKAWAY_OK,
         },
       };
       if (
@@ -187,10 +192,32 @@ export function createWindowsJob(
   pid: number,
   api: WindowsJobApi | { readonly error: string } = loadWindowsJobApi(),
 ): WindowsJobAttachment {
+  return attachWindowsJob(pid, api, true);
+}
+
+/** ConPTY owns terminal shutdown. Count remaining descendants without
+ * terminating programs the user launched in a separate window. */
+export function observeWindowsTree(
+  pid: number,
+  api: WindowsJobApi | { readonly error: string } = loadWindowsJobApi(),
+):
+  | {
+      readonly kind: "job";
+      readonly job: Pick<WindowsJob, "activeProcesses" | "close">;
+    }
+  | { readonly kind: "unavailable"; readonly reason: string } {
+  return attachWindowsJob(pid, api, false);
+}
+
+function attachWindowsJob(
+  pid: number,
+  api: WindowsJobApi | { readonly error: string },
+  killOnClose: boolean,
+): WindowsJobAttachment {
   if ("error" in api) return { kind: "unavailable", reason: api.error };
   let handle: unknown;
   try {
-    handle = api.create();
+    handle = api.create(killOnClose);
     if (!handle)
       return { kind: "unavailable", reason: "Windows Job creation failed." };
     if (!api.assign(handle, pid)) {

@@ -1,9 +1,10 @@
 "use strict";
 const { t } = require("./language.cjs");
-const { app, dialog, Menu } = require("electron");
+const { app, dialog, Menu, powerMonitor } = require("electron");
 const { createWindow } = require("./window.cjs");
 const { startRuntime, checkInstallation } = require("./runtime.cjs");
 const { startWithRetry } = require("./startup.cjs");
+const { quitService } = require("./quit.cjs");
 const { browserSession } = require("./browser.cjs");
 const { desktopUpdates } = require("./update-window.cjs");
 const { previousUpdate } = require("./update.cjs");
@@ -37,16 +38,64 @@ function macMenu() {
 async function run() {
   if (!app.requestSingleInstanceLock()) return app.exit(0);
   let window, service, updates, profile;
+  // The user asked to quit. Ends again only if they cancel.
   let quitting = false;
+  // Nothing holds back the quit any more, so closing a window means closing it.
+  let leaving = false;
+  let prompt;
+  let sessionEndedAt = -Infinity;
+  // Another app can still cancel a shutdown, and nothing reports that. Forget
+  // the announcement after a minute, so that a later quit asks again.
+  const sessionEnding = () => performance.now() - sessionEndedAt < 60_000;
+  function endSession() {
+    sessionEndedAt = performance.now();
+    prompt?.abort();
+  }
+  function reveal(win) {
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  }
   function activate() {
-    if (quitting) return;
-    const active = updates?.panel ?? window;
-    if (active) {
-      if (active.isMinimized()) active.restore();
-      active.show();
-      active.focus();
-    } else if (service) open();
-    else if (updates?.updates.getState().reopen) updates.open();
+    const active = quitting ? window : (updates?.panel ?? window);
+    if (active) reveal(active);
+    else if (!quitting && updates?.updates.getState().reopen) updates.open();
+  }
+  // macOS keeps the page with its unsent text and draft terminals.
+  function hide(win) {
+    if (!win.isFullScreen()) return win.hide();
+    // Hiding a full-screen window would leave an empty space behind.
+    win.once("leave-full-screen", () => {
+      if (!quitting) win.hide();
+    });
+    win.setFullScreen(false);
+  }
+  // Resolves to the chosen action, or to undefined if the session is ending.
+  async function ask({ choices, ...text }, signal) {
+    if (sessionEnding()) return undefined;
+    prompt = new AbortController();
+    const options = {
+      type: "warning",
+      title: "ohbaby agent",
+      ...text,
+      buttons: choices.map(([, label]) => label),
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+      signal: AbortSignal.any([prompt.signal, ...(signal ? [signal] : [])]),
+    };
+    // Nobody can see a prompt attached to a hidden window. On macOS a signal
+    // only closes an attached one.
+    if (window) reveal(window);
+    const { response } = await (window
+      ? dialog.showMessageBox(window, options)
+      : dialog.showMessageBox(options));
+    return prompt.signal.aborted ? undefined : choices[response][0];
+  }
+  function closeWindows() {
+    window?.destroy();
+    window = undefined;
+    updates.panel?.destroy();
   }
   app.on("second-instance", activate);
   app.on("activate", activate);
@@ -54,35 +103,35 @@ async function run() {
     if (!quitting && process.platform !== "darwin") app.quit();
   });
   app.on("before-quit", (event) => {
-    if (updates?.updates.blocking) {
-      event.preventDefault();
-      return;
-    }
-    if (!service) return;
+    const { blocking } = updates?.updates ?? {};
+    leaving = !blocking && (!service || sessionEnding());
+    if (leaving) return;
     event.preventDefault();
-    if (quitting) return;
+    if (blocking || quitting) return;
     quitting = true;
-    service
-      .stop()
-      .then((stopped) => {
-        if (!stopped) {
-          quitting = false;
-          dialog.showErrorBox("ohbaby agent", t("busy"));
-          return;
-        }
-        service = undefined;
-        window?.destroy();
-        app.quit();
-      })
+    quitService({ service, ask, closeWindows })
       .catch((error) => {
-        quitting = false;
-        dialog.showErrorBox("ohbaby agent", error.message);
+        // Never trap the user in the App. Raw errors stay out of the log.
+        console.warn("Unexpected failure while quitting.", error?.code);
+        service.detach();
+        return true;
+      })
+      .then((quit) => {
+        quitting = quit;
+        if (!quit) return;
+        service = undefined;
+        closeWindows();
+        app.quit();
       });
   });
   await app.whenReady();
   require("./language.cjs").initialize(app);
   if (process.platform === "win32") app.setAppUserModelId("ai.ohbaby.desktop");
   Menu.setApplicationMenu(process.platform === "darwin" ? macMenu() : null);
+  // macOS and Linux announce a shutdown here. Whether this covers logging out
+  // is up to the system, and otherwise the App quits as usual. Windows tells
+  // each window instead.
+  powerMonitor.on("shutdown", endSession);
 
   updates = desktopUpdates({
     updater: require("electron-updater").autoUpdater,
@@ -111,7 +160,8 @@ async function run() {
     controller.beforeQuitForUpdate,
   );
   function onExit(error) {
-    if (quitting) return;
+    // The quit in progress finds out by itself what happened.
+    if (quitting || controller.blocking || sessionEnding()) return;
     service = undefined;
     if (error) dialog.showErrorBox("ohbaby agent", error.message);
     app.quit();
@@ -122,14 +172,13 @@ async function run() {
     const win = createWindow(service, profile, updates, updateHandled.promise);
     window = win;
     win.on("close", (event) => {
-      if (controller.blocking) {
-        event.preventDefault();
-        return;
-      }
-      if (process.platform === "darwin" || !service) return;
+      if (leaving) return;
       event.preventDefault();
-      app.quit();
+      if (controller.blocking || quitting) return;
+      if (process.platform === "darwin") hide(win);
+      else app.quit();
     });
+    win.on("session-end", endSession);
     win.once("closed", () => {
       window = undefined;
     });

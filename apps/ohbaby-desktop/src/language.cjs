@@ -24,9 +24,12 @@ let preference = "system",
   system = "en",
   file;
 
+function active() {
+  return preference === "system" ? system : preference;
+}
 function select(value) {
   preference = isLocale(value) ? value : "system";
-  const locale = preference === "system" ? system : preference;
+  const locale = active();
   copy = locale === "en" ? english : { ...english, ...messages(locale) };
 }
 function initialize(app) {
@@ -52,10 +55,20 @@ function save(value) {
 function t(key, args) {
   return copy[key].replace(/\{(\w+)\}/g, (_, name) => args[name]);
 }
+function plural(key, count) {
+  const one = new Intl.PluralRules(active()).select(count) === "one";
+  return t(key + (one ? "One" : "Other"), { count });
+}
+function list(phrases) {
+  // Chinese strings these phrases together with commas, not with 和.
+  return active().startsWith("zh")
+    ? phrases.join("，")
+    : new Intl.ListFormat(active()).format(phrases);
+}
 function current() {
   return { system, preference };
 }
 function forPanel() {
-  return { locale: preference === "system" ? system : preference, copy };
+  return { locale: active(), copy };
 }
-module.exports = { initialize, save, current, forPanel, t };
+module.exports = { initialize, save, current, forPanel, t, plural, list };

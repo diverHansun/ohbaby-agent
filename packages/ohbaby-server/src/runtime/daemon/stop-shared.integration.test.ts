@@ -49,6 +49,8 @@ async function service(clients: readonly string[] = []): Promise<{
     packageVersion,
     admission: new MaintenanceAdmission(),
     reasons: (): Promise<string[]> => Promise.resolve(reasons),
+    prepareExitItems: (): Promise<() => undefined> =>
+      Promise.resolve(() => undefined),
     closeAdmission: (): boolean => true,
     shutdown: stopped,
   });
@@ -220,6 +222,7 @@ it("does not transfer a late Web stream to a replacement foreground command", as
     packageVersion: "0.1.26",
     admission: new MaintenanceAdmission(),
     reasons: (): Promise<string[]> => Promise.resolve([]),
+    prepareExitItems: (): Promise<() => []> => Promise.resolve(() => []),
     closeAdmission: (): boolean => true,
     shutdown: vi.fn(),
   });

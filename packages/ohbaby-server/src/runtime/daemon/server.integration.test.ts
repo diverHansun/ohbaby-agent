@@ -1,4 +1,4 @@
-import type { SharedServiceStatus } from "./shared-service.js";
+import type { ExitItem, SharedServiceStatus } from "./shared-service.js";
 import type { DaemonRpcMethod } from "../../protocols/jsonrpc/protocol.js";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -32,6 +32,7 @@ import {
   type DaemonHttpServerOptions,
 } from "./server.js";
 import { daemonAuthHeader } from "../../auth/token.js";
+import { TerminalManager } from "../../terminal/terminal-manager.js";
 import { createInProcessUiBackendClient } from "ohbaby-agent";
 
 const timestamp = "2026-06-12T00:00:00.000Z";
@@ -3548,7 +3549,14 @@ describe("shared daemon access", () => {
           if (!foreground) {
             const denied = await release();
             expect(denied.status).toBe(409);
-            expect(await denied.json()).toMatchObject({ busy: true, reasons });
+            // This backend only knows reasons, so there is nothing to confirm.
+            const refusal: unknown = await denied.json();
+            expect(refusal).toMatchObject({
+              busy: true,
+              reasons,
+              checkFailed: true,
+            });
+            expect(refusal).not.toHaveProperty("confirmation");
             expect((await status(url)).desktop).toBe(true);
             expect(onShutdown).not.toHaveBeenCalled();
             reasons.length = 0;
@@ -3577,6 +3585,234 @@ describe("shared daemon access", () => {
       );
     },
   );
+
+  type Release = (
+    confirmation?: unknown,
+  ) => Promise<{ status: number; body: Record<string, unknown> }>;
+  const choice = { interactionId: "choice_1", commandRunId: "run_1" };
+  function openChoice(backend: FakeBackend): void {
+    backend.emit({
+      type: "interaction.requested",
+      request: { ...choice, kind: "select-one", subject: "model" },
+      timestamp: 1,
+    });
+  }
+  /** Two loaded workspaces, with the desktop as the only frontend. */
+  async function withLastDesktop(
+    first: FakeBackend,
+    second: FakeBackend,
+    check: (context: {
+      release: Release;
+      onShutdown: ReturnType<typeof vi.fn>;
+      showTerminals: (...ids: string[]) => void;
+    }) => Promise<void>,
+  ): Promise<void> {
+    const root = await mkdtemp(join(tmpdir(), "ohbaby-desktop-exit-"));
+    const workspace = await realpath(root);
+    const terminals = vi.spyOn(TerminalManager.prototype, "list");
+    const onShutdown = vi.fn();
+    try {
+      await withServer(
+        first,
+        async (url) => {
+          await attach(url, "desktop");
+          await fetch(`${url}/v1/snapshot`, {
+            headers: {
+              ...authHeaders(),
+              ...desktopHeaders,
+              [REQUEST_DIRECTORY_HEADER]: encodeURIComponent(workspace),
+              [REQUEST_DIRECTORY_ENCODING_HEADER]:
+                REQUEST_DIRECTORY_ENCODING_PERCENT_UTF8,
+            },
+          });
+          await check({
+            onShutdown,
+            showTerminals: (...ids) => {
+              terminals.mockReturnValue(
+                ids.map((id) => ({
+                  id,
+                  title: "~",
+                  directory: workspace,
+                  shell: "sh",
+                  createdAt: 1,
+                  state: "running",
+                })),
+              );
+            },
+            release: async (confirmation) => {
+              const response = await control(url, "release", {
+                role: "desktop",
+                key: desktopKey,
+                confirmation,
+              });
+              return {
+                status: response.status,
+                body: (await response.json()) as Record<string, unknown>,
+              };
+            },
+          });
+        },
+        {
+          onShutdown,
+          packageVersion,
+          pidToken,
+          shared: true,
+          scopeRoot: process.cwd(),
+          createWorkspaceBackend: () => second,
+        },
+      );
+    } finally {
+      terminals.mockRestore();
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+
+  it("asks the last desktop about every workspace, terminal and open choice", async () => {
+    const firstItems: ExitItem[] = [{ id: "1", category: "runs" }];
+    // The same ID in another workspace is other work.
+    const secondItems: ExitItem[] = [
+      { id: "1", category: "runs" },
+      { id: "2", category: "queued" },
+    ];
+    let known = true;
+    const first = Object.assign(new FakeBackend(), {
+      prepareExitItems: () => Promise.resolve(() => firstItems),
+    });
+    const second = Object.assign(new FakeBackend(), {
+      prepareExitItems: () =>
+        Promise.resolve(() => (known ? secondItems : undefined)),
+    });
+    await withLastDesktop(
+      first,
+      second,
+      async ({ release, onShutdown, showTerminals }) => {
+        showTerminals("terminal_1");
+        openChoice(second);
+        const asked = await release();
+        expect(asked.status).toBe(409);
+        expect(asked.body.impact).toEqual({
+          runs: 2,
+          backgroundJobs: 0,
+          terminals: 1,
+          interactions: 1,
+          queued: 1,
+        });
+
+        // One workspace that cannot answer makes the whole answer unknown.
+        known = false;
+        const unknown = await release(asked.body.confirmation);
+        expect(unknown.status).toBe(409);
+        expect(unknown.body).toMatchObject({ checkFailed: true });
+        expect(unknown.body).not.toHaveProperty("confirmation");
+        known = true;
+
+        const { confirmation } = (await release()).body;
+        second.emit({
+          type: "interaction.resolved",
+          ...choice,
+          status: "accepted",
+          timestamp: 2,
+        });
+        showTerminals();
+        firstItems.length = 0;
+        expect(onShutdown).not.toHaveBeenCalled();
+        expect(await release(confirmation)).toEqual({
+          status: 200,
+          body: { ok: true, stopping: true },
+        });
+        await vi.waitFor(() => {
+          expect(onShutdown).toHaveBeenCalledOnce();
+        });
+      },
+    );
+  });
+
+  it.each([
+    { started: "queued message", impact: { runs: 1, queued: 0 } },
+    { started: "background job", impact: { backgroundJobs: 1, queued: 1 } },
+    { started: "choice", impact: { interactions: 1, queued: 1 } },
+    { started: "terminal", impact: { terminals: 1, queued: 1 } },
+    // This workspace cannot list its work, so there is nothing to confirm.
+    { started: "unlisted work", impact: undefined },
+  ])(
+    "does not stop a $started that begins while another workspace is checked",
+    async ({ started, impact }) => {
+      const message: ExitItem = { id: "prompt:1", category: "queued" };
+      const items = [message];
+      const reasons: string[] = [];
+      const first = Object.assign(
+        new FakeBackend(),
+        started === "unlisted work"
+          ? { getActivityReasons: (): string[] => reasons }
+          : {
+              prepareExitItems: (): Promise<() => ExitItem[]> =>
+                Promise.resolve(() => [...items]),
+            },
+      );
+      let waiting = Promise.resolve();
+      const running: ExitItem[] = [{ id: "run:1", category: "runs" }];
+      const prepareExitItems = vi.fn(async (): Promise<() => ExitItem[]> => {
+        await waiting;
+        return () => running;
+      });
+      const second = Object.assign(new FakeBackend(), { prepareExitItems });
+      await withLastDesktop(
+        first,
+        second,
+        async ({ release, onShutdown, showTerminals }) => {
+          showTerminals();
+          const { confirmation } = (await release()).body;
+          expect(confirmation).toEqual(expect.any(String));
+          const slow = deferred();
+          waiting = slow.promise;
+          const answer = release(confirmation);
+          await vi.waitFor(() => {
+            expect(prepareExitItems).toHaveBeenCalledTimes(2);
+          });
+          // The first workspace has long finished preparing by now.
+          await delay(5);
+          if (started === "queued message")
+            items[0] = { ...message, category: "runs" };
+          else if (started === "background job")
+            items.push({ id: "shell:1", category: "backgroundJobs" });
+          else if (started === "choice") openChoice(first);
+          else if (started === "terminal") showTerminals("terminal_1");
+          else reasons.push("Active prompt 1");
+          slow.resolve();
+          const { status, body } = await answer;
+          expect(status).toBe(409);
+          if (impact)
+            expect(body).toMatchObject({
+              changed: true,
+              impact: { ...impact, runs: 1 + (impact.runs ?? 0) },
+            });
+          else {
+            expect(body).toMatchObject({ checkFailed: true });
+            expect(body).not.toHaveProperty("confirmation");
+          }
+          await delay(20);
+          expect(onShutdown).not.toHaveBeenCalled();
+        },
+      );
+    },
+  );
+
+  it("does not take a late activity answer for an idle workspace", async () => {
+    const first = Object.assign(new FakeBackend(), {
+      getActivityReasons: () => Promise.resolve([]),
+    });
+    await withLastDesktop(
+      first,
+      new FakeBackend(),
+      async ({ release, onShutdown }) => {
+        const { status, body } = await release();
+        expect(status).toBe(409);
+        expect(body).toMatchObject({ checkFailed: true });
+        await delay(20);
+        expect(onShutdown).not.toHaveBeenCalled();
+      },
+    );
+  });
 
   it.each(["web-before-stream", "rpc-only", "tui-reconnecting"])(
     "releases a %s owner's session immediately on Ctrl+C",

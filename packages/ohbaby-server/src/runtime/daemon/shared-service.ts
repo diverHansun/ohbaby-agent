@@ -20,11 +20,27 @@ export interface SharedServiceStatus {
   readonly packageVersion: string;
 }
 
+/** The category decides what quitting does to an item. */
+export interface ExitItem {
+  readonly id: string;
+  readonly category:
+    | "runs"
+    | "backgroundJobs"
+    | "terminals"
+    | "interactions"
+    | "queued";
+}
+
 type Role = "desktop" | "foreground";
 type ClientKind = "desktop" | "web" | "tui";
 interface Lease {
   readonly id: string;
   readonly key: string;
+  /** What this desktop was last asked to confirm. */
+  shown?: {
+    readonly confirmation: string;
+    readonly items: ReadonlySet<string>;
+  };
   close(stopped: boolean): void;
 }
 interface ServiceOptions {
@@ -35,6 +51,11 @@ interface ServiceOptions {
   readonly reasons: (
     includeOtherProcesses: boolean,
   ) => Promise<readonly string[]>;
+  /** Resolves to a synchronous read of what is live at that very moment.
+   * It returns undefined when current activity cannot be told apart. */
+  readonly prepareExitItems: () => Promise<
+    () => readonly ExitItem[] | undefined
+  >;
   readonly closeAdmission: () => boolean;
   readonly shutdown: () => void | Promise<void>;
 }
@@ -227,7 +248,7 @@ export class SharedService {
   }
 
   private async stop(
-    mode: "manual" | "maintenance" | "update" | "idle" | "desktop-exit",
+    mode: "manual" | "maintenance" | "update" | "idle",
     signal: AbortSignal,
     confirmation?: string,
   ): Promise<readonly string[]> {
@@ -259,13 +280,89 @@ export class SharedService {
           ];
         return [];
       },
-      options.closeAdmission,
+      () => this.closeAdmission(),
     );
-    if (!reasons.length) {
-      this.dispose();
-      scheduleAfterResponse(options.shutdown);
-    }
+    if (!reasons.length) this.shutdown();
     return reasons;
+  }
+
+  private closeAdmission(): boolean {
+    const accepted = this.options.closeAdmission();
+    // A refusal means that something else is already stopping the service.
+    this.stopped = true;
+    return accepted;
+  }
+
+  private shutdown(): void {
+    this.dispose();
+    scheduleAfterResponse(this.options.shutdown);
+  }
+
+  /** The last frontend cannot silently end work or a PTY. It may only stop
+   * what the user was last shown, so anything new is asked about again. */
+  private async releaseLastDesktop(
+    lease: Lease,
+    signal: AbortSignal,
+    confirmation?: string,
+  ): Promise<Response> {
+    const { admission, reasons, prepareExitItems } = this.options;
+    const key = ({ category, id }: ExitItem): string =>
+      `${category}\u0000${id}`;
+    const seen = matchesSecret(confirmation, lease.shown?.confirmation)
+      ? lease.shown?.items
+      : undefined;
+    // Every request starts a new round. A failed check voids the answer too.
+    lease.shown = undefined;
+    let items: readonly ExitItem[] | undefined;
+    const review = await admission.review(
+      signal,
+      async () => ({
+        reasons: await reasons(false),
+        readItems: await prepareExitItems(),
+      }),
+      ({ readItems }) => {
+        // Queued messages and jobs start on their own, even while admission is
+        // paused. Never yield between this read and closing admission.
+        items = readItems();
+        return (
+          this.leases.get("desktop") === lease &&
+          !!items?.every((item) => seen?.has(key(item))) &&
+          this.closeAdmission()
+        );
+      },
+    );
+    if (review.accepted) this.shutdown();
+    if (this.stopped) return Response.json({ ok: true, stopping: true });
+    const failed = "failure" in review;
+    const busy = {
+      ok: false,
+      busy: true,
+      reasons: failed ? [review.failure] : review.value.reasons,
+    };
+    if (failed || !items || this.leases.get("desktop") !== lease)
+      return Response.json({ ...busy, checkFailed: true }, { status: 409 });
+    const unique = new Map(items.map((item) => [key(item), item.category]));
+    const impact: Record<ExitItem["category"], number> = {
+      runs: 0,
+      backgroundJobs: 0,
+      terminals: 0,
+      interactions: 0,
+      queued: 0,
+    };
+    for (const category of unique.values()) impact[category] += 1;
+    lease.shown = {
+      confirmation: randomUUID(),
+      items: new Set(unique.keys()),
+    };
+    return Response.json(
+      {
+        ...busy,
+        confirmation: lease.shown.confirmation,
+        ...(confirmation === undefined ? {} : { changed: true }),
+        impact,
+      },
+      { status: 409 },
+    );
   }
 
   private desktop(header?: string): boolean {
@@ -321,10 +418,25 @@ export class SharedService {
           409,
         );
       const action = c.req.param("action");
-      if (action === "status")
-        return c.json(
-          this.snapshot(await options.reasons(body.mode === "update")),
+      const { role } = body;
+      const key =
+        typeof body.key === "string" && /^[a-f0-9]{64}$/.test(body.key)
+          ? body.key
+          : undefined;
+      const confirmation =
+        typeof body.confirmation === "string" ? body.confirmation : undefined;
+      if (action === "status") {
+        const exiting = body.mode === "desktop-exit";
+        if (exiting && !key) return c.json({ ok: false }, 400);
+        const status = this.snapshot(
+          await options.reasons(body.mode === "update"),
         );
+        // A desktop that lost its answer learns whether it is still attached.
+        // False says nothing about whether the service is stopping.
+        return c.json(
+          exiting ? { ...status, desktopAttached: this.desktop(key) } : status,
+        );
+      }
       if (action === "stop") {
         const mode = body.mode;
         if (mode !== "manual" && mode !== "maintenance" && mode !== "update")
@@ -334,45 +446,36 @@ export class SharedService {
           !this.desktop(c.req.header("x-ohbaby-desktop-key"))
         )
           return c.json({ ok: false }, 403);
-        const reasons = await this.stop(
-          mode,
-          c.req.raw.signal,
-          typeof body.confirmation === "string" ? body.confirmation : undefined,
-        );
+        const reasons = await this.stop(mode, c.req.raw.signal, confirmation);
         return reasons.length
           ? c.json({ ok: false, reasons }, 409)
           : c.json({ ok: true });
       }
-      const { role, key } = body;
-      if (
-        (role !== "desktop" && role !== "foreground") ||
-        typeof key !== "string" ||
-        !/^[a-f0-9]{64}$/.test(key)
-      )
+      if ((role !== "desktop" && role !== "foreground") || !key)
         return c.json({ ok: false }, 400);
       if (action === "release") {
         const current = this.leases.get(role);
         if (!current || !matchesSecret(key, current.key))
           return c.json({ ok: false }, 403);
-        if (role === "desktop" && !this.leases.has("foreground")) {
-          // The last frontend cannot leave work or a PTY without a UI.
-          // Block new work while checking, as for an idle shutdown.
-          const reasons = await this.stop("desktop-exit", c.req.raw.signal);
-          return reasons.length
-            ? c.json({ ok: false, busy: true, reasons }, 409)
-            : c.json({ ok: true, stopping: true });
-        }
+        if (role === "desktop" && !this.leases.has("foreground"))
+          return this.releaseLastDesktop(
+            current,
+            c.req.raw.signal,
+            confirmation,
+          );
         this.detach(role, current);
-        return c.json({ ok: true });
+        return c.json({ ok: true, detached: true });
       }
       if (
         action !== "attach" ||
         body.protocol !== 1 ||
         body.packageVersion !== options.packageVersion ||
-        this.stopped ||
-        options.admission.isPaused
+        this.stopped
       )
         return c.json({ ok: false }, 409);
+      // Only this refusal passes by itself.
+      if (options.admission.isPaused)
+        return c.json({ ok: false, checking: true }, 409);
       return this.attach(role, key, c.req.raw.signal);
     });
 

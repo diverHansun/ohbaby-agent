@@ -82,7 +82,7 @@ import {
   listenToNodeServer,
   type NodeListenHandle,
 } from "../../transport/node-listen.js";
-import { SharedService } from "./shared-service.js";
+import { SharedService, type ExitItem } from "./shared-service.js";
 import { registerIdleShutdownRoute } from "../../protocols/web/routes/system.js";
 import {
   MAINTENANCE_ADMISSION_MESSAGE,
@@ -174,6 +174,9 @@ export type WorkspaceBackend = UiBackendClient &
     releaseSideChatShell?(sessionId: string): void;
     getActivityReasons?(): Promise<readonly string[]> | readonly string[];
     getSharedActivityReasons?(): Promise<readonly string[]>;
+    /** Resolves to a synchronous read of what quitting would affect right now,
+     * which returns undefined if that cannot be verified. */
+    prepareExitItems?(): Promise<() => readonly ExitItem[] | undefined>;
     closeAdmission?(): void;
     dispose?(
       options?: ShutdownOptions,
@@ -226,6 +229,19 @@ interface WorkspaceAppInstance {
   readonly backend: WorkspaceBackend;
   closeAdmission(): void;
   dispose(options?: ShutdownOptions): Promise<void>;
+}
+
+/** For a backend that cannot list its work: only being idle right now passes.
+ * An asynchronous answer would be outdated by the time it arrives. */
+function itemsWhenIdle(
+  backend: WorkspaceBackend,
+): readonly ExitItem[] | undefined {
+  const reasons = backend.getActivityReasons?.() ?? [];
+  if (reasons instanceof Promise) {
+    void reasons.catch(() => undefined);
+    return undefined;
+  }
+  return reasons.length ? undefined : [];
 }
 
 class DaemonHttpServer implements DaemonHttpServerHandle {
@@ -283,6 +299,8 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
         admission: this.maintenanceAdmission,
         reasons: (includeOtherProcesses): Promise<readonly string[]> =>
           this.activityReasons(includeOtherProcesses),
+        prepareExitItems: (): Promise<() => readonly ExitItem[] | undefined> =>
+          this.prepareExitItems(),
         closeAdmission: (): boolean => {
           if (this.closing) return false;
           this.closeAdmission();
@@ -708,15 +726,66 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
       },
     );
   }
+
+  private async loadedInstances(): Promise<
+    readonly (WorkspaceAppInstance | undefined)[]
+  > {
+    const store = this.instanceStore;
+    return store
+      ? Promise.all(store.loadedScopeKeys().map(async (key) => store.get(key)))
+      : [];
+  }
+
+  /** One workspace can start work while another is still being prepared, so
+   * nothing is read until all of them are ready. */
+  private async prepareExitItems(): Promise<
+    () => readonly ExitItem[] | undefined
+  > {
+    const workspaces = new Map<
+      WorkspaceBackend,
+      Pick<WorkspaceAppInstance, "appHandle"> & { readonly scopeKey?: string }
+    >([
+      [
+        this.options.backend,
+        { appHandle: this.appHandle, scopeKey: this.options.scopeRoot },
+      ],
+    ]);
+    for (const instance of await this.loadedInstances())
+      if (instance && !workspaces.has(instance.backend))
+        workspaces.set(instance.backend, instance);
+    const prepared = await Promise.all(
+      [...workspaces].map(async ([backend, { appHandle, scopeKey = "" }]) => ({
+        read:
+          (await backend.prepareExitItems?.()) ??
+          ((): readonly ExitItem[] | undefined => itemsWhenIdle(backend)),
+        appHandle,
+        scopeKey,
+      })),
+    );
+    return () => {
+      const items: ExitItem[] = this.terminalManager
+        .list()
+        .map(({ id }) => ({ id, category: "terminals" }));
+      for (const { read, appHandle, scopeKey } of prepared) {
+        const work = read();
+        if (!work) return undefined;
+        // IDs are only unique within their workspace, so each one carries it.
+        for (const { id, category } of work)
+          items.push({ id: `${scopeKey}\u0000${id}`, category });
+        for (const id of appHandle.pendingInteractionIds())
+          items.push({
+            id: `${scopeKey}\u0000interaction:${id}`,
+            category: "interactions",
+          });
+      }
+      return items;
+    };
+  }
+
   private async activityReasons(
     includeOtherProcesses: boolean,
   ): Promise<readonly string[]> {
-    const store = this.instanceStore;
-    const instances = store
-      ? await Promise.all(
-          store.loadedScopeKeys().map(async (key) => store.get(key)),
-        )
-      : [];
+    const instances = await this.loadedInstances();
     const backends = new Map([[this.options.backend, this.options.scopeRoot]]);
     for (const instance of instances) {
       if (!instance || backends.has(instance.backend)) continue;

@@ -11,6 +11,15 @@ const { setTimeout: delay } = require("node:timers/promises");
 
 const HOST = "127.0.0.1";
 const STARTUP_TIMEOUT_MS = 45_000;
+// How long to watch a service that agreed to stop.
+const EXIT_WAIT_MS = 12_500;
+const IMPACT = [
+  "runs",
+  "backgroundJobs",
+  "terminals",
+  "interactions",
+  "queued",
+];
 const REASONS = {
   identity: "identity",
   record: "metadata",
@@ -51,12 +60,16 @@ function loadRecords(packaged, cli) {
       ? join(process.resourcesPath, "runtime", "node_modules")
       : resolve(cli, "..");
   const { matchRecordedProcess: matchProcess } = require(join(root, agent));
-  const { inspectInstallation, readStartupRecords, waitForDaemon } = require(
-    join(root, server),
-  );
+  const {
+    inspectInstallation,
+    parseShutdownReport,
+    readStartupRecords,
+    waitForDaemon,
+  } = require(join(root, server));
   return {
     inspectInstallation,
     matchProcess,
+    parseShutdownReport,
     readStartupRecords,
     waitForDaemon,
   };
@@ -76,8 +89,22 @@ async function readRecord(path) {
   }
 }
 
+// Only a complete answer may be shown to the user and confirmed.
+function confirmable({ confirmation, impact }) {
+  const counts = IMPACT.map((name) => impact?.[name]);
+  return (
+    typeof confirmation === "string" &&
+    confirmation !== "" &&
+    counts.every((count) => Number.isSafeInteger(count) && count >= 0) &&
+    counts.some((count) => count > 0)
+  );
+}
+
+function sameRun(left, right) {
+  return left?.pid === right.pid && left.pidToken === right.pidToken;
+}
+
 function alive(pid) {
-  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
     return true;
@@ -236,9 +263,17 @@ function request(url, options, signal) {
 
 // One deadline covers checks, launch, attach and page verification. When it
 // passes, only this attempt ends: no lock, process or shared service is touched
-// and whatever still arrives late is dropped.
-async function startRuntime({ timeoutMs = STARTUP_TIMEOUT_MS, ...options }) {
+// and whatever still arrives late is dropped. The caller's signal ends the
+// attempt the same way. Once this resolves, use detach() instead.
+async function startRuntime({
+  timeoutMs = STARTUP_TIMEOUT_MS,
+  signal,
+  ...options
+}) {
   const attempt = new AbortController();
+  const cancel = () => attempt.abort(signal.reason);
+  signal?.addEventListener("abort", cancel);
+  if (signal?.aborted) cancel();
   const timer = setTimeout(
     () => attempt.abort(startupError({ startupReason: "timeout" })),
     timeoutMs,
@@ -257,11 +292,19 @@ async function startRuntime({ timeoutMs = STARTUP_TIMEOUT_MS, ...options }) {
     throw localized(error);
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", cancel);
   }
 }
 
 async function connect(
-  { app, workspace, cliDir, onExit, frontend = "desktop" },
+  {
+    app,
+    workspace,
+    cliDir,
+    onExit,
+    frontend = "desktop",
+    exitWaitMs = EXIT_WAIT_MS,
+  },
   signal,
 ) {
   const home = runtimeHome();
@@ -288,76 +331,122 @@ async function connect(
       launched: daemon,
       signal,
     });
-  let state = await find();
-  signal.throwIfAborted();
-  let launched;
-  if (!state) {
-    let failure;
-    try {
-      launched = await launch(cli, home, cwd, app.isPackaged, signal);
-    } catch (error) {
-      signal.throwIfAborted();
-      if (error.exitCode === 78) throw error;
-      failure = error;
+  let launched, failure;
+  let launching = false;
+  // Finds the running service, or launches one. At most one launch per attempt.
+  async function locate() {
+    let found = await find(launched?.daemon);
+    signal.throwIfAborted();
+    if (!found && !launching) {
+      launching = true;
+      try {
+        launched = await launch(cli, home, cwd, app.isPackaged, signal);
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error.exitCode === 78) throw error;
+        failure = error;
+      }
+      // Another launcher may have won. Look for its service instead.
+      found = await find(launched?.daemon);
     }
-    // Another launcher may have won. Look for its service, but do not launch again.
-    state = await find(launched?.daemon);
-    if (!state) throw failure ?? new Error(t("newService"));
+    if (!found) throw failure ?? new Error(t("newService"));
+    assertCompatible(found, version);
+    if (!found.shared) throw new Error(t("inUse"));
+    return found;
   }
-  assertCompatible(state, version);
-  if (!state.shared) throw new Error(t("inUse"));
-  const own =
-    launched?.daemon.pid === state.pid &&
-    launched.daemon.token === state.pidToken;
-  const child = own ? launched.child : undefined;
-  const origin = `http://${HOST}:${state.port}`;
+
   const desktop = frontend === "desktop";
   const key = randomBytes(32).toString("hex");
   const desktopKey = desktop ? key : undefined;
   const credentials = { role: desktop ? "desktop" : "foreground", key };
-  const headers = {
-    authorization: `Bearer ${state.authToken}`,
-    "content-type": "application/json",
-    ...(desktopKey ? { "x-ohbaby-desktop-key": desktopKey } : {}),
-  };
+  // The service this App talks to, and its process if this App launched it.
+  let state, child, origin;
   const post = (action, body = {}, signal = AbortSignal.timeout(8_000)) =>
     fetch(`${origin}/api/service/${action}`, {
       method: "POST",
       redirect: "error",
       signal,
-      headers,
+      headers: {
+        authorization: `Bearer ${state.authToken}`,
+        "content-type": "application/json",
+        ...(desktopKey ? { "x-ohbaby-desktop-key": desktopKey } : {}),
+      },
       body: JSON.stringify({ pidToken: state.pidToken, ...body }),
     });
-  signal.throwIfAborted();
-  const control = new AbortController();
-  const expire = () => control.abort(signal.reason);
-  signal.addEventListener("abort", expire);
-  const timeout = setTimeout(() => control.abort(new Error(t("attach"))), 8000);
-  let stream;
-  try {
-    const result = await post(
-      "attach",
-      { ...credentials, protocol: 1, packageVersion: version },
-      control.signal,
-    );
-    if (!result.ok || !result.body) throw new Error(t("attach"));
-    stream = result.body.pipeThrough(new TextDecoderStream()).getReader();
-    let line = "";
-    while (!line.includes("\n")) {
-      const chunk = await stream.read();
-      if (chunk.done || line.length > 4096) throw new Error(t("handshake"));
-      line += chunk.value;
-    }
-    const hello = JSON.parse(line.split("\n")[0]);
-    if (!hello.ok || hello.packageVersion !== version || hello.protocol !== 1)
-      throw new Error(t("compatibility"));
-    await verify(signal);
+
+  // Opens the control connection that keeps the service running for this App.
+  async function attach() {
     signal.throwIfAborted();
-  } catch (error) {
-    control.abort();
-    throw error;
-  } finally {
-    clearTimeout(timeout);
+    const control = new AbortController();
+    const expire = () => control.abort(signal.reason);
+    signal.addEventListener("abort", expire);
+    const timeout = setTimeout(
+      () => control.abort(new Error(t("attach"))),
+      8000,
+    );
+    try {
+      const result = await post(
+        "attach",
+        { ...credentials, protocol: 1, packageVersion: version },
+        control.signal,
+      );
+      if (result.status === 409)
+        return { refusal: Object(await result.json().catch(() => ({}))) };
+      if (!result.ok || !result.body) throw new Error(t("attach"));
+      const stream = result.body
+        .pipeThrough(new TextDecoderStream())
+        .getReader();
+      let line = "";
+      while (!line.includes("\n")) {
+        const chunk = await stream.read();
+        if (chunk.done || line.length > 4096) throw new Error(t("handshake"));
+        line += chunk.value;
+      }
+      const hello = JSON.parse(line.split("\n")[0]);
+      if (!hello.ok || hello.packageVersion !== version || hello.protocol !== 1)
+        throw new Error(t("compatibility"));
+      await verify(signal);
+      signal.throwIfAborted();
+      return { control, stream, rest: line.slice(line.indexOf("\n") + 1) };
+    } catch (error) {
+      control.abort();
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener("abort", expire);
+    }
+  }
+
+  // Where to connect after a refusal. A 409 alone is no reason to try again.
+  async function afterRefusal({ checking, alreadyRunning }) {
+    if (alreadyRunning === true) throw new Error(t("attach"));
+    // The service says that it is only checking whether it may stop.
+    if (checking === true) {
+      await delay(250);
+      return locate();
+    }
+    // It may have begun to stop, which its records show a moment later.
+    const until = performance.now() + 1_000;
+    while (performance.now() < until) {
+      await delay(50);
+      const found = await locate();
+      if (!sameRun(found, state)) return found;
+    }
+    throw new Error(t("attach"));
+  }
+
+  let control, stream, rest;
+  for (let found = await locate(); !control; ) {
+    state = found;
+    origin = `http://${HOST}:${state.port}`;
+    child =
+      launched?.daemon.pid === state.pid &&
+      launched.daemon.token === state.pidToken
+        ? launched.child
+        : undefined;
+    const connection = await attach();
+    ({ control, stream, rest } = connection);
+    if (!control) found = await afterRefusal(connection.refusal);
   }
   const url = `${origin}/#${new URLSearchParams({ directory: cwd })}`;
 
@@ -371,7 +460,7 @@ async function connect(
       current.lock?.pid !== state.pid ||
       current.lock.token !== state.pidToken ||
       current.lock.startToken !== state.startToken ||
-      (own
+      (child
         ? !launched.daemon.isRunning()
         : (await records.matchProcess(state, { signal })) !== "same")
     )
@@ -420,28 +509,95 @@ async function connect(
     }
   }
 
-  let stopping = false;
-  let ended = false;
-  let expectedExit = false;
+  // Aborted once the control connection has ended or announced a stop.
+  const closed = new AbortController();
+  // Resolves with the first reliable sign that the service is stopping. Losing
+  // the connection is not one.
+  const accepted = Promise.withResolvers();
+  let acceptedAt;
+  // A stop requested here may take effect, so its end is no surprise.
+  let requested = false;
+  let detached = false;
+  function accept() {
+    acceptedAt ??= performance.now();
+    accepted.resolve({ status: "stopping" });
+    return { status: "stopping" };
+  }
   function reportExit() {
-    if (ended && !stopping)
-      onExit?.(expectedExit ? undefined : new Error(t("exit")));
+    if (closed.signal.aborted && !requested && !detached)
+      onExit?.(acceptedAt === undefined ? new Error(t("exit")) : undefined);
+  }
+  function refused() {
+    requested = false;
+    reportExit();
   }
   void (async () => {
-    let tail = "";
+    // The hello and stop notice can arrive in one read.
+    let tail = rest;
     try {
-      for (;;) {
+      while (!tail.includes('{"stopped":true}')) {
         const { done, value } = await stream.read();
-        if (done) break;
+        if (done) return;
         tail = (tail + value).slice(-256);
-        if (tail.includes('{"stopped":true}')) expectedExit = true;
       }
+      accept();
     } catch {
       /* the service ended without completing the response */
+    } finally {
+      closed.abort();
+      reportExit();
     }
-    ended = true;
-    reportExit();
   })();
+
+  async function hasExited(signal) {
+    // Windows can report a dead PID before Node delivers the child's exit code.
+    if (child) return child.exitCode !== null || child.signalCode !== null;
+    return (await records.matchProcess(state, { signal })) === "gone";
+  }
+
+  async function readCleanup() {
+    const report = await readFile(
+      join(home, "server", "daemon-shutdown.json"),
+      "utf8",
+    )
+      .then(records.parseShutdownReport)
+      .catch(() => undefined);
+    if (!sameRun(report, state)) return "unknown";
+    const status = report.cleanup?.status;
+    if (status === "unconfirmed") return status;
+    return status === "confirmed" && (!child || child.exitCode === 0)
+      ? status
+      : "unknown";
+  }
+
+  // The one look at the original process, shared by quitting and updating.
+  // Waiting, system queries and reading the report all count against the limit.
+  async function watchExit(ms) {
+    const signal = AbortSignal.timeout(Math.ceil(ms));
+    const seen = { exited: false, cleanup: "unknown" };
+    async function look() {
+      let recheckAt = performance.now() + 1_000;
+      while (!signal.aborted) {
+        // Another program may take over the PID. Asking the system for its
+        // identity is slow on macOS, so do that about once a second.
+        if (child || !alive(state.pid) || performance.now() >= recheckAt) {
+          recheckAt = performance.now() + 1_000;
+          if (await hasExited(signal)) {
+            seen.exited = true;
+            seen.cleanup = await readCleanup();
+            return;
+          }
+        }
+        await delay(50);
+      }
+    }
+    const expired = new Promise((resolve) =>
+      signal.addEventListener("abort", resolve, { once: true }),
+    );
+    await Promise.race([look().catch(() => expired), expired]);
+    // A copy, so that nothing arriving later can change the answer.
+    return { ...seen };
+  }
 
   // Resolves to the reason the service keeps running, or to undefined once it
   // may be stopping.
@@ -458,7 +614,12 @@ async function connect(
         !usage.confirmation
       )
         throw new Error(t("access"));
-      if (usage.reasons.length) return { status: "busy" };
+      // Quitting ends a terminal nobody can find, unless ohbaby serve runs too.
+      if (usage.reasons.length)
+        return {
+          status: "busy",
+          hint: usage.foreground ? "waitShared" : "waitAlone",
+        };
       if (
         (usage.foreground || usage.web || usage.tui) &&
         confirmation !== usage.confirmation
@@ -470,20 +631,19 @@ async function connect(
           notice: "connections",
         };
       await checkIdentity();
-      stopping = true;
+      requested = true;
       sent = true;
       const result = await post("stop", { mode: "update", confirmation });
       const body = await result.json();
       if (result.status >= 400 && result.status < 500 && body.ok === false) {
-        stopping = false;
-        reportExit();
+        refused();
         return {
           status: "busy",
           notice: "activity",
         };
       }
-    } catch (error) {
-      if (!sent) return { status: "busy", message: error.message };
+    } catch {
+      if (!sent) return { status: "busy", notice: "verify" };
       // Losing the acknowledgement does not undo a shutdown. Keep the
       // expected-exit handler suppressed until the original PID has exited.
     }
@@ -492,69 +652,103 @@ async function connect(
   async function stopForUpdate(confirmation) {
     // After a timeout the control stream has ended and nobody is left to ask.
     // A retry only keeps watching the same process.
-    const refused = ended ? undefined : await requestStop(confirmation);
-    if (refused) return refused;
-    for (let i = 0; i < 250; i++) {
-      // Windows can report a dead PID before Node delivers the child's exit code.
-      const owned = child?.pid === state.pid;
-      // Another program may take over the PID. Asking the system for its
-      // identity is slow on macOS, so do that about once a second.
-      if (
-        owned
-          ? child.exitCode !== null || child.signalCode !== null
-          : !alive(state.pid) ||
-            (i % 20 === 19 && (await records.matchProcess(state)) === "gone")
-      ) {
-        try {
-          const report = await readRecord(
-            join(home, "server", "daemon-shutdown.json"),
-          );
-          if (
-            report?.pid === state.pid &&
-            report.pidToken === state.pidToken &&
-            report.cleanup?.status === "confirmed" &&
-            (!owned || child.exitCode === 0)
-          )
-            return { status: "stopped", exited: true };
-        } catch {
-          /* unconfirmed cleanup after a verified exit */
-        }
-        return { status: "unclean", exited: true };
-      }
-      await delay(50);
-    }
-    return { status: "unclean", exited: false, notice: "timeout" };
+    const refusal =
+      acceptedAt !== undefined || closed.signal.aborted
+        ? undefined
+        : await requestStop(confirmation);
+    if (refusal && !closed.signal.aborted) return refusal;
+    const { exited, cleanup } = await watchExit(exitWaitMs);
+    if (!exited) return { status: "unclean", exited, notice: "timeout" };
+    return { status: cleanup === "confirmed" ? "stopped" : "unclean", exited };
   }
 
-  let shutdown;
-  function stop() {
-    if (ended) return Promise.resolve(true);
-    return (shutdown ??= (async () => {
-      stopping = true;
-      try {
-        await checkIdentity();
-        const result = await post("release", credentials);
-        if (result.status === 409 && (await result.json()).busy === true) {
-          stopping = false;
-          shutdown = undefined;
-          reportExit();
-          return false;
-        }
-        if (!result.ok) throw new Error(t("release"));
-        control.abort();
-        // A successful last-client release starts shutdown after the HTTP
-        // response. Do not let a quick relaunch attach to a retiring daemon.
-        if ((await result.json()).stopping) {
-          for (let i = 0; i < 250 && alive(state.pid); i++) await delay(50);
-        }
-        return true;
-      } catch (error) {
-        stopping = false;
-        shutdown = undefined;
-        if (ended) return true;
-        throw error;
+  // Asks the service to let this App quit. The answer is one of:
+  // - detached: only this App was disconnected, the service keeps running.
+  // - stopping: the service is ending. This cannot be taken back.
+  // - confirm: quitting would end or keep the work counted in `impact`.
+  // - failed: the check did not succeed and nothing was stopped.
+  // - unknown: a stop may or may not take effect. Only recheck() may follow.
+  async function stop(confirmation) {
+    if (detached || closed.signal.aborted) return recheck();
+    try {
+      await checkIdentity(limit());
+    } catch {
+      return recheck();
+    }
+    requested = true;
+    const reply = post("release", { ...credentials, confirmation }).then(
+      async (response) => {
+        const body = await response.json();
+        if (response.ok && body.stopping === true) return accept();
+        if (response.ok && body.detached === true) return detach();
+        if (response.ok || response.status >= 500 || body.ok !== false)
+          throw new Error("Unclear reply");
+        refused();
+        if (response.status !== 409 || !confirmable(body))
+          return { status: "failed" };
+        const { impact, changed } = body;
+        return {
+          status: "confirm",
+          confirmation: body.confirmation,
+          changed: changed === true,
+          impact,
+        };
+      },
+    );
+    // The control connection may announce the stop before the reply arrives.
+    return Promise.race([reply, accepted.promise]).catch(recheck);
+  }
+
+  // Finds out what became of the original service. Read-only: it never repeats
+  // a request and never contacts a service that replaced this one.
+  async function recheck() {
+    if (detached) return { status: "detached" };
+    const signal = limit();
+    try {
+      if (acceptedAt !== undefined || (await hasExited(signal)))
+        return accept();
+      const current = await records.readStartupRecords({ ...paths, signal });
+      if (sameRun(current.state, state) && current.state.status !== "running")
+        return accept();
+      await checkIdentity(signal);
+      const response = await post(
+        "status",
+        { mode: "desktop-exit", key },
+        signal,
+      );
+      const usage = await response.json();
+      if (usage.desktopAttached === true && !closed.signal.aborted) {
+        refused();
+        return { status: "failed" };
       }
-    })());
+      if (usage.desktopAttached === false) {
+        // Our connection ends either way, and says so first if it is a stop.
+        await delay(1_000, undefined, { signal: closed.signal }).catch(
+          () => undefined,
+        );
+        if (acceptedAt === undefined && usage.foreground === true)
+          return detach();
+      }
+    } catch {
+      /* nothing was proven */
+    }
+    if (acceptedAt !== undefined) return accept();
+    return {
+      status: requested || closed.signal.aborted ? "unknown" : "failed",
+    };
+  }
+
+  // Only after "stopping". Counts from the first sign of it, not from the call.
+  function waitForExit() {
+    return watchExit(Math.max(1, acceptedAt + exitWaitMs - performance.now()));
+  }
+
+  // Ends only this App's connection, without asking for a stop. The service
+  // decides on its own what happens when nobody is connected.
+  function detach() {
+    detached = true;
+    control.abort();
+    return { status: "detached" };
   }
 
   return {
@@ -562,10 +756,16 @@ async function connect(
     origin,
     desktopKey,
     assertTrusted,
+    closed: closed.signal,
     stop,
+    recheck,
+    waitForExit,
+    detach,
     stopForUpdate,
     // Only for the launcher that started this service.
-    ...(own && launched.cleanupUnconfirmed ? { cleanupUnconfirmed: true } : {}),
+    ...(child && launched.cleanupUnconfirmed
+      ? { cleanupUnconfirmed: true }
+      : {}),
   };
 }
 

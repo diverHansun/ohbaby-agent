@@ -80,6 +80,7 @@ import type {
   InProcessUiBackendOptions,
   UiPromptQueueExecutionPort,
 } from "./ui-inprocess.js";
+import type { ReadExitItems } from "./ui-inprocess/exit-items.js";
 import { createPersistentUiStateStore } from "./ui-state/index.js";
 import {
   resolveStartupSession,
@@ -151,6 +152,12 @@ export interface PersistentUiBackendClient
   notifyRemoteWorkspaceChanged: InProcessUiBackendClient["notifyRemoteWorkspaceChanged"];
   getLocalActiveRunId(sessionId: string): Promise<string | undefined>;
   getActivityReasons(): Promise<readonly string[]>;
+  /**
+   * Resolves to a synchronous reader of the work that exiting affects. Call it
+   * in the same tick that closes admission, after every workspace is prepared.
+   * An empty list is verified idle; undefined means it could not be verified.
+   */
+  prepareExitItems(): Promise<ReadExitItems>;
   getSharedActivityReasons(): Promise<readonly string[]>;
   closeAdmission(): void;
   dispose(options?: ShutdownOptions): Promise<CleanupResult>;
@@ -423,6 +430,15 @@ function withStartupRecovery(
     async initialize(): Promise<void> {
       await ready();
       await client.initialize();
+    },
+    async prepareExitItems(): Promise<ReadExitItems> {
+      try {
+        // Not ready(): this check must not mark a startup failure as reported.
+        await startup;
+        return await client.prepareExitItems();
+      } catch {
+        return () => undefined;
+      }
     },
     closeAdmission: (): void => {
       client.closeAdmission();

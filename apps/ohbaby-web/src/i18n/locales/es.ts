@@ -455,8 +455,6 @@ export const es = {
   "desktop.available": "Actualización disponible",
   "desktop.background":
     "La descarga continúa en segundo plano. Cuando termine, usa el botón para reiniciar y actualizar.",
-  "desktop.busy":
-    "El servicio sigue ocupado. Espera a que terminen las tareas y cierra cualquier terminal abierto antes de salir.",
   "desktop.changed": "Cambió la identidad del servicio de ohbaby.",
   "desktop.check": "Buscar actualizaciones",
   "desktop.checkConnection": "Comprueba tu conexión e inténtalo de nuevo.",
@@ -531,12 +529,37 @@ export const es = {
     "No se pudo preparar la instalación. Comprueba el espacio libre y los permisos de escritura.",
   "desktop.processId": "ID del proceso: {pid}",
   "desktop.quit": "Salir",
+  "desktop.quitChanged": "Tu trabajo ha cambiado. Confírmalo de nuevo.",
+  "desktop.quitCheckFailed":
+    "No se pudieron comprobar las tareas. Es posible que sigan ejecutándose en segundo plano.",
+  "desktop.quitClose": "Cerrar aplicación",
+  "desktop.quitEffects": "Al salir, ohbaby va a {effects}.",
+  "desktop.quitJobsOne": "interrumpir {count} tarea en segundo plano",
+  "desktop.quitJobsOther": "interrumpir {count} tareas en segundo plano",
+  "desktop.quitOnlyApp": "Cerrar solo la aplicación",
+  "desktop.quitQueuedOne":
+    "Se conservará {count} mensaje en cola, pero no se enviará automáticamente.",
+  "desktop.quitQueuedOther":
+    "Se conservarán {count} mensajes en cola, pero no se enviarán automáticamente.",
+  "desktop.quitRecheck": "Comprobar de nuevo",
+  "desktop.quitRequestsOne": "cancelar {count} solicitud pendiente",
+  "desktop.quitRequestsOther": "cancelar {count} solicitudes pendientes",
+  "desktop.quitRunning":
+    "Es posible que el servicio siga ejecutándose en segundo plano.",
+  "desktop.quitRunsOne": "interrumpir {count} tarea en ejecución",
+  "desktop.quitRunsOther": "interrumpir {count} tareas en ejecución",
+  "desktop.quitStop": "Finalizar y salir",
+  "desktop.quitTerminalsOne": "cerrar {count} terminal",
+  "desktop.quitTerminalsOther": "cerrar {count} terminales",
+  "desktop.quitTitle": "¿Salir de ohbaby agent?",
+  "desktop.quitUncleaned":
+    "No se pudo confirmar que la limpieza terminara. Comprueba si quedan tareas.",
+  "desktop.quitUnknown":
+    "No se pudo confirmar si el servicio se está deteniendo. Es posible que siga ejecutándose en segundo plano.",
   "desktop.ready": "Listo para actualizar",
   "desktop.recheck": "Comprobar de nuevo y actualizar la aplicación",
   "desktop.recordsChanged":
     "Los registros del servicio cambiaron mientras se preparaba la actualización. Inténtalo de nuevo.",
-  "desktop.release":
-    "No se puede liberar la conexión con el servicio de ohbaby.",
   "desktop.reopen": "Volver a abrir ohbaby",
   "desktop.restart": "Reiniciar para actualizar",
   "desktop.restartAfter": "ohbaby se reiniciará al terminar.",
@@ -575,6 +598,10 @@ export const es = {
   "desktop.version": "Versión {version}",
   "desktop.wait":
     "Espera a que terminen las tareas activas, cierra los terminales abiertos e inténtalo de nuevo.",
+  "desktop.waitAlone":
+    "Si no encuentras un terminal, guarda tu trabajo, sal de ohbaby y elige «Finalizar y salir». Luego vuelve a abrirlo para actualizar.",
+  "desktop.waitShared":
+    "Si no encuentras un terminal, puedes ejecutar ohbaby serve stop para detener todo el servicio. Esto afecta a todos los clientes, así que guarda antes tu trabajo.",
   "desktop.waiting": "Actualización en pausa",
   "desktop.web":
     "No se pueden verificar la interfaz web y el servicio local de ohbaby.",
