@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import "./react-production.js";
 import { realpathSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { join, resolve } from "node:path";
@@ -32,6 +31,8 @@ import type {
 } from "./cli/commands/types.js";
 import { readAutoUpdate } from "./update/settings.js";
 import {
+  reviewUpgrade,
+  runUninstallPreflight,
   runUpgradePreflight,
   type UpgradePreflightRuntime,
 } from "./update/preflight.js";
@@ -41,11 +42,14 @@ import {
 } from "./update/version-check.js";
 import { EXIT_CODES } from "./cli/exit-codes.js";
 import { readStdin } from "./cli/stdin.js";
+import {
+  explainStartupFailure,
+  readStartupFailure,
+} from "./cli/startup-failure.js";
 import { createStdoutRenderer } from "./cli/stdout-renderer.js";
 import { getCliPackageVersion } from "./package-version.js";
+import { preloadReact } from "./react-production.js";
 import { readServeCoexistenceNotice } from "./serve-awareness.js";
-import { renderTerminalUi } from "./tui/index.js";
-import { prepareTerminalUi } from "./tui/prepare.js";
 import type {
   DiagnosticEventDefinition,
   LoadRuntimeEnvOptions,
@@ -55,6 +59,7 @@ import type {
   ShutdownOptions,
   collectCleanup,
   createShutdownOptions,
+  matchRecordedProcess,
   resolveOhbabyHome,
 } from "ohbaby-agent";
 import { StartupNoticeBuffer } from "./cli/startup-notice-buffer.js";
@@ -182,6 +187,7 @@ type InstallSystemProxy = (options?: {
 }) => Promise<NetworkProxyHandle>;
 
 export interface RunOhbabyCliDependencies {
+  readonly prepareSystemProxy?: (signal: AbortSignal) => InstallSystemProxy;
   readonly installSystemProxy?: InstallSystemProxy;
   readonly onHostShutdownComplete?: () => void;
   readonly createCoreHost?: (options: CliGlobalOptions) => CliCoreHostResult;
@@ -196,7 +202,9 @@ export interface RunOhbabyCliDependencies {
   /** Enables startup update checks; injected tests opt in explicitly. */
   readonly resolveOhbabyHome?: () => string;
   readonly resolveOhbabyDataPaths?: CliCommandRuntime["resolveOhbabyDataPaths"];
+  readonly reviewUpgrade?: CliCommandRuntime["reviewUpgrade"];
   readonly runUpgradePreflight?: CliCommandRuntime["runUpgradePreflight"];
+  readonly runUninstallPreflight?: CliCommandRuntime["runUninstallPreflight"];
   readonly readDaemonStatus?: CliCommandRuntime["readDaemonStatus"];
   readonly startDaemonServer?: (
     options: Parameters<CliCommandRuntime["startDaemonServer"]>[0] & {
@@ -218,6 +226,7 @@ interface AgentRuntimeModule {
   readonly durationClockAnomaly?: unknown;
   readonly loadRuntimeEnvIntoProcessEnv?: unknown;
   readonly resolveOhbabyHome?: typeof resolveOhbabyHome;
+  readonly matchRecordedProcess?: typeof matchRecordedProcess;
 }
 
 type AgentCoreFactoryOptions = CliGlobalOptions & {
@@ -257,6 +266,7 @@ function emitWithoutAffectingProduct<Input>(
 interface ServerRuntimeModule {
   readonly createRemoteCoreApiHost?: unknown;
   readonly inspectDaemonForMaintenance?: unknown;
+  readonly inspectDaemonForUpgrade?: unknown;
   readonly listDaemonConnections?: unknown;
   readonly readDaemonStatus?: unknown;
   readonly startDaemonServer?: unknown;
@@ -490,6 +500,24 @@ async function loadDefaultDependencies(
     "resolveOhbabyHome",
   ) as typeof resolveOhbabyHome | undefined;
 
+  const loadPreflightRuntime = async (): Promise<UpgradePreflightRuntime> => {
+    if (!resolveHomeExport) {
+      throw new Error("Missing resolveOhbabyHome export from ohbaby-agent");
+    }
+    return {
+      resolveOhbabyHome: resolveHomeExport,
+      inspectDaemonForMaintenance: (await requireServerFunction(
+        "inspectDaemonForMaintenance",
+      )) as UpgradePreflightRuntime["inspectDaemonForMaintenance"],
+      inspectDaemonForUpgrade: (await requireServerFunction(
+        "inspectDaemonForUpgrade",
+      )) as UpgradePreflightRuntime["inspectDaemonForUpgrade"],
+      stopDaemonFromState: (await requireServerFunction(
+        "stopDaemonFromState",
+      )) as UpgradePreflightRuntime["stopDaemonFromState"],
+    };
+  };
+
   return {
     ...(resolveHomeExport === undefined
       ? {}
@@ -514,28 +542,30 @@ async function loadDefaultDependencies(
             : resolve(configuredDatabase),
       };
     },
+    async reviewUpgrade(options) {
+      return reviewUpgrade(options, await loadPreflightRuntime());
+    },
     async runUpgradePreflight(options) {
-      if (!resolveHomeExport) {
-        throw new Error("Missing resolveOhbabyHome export from ohbaby-agent");
-      }
-      const inspectDaemonForMaintenance = (await requireServerFunction(
-        "inspectDaemonForMaintenance",
-      )) as UpgradePreflightRuntime["inspectDaemonForMaintenance"];
-      const stopDaemonFromState = (await requireServerFunction(
-        "stopDaemonFromState",
-      )) as UpgradePreflightRuntime["stopDaemonFromState"];
-      return runUpgradePreflight(options, {
-        resolveOhbabyHome: resolveHomeExport,
-        inspectDaemonForMaintenance,
-        stopDaemonFromState,
-      });
+      return runUpgradePreflight(options, await loadPreflightRuntime());
+    },
+    async runUninstallPreflight(options) {
+      return runUninstallPreflight(options, await loadPreflightRuntime());
     },
     readServeCoexistenceNotice(): Promise<string | undefined> {
       const resolveHome = runtimeModule.resolveOhbabyHome;
-      return resolveHome
-        ? readServeCoexistenceNotice({ packageVersion: VERSION }, resolveHome)
+      const matchProcess = runtimeModule.matchRecordedProcess;
+      return resolveHome && matchProcess
+        ? readServeCoexistenceNotice(
+            { packageVersion: VERSION },
+            resolveHome,
+            matchProcess,
+          )
         : Promise.resolve(undefined);
     },
+    prepareSystemProxy: optionalRuntimeExport(
+      runtimeModule as Record<string, unknown>,
+      "prepareSystemProxy",
+    ) as RunOhbabyCliDependencies["prepareSystemProxy"],
     installSystemProxy: requireFunction(
       runtimeModule.installSystemProxy,
       "installSystemProxy",
@@ -670,7 +700,17 @@ async function loadDefaultDependencies(
         const inspect = (await requireServerFunction(
           "inspectServeTarget",
         )) as InspectServeTarget;
-        return startServeForeground(options, VERSION, inspect);
+        try {
+          return await startServeForeground(options, VERSION, inspect);
+        } catch (error) {
+          const configured = process.env.OHBABY_LOG_DIR?.trim();
+          const logRoot = configured
+            ? configured
+            : resolveHomeExport && join(resolveHomeExport(), "logs");
+          throw logRoot && error instanceof Error
+            ? explainStartupFailure(error, logRoot)
+            : error;
+        }
       }
       const sharedHost = process.env.OHBABY_SHARED_DAEMON === "1";
       delete process.env.OHBABY_SHARED_DAEMON;
@@ -684,7 +724,7 @@ async function loadDefaultDependencies(
       const startDaemonServer = (await requireServerFunction(
         "startDaemonServer",
       )) as DefaultStartDaemonServer;
-      const started = await startDaemonServer({
+      const starting = startDaemonServer({
         ...options,
         sharedHost,
         diagnosticsFactory: async (context: {
@@ -705,7 +745,15 @@ async function loadDefaultDependencies(
           return handle;
         },
       });
-      return sharedHost ? { ...started, foreground: "host" } : started;
+      if (!sharedHost) return starting;
+      try {
+        return { ...(await starting), foreground: "host" };
+      } catch (error) {
+        // Text on stderr cannot tell the launcher whether a retry makes sense.
+        const failure = readStartupFailure(error);
+        if (failure && process.connected) process.send?.(failure);
+        throw error;
+      }
     },
     async stopDaemonFromState(
       options,
@@ -729,6 +777,8 @@ export async function runOhbabyCli(
   const desktopKey = process.env.OHBABY_DESKTOP_KEY;
   delete process.env.OHBABY_DESKTOP;
   delete process.env.OHBABY_DESKTOP_KEY;
+  // Taken before project configuration is loaded; see preloadReact.
+  const initialNodeEnv = process.env.NODE_ENV;
   const stderr = io.stderr ?? process.stderr;
   const stdin = io.stdin ?? process.stdin;
   const stdout = io.stdout ?? process.stdout;
@@ -777,10 +827,10 @@ export async function runOhbabyCli(
 
   const proxyOwnership = { server: false };
   let proxyHandle: NetworkProxyHandle | undefined;
-  const initializeProxy = async (): Promise<void> => {
-    const install =
-      dependencies.installSystemProxy ??
-      defaultDependencies?.installSystemProxy;
+  const initializeProxy = async (
+    install = dependencies.installSystemProxy ??
+      defaultDependencies?.installSystemProxy,
+  ): Promise<void> => {
     if (!proxyHandle && install) {
       proxyHandle = await install({
         onStatus: (message) => {
@@ -801,9 +851,14 @@ export async function runOhbabyCli(
     resolveOhbabyDataPaths:
       dependencies.resolveOhbabyDataPaths ??
       defaultDependencies?.resolveOhbabyDataPaths,
+    reviewUpgrade:
+      dependencies.reviewUpgrade ?? defaultDependencies?.reviewUpgrade,
     runUpgradePreflight:
       dependencies.runUpgradePreflight ??
       defaultDependencies?.runUpgradePreflight,
+    runUninstallPreflight:
+      dependencies.runUninstallPreflight ??
+      defaultDependencies?.runUninstallPreflight,
     ...(resolveHome === undefined ? {} : { resolveOhbabyHome: resolveHome }),
     ...(resolveHome === undefined
       ? {}
@@ -851,8 +906,10 @@ export async function runOhbabyCli(
     readStdin() {
       return readStdin(stdin);
     },
-    prepareTerminalUi,
-    renderTerminalUi,
+    async loadTerminalUi() {
+      await preloadReact(initialNodeEnv);
+      return import("./tui-entry.js");
+    },
     setExitCode(code) {
       exitCode = code;
     },
@@ -873,13 +930,23 @@ export async function runOhbabyCli(
       ) {
         throw new CliUsageError("Invalid ohbaby desktop launch credentials.");
       }
+      const query = new AbortController();
+      const prepare =
+        dependencies.prepareSystemProxy ??
+        defaultDependencies?.prepareSystemProxy;
+      const prepared =
+        process.platform === "win32" &&
+        process.env.OHBABY_SHARED_DAEMON === "1" &&
+        !dependencies.installSystemProxy
+          ? prepare?.(query.signal)
+          : undefined;
       const server = await startDaemonServer({
         ...options,
         ...(desktop ? { desktopKey } : {}),
-        beforeBackendStart: async () => {
-          await initializeProxy();
-        },
+        beforeBackendStart: () => initializeProxy(prepared),
         backendCleanup: disposeProxy,
+      }).finally(() => {
+        query.abort();
       });
       proxyOwnership.server = !server.reused;
       return server;

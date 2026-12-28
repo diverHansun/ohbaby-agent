@@ -53,11 +53,16 @@ it.runIf(process.platform === "win32")(
     const env = {
       ...process.env,
       OHBABY_HOME: configHome,
+      OHBABY_DB_PATH: join(root, "ohbaby.db"),
+      OHBABY_STORAGE_ROOT: join(root, "storage"),
+      OHBABY_LOG_DIR: join(root, "logs"),
+      OHBABY_NO_UPDATE_CHECK: "1",
       OHBABY_INSTALL_DIR: installDir,
       OHBABY_NON_INTERACTIVE: "1",
       OHBABY_NO_MODIFY_PATH: "1",
       OHBABY_INSTALL_VERSION: "",
       OHBABY_TEST_LAUNCHER: launcher,
+      OHBABY_TEST_VERDICT: "notice",
       OHBABY_TEST_INSTALL_SCRIPT: script,
       USERPROFILE: root,
     };
@@ -106,6 +111,14 @@ it.runIf(process.platform === "win32")(
             JSON.stringify(brokenVersion) +
             " ? 'process.exit(2);' : 'console.log(' + JSON.stringify(version) + ');';",
           "fs.writeFileSync(path.join(cli, 'bin.js'), bin);",
+          // The first version stands for releases without a checker.
+          "if (version !== " + JSON.stringify(initialVersion) + ") {",
+          "  fs.writeFileSync(path.join(cli, 'daemon-check.js'),",
+          "    'const answer = process.env.OHBABY_TEST_VERDICT;' +",
+          "    'console.log(answer); process.exitCode = Number(answer === `blocked`);');",
+          "}",
+          "const report = process.env.OHBABY_TEST_NEW_REPORT;",
+          "if (report) fs.writeFileSync(path.join(process.env.OHBABY_HOME, 'server', 'daemon-shutdown.json'), report);",
         ].join("\n"),
       );
       await exec("tar.exe", ["-a", "-cf", archive, bundle], { cwd: root });
@@ -186,6 +199,11 @@ it.runIf(process.platform === "win32")(
           throw error;
         }
       };
+      // Windows PowerShell wraps errors and warnings at the console width.
+      const compact = (text: unknown): string =>
+        String(text).replace(/\s+/gu, "");
+      const refusal = (attempt: Promise<unknown>): Promise<string> =>
+        attempt.then(() => "", compact);
       const installedVersion = async () =>
         (
           await exec(
@@ -298,31 +316,56 @@ it.runIf(process.platform === "win32")(
       await expect(install(nextVersion)).rejects.toThrow(/Daemon PID/);
       await rm(daemonPid);
       const daemonState = join(configHome, "server", "daemon-state.json");
-      const writeDaemonState = (status: string): Promise<void> =>
+      const daemonReport = join(configHome, "server", "daemon-shutdown.json");
+      const deadPid = 2147483647;
+      const writeDaemonState = (
+        status: string,
+        pid: number,
+        fields: object = {},
+      ): Promise<void> =>
         writeFile(
           daemonState,
           JSON.stringify(
             {
               status,
-              pid: process.pid,
+              pid,
               pidToken: "test",
               updatedAt: Date.now(),
+              ...fields,
             },
             null,
             2,
           ),
         );
-      await writeDaemonState("stopping");
-      await expect(install(nextVersion)).rejects.toThrow(/Daemon PID/);
-      // A stopped daemon keeps its old PID. Once the lock is gone, a reused PID
-      // must not block the install below.
-      await writeDaemonState("stopped");
+      // Without a lock, the service may still be on its way out.
+      for (const status of ["stopping", "stopped", "crashed"]) {
+        await writeDaemonState(status, process.pid);
+        await expect(install(nextVersion)).rejects.toThrow(/Daemon PID/);
+      }
+      await writeFile(daemonState, '{"authToken":"not-a-real-secret",');
+      const damagedState = await refusal(install(nextVersion));
+      expect(damagedState).toContain(compact("The file is not valid JSON."));
+      expect(damagedState).not.toContain("not-a-real-secret");
+      await writeDaemonState("stopped", deadPid);
+      expect(
+        await refusal(install(nextVersion, { OHBABY_TEST_VERDICT: "blocked" })),
+      ).toContain(compact("Cannot verify the last ohbaby service"));
+      await rm(join(releases, nextVersion), { recursive: true });
+      expect(
+        await refusal(install(nextVersion, { OHBABY_TEST_NEW_REPORT: "{}" })),
+      ).toContain(compact("changed during the installation"));
+      await rm(daemonReport);
+      expect(await installedVersion()).toBe(initialVersion);
       await mkdir(lock);
       await writeFile(join(lock, "pid"), String(process.pid));
       await expect(install(nextVersion)).rejects.toThrow(/already running/);
       await writeFile(join(lock, "pid"), "2147483647\n");
-      expect((await install(nextVersion)).stdout).toContain(
+      const updated = (await install(nextVersion)).stdout;
+      expect(updated).toContain(
         `Updated ohbaby from ${initialVersion} to ${nextVersion}.`,
+      );
+      expect(compact(updated)).toContain(
+        compact("did not confirm its cleanup"),
       );
       expect(await installedVersion()).toBe(nextVersion);
       await expect(access(lock)).rejects.toThrow();
@@ -335,6 +378,11 @@ it.runIf(process.platform === "win32")(
       const partialRelease = join(releases, brokenVersion + ".partial");
       await expect(access(partialRelease)).resolves.toBeUndefined();
       expect(await installedVersion()).toBe(nextVersion);
+      // Only the installed checker can tell that another process reused the PID.
+      await writeDaemonState("stopped", process.pid, { startToken: "test:1" });
+      await expect(
+        install(thirdVersion, { OHBABY_TEST_VERDICT: "blocked" }),
+      ).rejects.toThrow(/Daemon PID/);
       await install(thirdVersion);
       expect(await installedVersion()).toBe(thirdVersion);
       await expect(access(join(releases, initialVersion))).rejects.toThrow();
@@ -347,7 +395,19 @@ it.runIf(process.platform === "win32")(
       await cp(join(installDir, "runtime"), join(badPath, "runtime"), {
         recursive: true,
       });
-      await install(initialVersion, { OHBABY_INSTALL_DIR: badPath });
+      // Neither this directory nor the target release has a checker here.
+      await writeDaemonState("stopped", deadPid);
+      await writeFile(daemonReport, '{"pid":');
+      expect(
+        await refusal(install(initialVersion, { OHBABY_INSTALL_DIR: badPath })),
+      ).toContain(compact("Cannot verify the last ohbaby service"));
+      await rm(daemonReport);
+      const unclean = await install(initialVersion, {
+        OHBABY_INSTALL_DIR: badPath,
+      });
+      expect(compact(unclean.stdout)).toContain(
+        compact("did not confirm its cleanup"),
+      );
       await expect(
         install(nextVersion, {
           OHBABY_INSTALL_DIR: badPath,

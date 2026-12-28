@@ -13,6 +13,7 @@ export interface SystemProxySettings {
 }
 
 interface ReaderOptions {
+  signal?: AbortSignal;
   platform?: NodeJS.Platform;
   run?: (file: string, args: readonly string[]) => Promise<string>;
 }
@@ -21,12 +22,14 @@ const execute = promisify(execFile);
 const runCommand = async (
   file: string,
   args: readonly string[],
+  signal?: AbortSignal,
 ): Promise<string> => {
   const result = await execute(file, [...args], {
     encoding: "utf8",
     timeout: 10_000,
     maxBuffer: 256 * 1024,
     windowsHide: true,
+    signal,
   });
   return result.stdout;
 };
@@ -206,7 +209,10 @@ export async function readSystemProxy(
   const platform = options.platform ?? process.platform;
   if (platform !== "darwin" && platform !== "win32")
     return { source: "unavailable" };
-  const run = options.run ?? runCommand;
+  const run =
+    options.run ??
+    ((file: string, args: readonly string[]): Promise<string> =>
+      runCommand(file, args, options.signal));
   let output: string;
   try {
     output =

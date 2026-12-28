@@ -1365,6 +1365,33 @@ export class SessionSubagentHost {
     );
   }
 
+  /** Executions named from reservation until cleanup, plus any cleanup without one. */
+  getExitWork(): {
+    readonly strayCleanup: boolean;
+    readonly subagents: readonly Pick<
+      SubagentExecutionRecord,
+      "executionId" | "goalId" | "subagentId"
+    >[];
+  } {
+    const leases = [...this.leases.values()];
+    const ids = new Set(leases.map(({ subagentId }) => subagentId));
+    const scopes = new Set(
+      leases.map(({ parentSessionId, subagentId }) =>
+        JSON.stringify([parentSessionId, subagentId]),
+      ),
+    );
+    return {
+      subagents: leases.map(({ execution, executionId, subagentId }) => ({
+        executionId,
+        subagentId,
+        goalId: execution?.goalId,
+      })),
+      strayCleanup:
+        [...this.closingScopes.keys()].some((key) => !scopes.has(key)) ||
+        [...this.settlingTurns.keys()].some((id) => !ids.has(id)),
+    };
+  }
+
   hasActiveWork(): boolean {
     return (
       this.leases.size > 0 ||

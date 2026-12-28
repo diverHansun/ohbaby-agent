@@ -42,9 +42,18 @@ export {
   type KillTreeOptions,
   type KillTreePlatformOptions,
 } from "./process.js";
+export {
+  matchRecordedProcess,
+  readProcessStart,
+  type ProcessMatch,
+  type ProcessStart,
+  type RecordedProcess,
+} from "./process-identity.js";
 
 export const Shell = {
   acceptable,
   killTree,
   preferred,
 } as const;
+
+export { loadWindowsJobApi, observeWindowsTree } from "./windows-job.js";

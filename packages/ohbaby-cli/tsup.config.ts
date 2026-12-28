@@ -1,7 +1,13 @@
 import { defineConfig } from "tsup";
 
 export default defineConfig({
-  entry: ["src/index.ts", "src/bin.ts", "src/react-production.ts"],
+  entry: [
+    "src/index.ts",
+    "src/bin.ts",
+    "src/tui-entry.ts",
+    // Run alone by the install scripts.
+    "src/daemon-check.ts",
+  ],
   format: ["esm"],
   dts: false,
   splitting: false,
@@ -12,8 +18,9 @@ export default defineConfig({
   treeshake: true,
   minify: false,
   external: [
-    // Bundled into bin.js it would run after React's import, too late.
-    "./react-production.js",
+    // Without splitting, it would silently be bundled into bin.js. This matches
+    // the import as written, so only files directly in src can load it.
+    "./tui-entry.js",
     "ohbaby-agent",
     "ohbaby-sdk",
     "ohbaby-server",

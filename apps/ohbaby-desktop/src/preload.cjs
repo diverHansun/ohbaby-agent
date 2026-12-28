@@ -19,6 +19,7 @@ if (
       ...ipcRenderer.sendSync("language:read"),
       save: (value) => ipcRenderer.send("language:save", value),
     },
+    takeCleanupNotice: () => ipcRenderer.invoke("cleanup-notice:take"),
     update: process.argv.includes("--ohbaby-updates")
       ? {
           getState: () => ipcRenderer.invoke("update:request", "state"),

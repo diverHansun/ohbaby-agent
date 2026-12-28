@@ -438,13 +438,13 @@ export const ja = {
   "desktop.active": "実行中のタスクを確認できませんでした。",
   "desktop.activity":
     "サービスの稼働状態が変更されました。もう一度お試しください。",
+  "desktop.appOnly":
+    "今回アップデートされるのはデスクトップアプリのみです。ターミナル版は変更されません。",
   "desktop.attach":
     "実行中の ohbaby サービスに接続できません。他に開いているウィンドウがないか確認してください。",
   "desktop.available": "アップデートがあります",
   "desktop.background":
     "バックグラウンドでダウンロード中です。完了したらボタンを押して再起動してください。",
-  "desktop.busy":
-    "サービスはまだビジー状態です。終了する前にタスクの完了を待ち、開いているターミナルをすべて閉じてください。",
   "desktop.changed": "ohbaby サービスの識別情報が変わりました。",
   "desktop.check": "アップデートを確認",
   "desktop.checkConnection":
@@ -452,9 +452,15 @@ export const ja = {
   "desktop.checkFailed": "アップデートを確認できませんでした",
   "desktop.checkTasks": "実行中のタスクを確認中…",
   "desktop.checking": "アップデートを確認中…",
+  "desktop.cleanupMissing":
+    "前回、サービスが予期せず終了しました。タスクがまだ実行中の可能性があります。アップデートしても、これらのタスクは停止しません。",
+  "desktop.cleanupUnconfirmed":
+    "前回のサービス終了時に、ohbaby はクリーンアップの完了を確認できませんでした。タスクがまだ実行中の可能性があり、アップデートしても停止しません。先にタスクを確認してください。",
   "desktop.cli": "ターミナルの ohbaby コマンド（{version}）の更新も試みます。",
   "desktop.cliFailed":
     "ターミナル版がアップデートされませんでした。ohbaby を終了してから ohbaby update を実行してください。",
+  "desktop.cliUpdated":
+    "ターミナル版はアップデートされましたが、アプリはまだアップデートされていません。",
   "desktop.compatibility": "ohbaby サービスの互換性を確認できませんでした。",
   "desktop.confirm": "共有サービスを停止しますか？",
   "desktop.connections":
@@ -472,6 +478,7 @@ export const ja = {
   "desktop.exit": "ohbaby サービスが終了しました。",
   "desktop.exitCode": "ohbaby が終了コード {code} で終了しました。",
   "desktop.failed": "失敗しました。もう一度お試しください。",
+  "desktop.fileName": "ファイル：{file}",
   "desktop.finish": "アップデートを完了するには ohbaby を再起動してください。",
   "desktop.handshake": "ohbaby サービスとのハンドシェイクが無効です。",
   "desktop.home": "OHBABY_HOME には絶対パスを指定してください。",
@@ -489,27 +496,57 @@ export const ja = {
   "desktop.installing": "インストール中…",
   "desktop.keepOpen":
     "自動的に再起動するには、このウィンドウを開いたままにしてください。閉じてもダウンロードは継続され、後で再起動できます。",
+  "desktop.launching": "ohbaby を起動しています…",
   "desktop.later": "後で",
   "desktop.lock": "実行中の ohbaby サービスのプロセスロックを確認できません。",
+  "desktop.logLocation": "ログの場所：{path}",
   "desktop.metadata": "ohbaby のランタイムメタデータが無効です。",
   "desktop.missingVersion": "同梱の ohbaby CLI のバージョン情報がありません。",
   "desktop.move":
     "アップデート前に ohbaby をアプリケーションフォルダへ移動してください。",
   "desktop.newService": "新しい ohbaby サービスを確認できませんでした。",
   "desktop.noNewer": "新しいバージョンはまだありません。",
-  "desktop.notExited": "サービスが終了しませんでした",
   "desktop.notes": "リリースノート",
   "desktop.onlyApp":
     "アップデート後、デスクトップアプリのみが再起動します。Web アプリの利用やリモート TUI の接続には、再度 ohbaby serve を実行してください。",
   "desktop.other":
-    "他の ohbaby アプリを終了するか ohbaby serve stop を実行してから再試行してください。",
+    "ohbaby サービスが終了したか確認できません。作業を保存し、元の ohbaby アプリを終了するか、ohbaby serve を実行しているターミナルで Ctrl+C を押してから再試行してください。",
   "desktop.password": "パスワードの入力を求められる場合があります。",
   "desktop.prepareError":
     "インストールの準備ができませんでした。空き容量と書き込み権限を確認してください。",
-  "desktop.process": "ohbaby サービスのプロセスを確認できません。",
+  "desktop.processId": "プロセス ID：{pid}",
   "desktop.quit": "終了",
+  "desktop.quitChanged": "作業の状態が変わりました。もう一度確認してください。",
+  "desktop.quitCheckFailed":
+    "タスクを確認できません。バックグラウンドで実行が続く可能性があります。",
+  "desktop.quitClose": "アプリを閉じる",
+  "desktop.quitEffects": "終了すると、{effects}が行われます。",
+  "desktop.quitJobsOne": "バックグラウンドタスク {count} 件の中断",
+  "desktop.quitJobsOther": "バックグラウンドタスク {count} 件の中断",
+  "desktop.quitOnlyApp": "アプリのみ閉じる",
+  "desktop.quitQueuedOne":
+    "待機中のメッセージ {count} 件は保持されますが、自動では送信されません。",
+  "desktop.quitQueuedOther":
+    "待機中のメッセージ {count} 件は保持されますが、自動では送信されません。",
+  "desktop.quitRecheck": "再確認",
+  "desktop.quitRequestsOne": "承認または回答待ち {count} 件の取り消し",
+  "desktop.quitRequestsOther": "承認または回答待ち {count} 件の取り消し",
+  "desktop.quitRunning":
+    "サービスがまだバックグラウンドで実行中の可能性があります。",
+  "desktop.quitRunsOne": "実行中のタスク {count} 件の中断",
+  "desktop.quitRunsOther": "実行中のタスク {count} 件の中断",
+  "desktop.quitStop": "停止して終了",
+  "desktop.quitTerminalsOne": "ターミナル {count} 個の終了",
+  "desktop.quitTerminalsOther": "ターミナル {count} 個の終了",
+  "desktop.quitTitle": "ohbaby agent を終了しますか？",
+  "desktop.quitUncleaned":
+    "クリーンアップの完了を確認できませんでした。残っているタスクを確認してください。",
+  "desktop.quitUnknown":
+    "サービスが停止中か確認できません。バックグラウンドで実行が続く可能性があります。",
   "desktop.ready": "アップデートの準備完了",
-  "desktop.release": "ohbaby サービス接続を解放できません。",
+  "desktop.recheck": "再確認してアプリをアップデート",
+  "desktop.recordsChanged":
+    "アップデートの準備中にサービスの記録が変わりました。もう一度お試しください。",
   "desktop.reopen": "ohbaby を再度開く",
   "desktop.restart": "再起動してアップデート",
   "desktop.restartAfter": "完了後、ohbaby は再起動します。",
@@ -523,6 +560,18 @@ export const ja = {
   "desktop.starting": "開始中…",
   "desktop.startup":
     "ohbaby を起動できませんでした。アップデートを確認するか、アプリをもう一度開いてみてください。",
+  "desktop.startupConflict": "前回の ohbaby サービスが終了したか確認できません",
+  "desktop.startupConflictAgain": "サービスの状態をまだ確認できません",
+  "desktop.startupConflictAgainHelp":
+    "元のアプリやターミナルが見つからない場合は、作業を保存し、コンピューターを再起動してからもう一度お試しください。それでも起動できない場合は、調査のためにプロセス ID とログの場所を控えてください。",
+  "desktop.startupConflictHelp":
+    "作業を保存し、タスクの完了を待ってから元の ohbaby アプリを終了し、「再試行」を選択してください。\n\nターミナルで ohbaby serve を実行した場合は、そのターミナルで Ctrl+C を押してください。Web とリモート TUI の接続は切断されます。",
+  "desktop.startupRecord": "ohbaby の起動記録を読み取れません",
+  "desktop.startupRecordHelp":
+    "しばらくしてから再試行してください。それでも失敗する場合は、調査のためにファイル名とログの場所を控えてください。このファイルを直接削除したり、共有したりしないでください。",
+  "desktop.startupTimeout": "ohbaby の起動がタイムアウトしました",
+  "desktop.startupTimeoutHelp":
+    "45 秒待ちましたが、ローカルサービスに接続できませんでした。サービスはまだ起動中の可能性があります。再試行するか、いったん終了して後でもう一度開いてください。",
   "desktop.stop": "サービスを停止してアップデート",
   "desktop.timeout": "ohbaby サービスが時間内に終了しませんでした。",
   "desktop.tryAgain": "もう一度お試しください。",
@@ -533,6 +582,10 @@ export const ja = {
   "desktop.version": "バージョン {version}",
   "desktop.wait":
     "実行中のタスクが完了するのを待ち、開いているターミナルを閉じてからもう一度お試しください。",
+  "desktop.waitAlone":
+    "ターミナルが見つからない場合は、作業を保存して ohbaby を終了し、「停止して終了」を選択してください。再度開いてからアップデートできます。",
+  "desktop.waitShared":
+    "ターミナルが見つからない場合は、ohbaby serve stop でサービス全体を停止できます。すべてのクライアントに影響するため、先に作業を保存してください。",
   "desktop.waiting": "更新を一時停止中",
   "desktop.web": "ローカルの ohbaby Web UI とサービスを確認できません。",
   "desktop.window": "ohbaby agent アップデート",
@@ -1143,6 +1196,8 @@ export const ja = {
   "shared.sync":
     "サービスとの同期が失われました。解消しない場合はページを再読み込みしてください。",
 
+  "shell.cleanupUnconfirmed":
+    "前回の終了時に、ohbaby はクリーンアップの完了を確認できませんでした。タスクを再実行する前に、タスクの状態を確認してください。",
   "shell.closeTerminal": "ターミナルを閉じますか？",
   "shell.connecting": "接続中…",
   "shell.disconnected": "切断済み",

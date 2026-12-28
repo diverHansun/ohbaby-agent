@@ -151,6 +151,7 @@ it("G4 releases the claim lease if shutdown wins before executor handoff", async
   await vi.waitFor(() => {
     expect(gate.isHeld("one")).toBe(false);
   });
+  expect(scheduler.claimedPrompts().size).toBe(0);
   expect((await store.get(queued.record.promptId))?.status).toBe("queued");
   const next = Symbol("next");
   expect(gate.reserve("one", next)).toBe(true);
@@ -210,4 +211,69 @@ it("G4 can reclaim queued work after the former scheduler closes", async () => {
   } finally {
     next.close();
   }
+});
+
+it("names a prompt before its lease exists and until that lease is dropped", async () => {
+  const gate = new SessionExecutionGate();
+  const store = new InMemoryPromptSubmissionStore();
+  const started = deferred();
+  const finish = deferred();
+  const named: boolean[] = [];
+  const reserve = gate.reserve.bind(gate);
+  const scheduler = new WorkspacePromptScheduler({
+    scopeKey: "test",
+    store,
+    executionGate: gate,
+    execute: async (): Promise<PromptExecutionResult> => {
+      started.resolve();
+      await finish.promise;
+      return { status: "succeeded" };
+    },
+  });
+  const isNamed = (): boolean => scheduler.claimedPrompts().has("one");
+  vi.spyOn(gate, "reserve").mockImplementation((sessionId, token) => {
+    named.push(isNamed());
+    return reserve(sessionId, token);
+  });
+  gate.subscribe("one", () => {
+    if (!gate.isHeld("one")) named.push(isNamed());
+  });
+  try {
+    const { record } = await scheduler.accept({
+      sessionId: "one",
+      text: "user",
+    });
+    await started.promise;
+    expect([...scheduler.claimedPrompts()]).toEqual([["one", record.promptId]]);
+    finish.resolve();
+    await scheduler.waitForCompletion(record.promptId);
+    await vi.waitFor(() => {
+      expect(named).toEqual([true, false]);
+    });
+  } finally {
+    finish.resolve();
+    scheduler.close();
+  }
+});
+
+it("forgets a prompt whose claim fails", async () => {
+  const gate = new SessionExecutionGate();
+  const store = new InMemoryPromptSubmissionStore();
+  const claim = vi
+    .spyOn(store, "claim")
+    .mockRejectedValue(new Error("database is locked"));
+  const scheduler = new WorkspacePromptScheduler({
+    scopeKey: "test",
+    store,
+    executionGate: gate,
+    execute: (): Promise<never> =>
+      Promise.reject(new Error("must not execute")),
+  });
+  await scheduler.accept({ sessionId: "one", text: "user" });
+  await vi.waitFor(() => {
+    expect(claim).toHaveBeenCalledOnce();
+    expect(scheduler.claimedPrompts().size).toBe(0);
+  });
+  expect(gate.isHeld("one")).toBe(false);
+  scheduler.close();
 });

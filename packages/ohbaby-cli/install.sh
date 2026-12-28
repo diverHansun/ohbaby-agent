@@ -120,22 +120,23 @@ process_is_gone() {
     case "$probe" in *'No such process') return 0 ;; *) return 1 ;; esac
 }
 
-daemon_json_node() (
-    if available_node=$(command -v node); then
-        printf '%s\n' "$available_node"
-        exit 0
-    fi
-    pointer="$install_dir/current"
-    [ -f "$pointer" ] || exit 1
-    if ! current_release=$(cat "$pointer") || ! version_is_safe "$current_release"; then exit 1; fi
-    node_pointer="$install_dir/releases/$current_release/node-version"
-    [ -f "$node_pointer" ] || exit 1
-    if ! current_node=$(cat "$node_pointer") || ! version_is_safe "$current_node"; then exit 1; fi
-    available_node="$install_dir/runtime/node-v$current_node/bin/node"
-    [ -x "$available_node" ] || exit 1
-    printf '%s\n' "$available_node"
+# Prints the private Node recorded for an installed release.
+release_node() (
+    version_is_safe "$1" || exit 1
+    release_runtime=$(cat "$install_dir/releases/$1/node-version" 2>/dev/null) || exit 1
+    version_is_safe "$release_runtime" || exit 1
+    private_node="$install_dir/runtime/node-v$release_runtime/bin/node"
+    [ -x "$private_node" ] || exit 1
+    printf '%s\n' "$private_node"
 )
 
+daemon_json_node() {
+    command -v node || release_node "$(cat "$install_dir/current" 2>/dev/null)"
+}
+
+# Prints the recorded PID, followed by "marked" when the record also holds the
+# creation marker that can tell a reused PID apart. Prints nothing for a final
+# state in the older format without a PID.
 # Use a JSON reader only if there is existing daemon metadata. A clean install
 # without Node, Perl or Python does not need one.
 daemon_record_pid() {
@@ -158,12 +159,13 @@ daemon_record_pid() {
                         encode_json($record->{port}) =~ /^[0-9]+$/ &&
                         encode_json($record->{authToken}) =~ /^".+"/;
                 }
-                # Final state is written before the lock is released, so the lock check covers it.
-                exit 0 if $status =~ /\A(?:stopped|crashed)\z/;
+                exit 0 if $status =~ /\A(?:stopped|crashed)\z/ && !exists $record->{pid};
             }
             my $pid = encode_json($record->{pid});
             die unless $pid =~ /\A[1-9][0-9]*\z/;
-            print $pid;
+            my $marked = exists $record->{startToken};
+            die if $marked && !(encode_json($record->{startToken}) =~ /^"/ && $record->{startToken} =~ /\S/);
+            print $pid, $marked ? " marked" : "";
         ' "$1" "$2"
     elif json_node=$(daemon_json_node); then
         "$json_node" -e '
@@ -171,7 +173,7 @@ daemon_record_pid() {
             const record = JSON.parse(require("node:fs").readFileSync(path, "utf8"));
             const text = (value) => typeof value === "string" && value.length > 0;
             if (!record || Array.isArray(record) || typeof record !== "object") process.exit(1);
-            const { pid, status, updatedAt, startedAt, token, host, port, authToken } = record;
+            const { pid, status, updatedAt, startedAt, startToken, token, host, port, authToken } = record;
             if (kind === "lock") {
                 if (!Number.isFinite(startedAt) || !text(token) || !token.trim()) process.exit(1);
             } else {
@@ -179,10 +181,11 @@ daemon_record_pid() {
                     !Number.isFinite(updatedAt)) process.exit(1);
                 if (status === "running" &&
                     (!text(host) || !Number.isInteger(port) || !text(authToken))) process.exit(1);
-                if (status === "stopped" || status === "crashed") process.exit(0);
+                if ((status === "stopped" || status === "crashed") && pid === undefined) process.exit(0);
             }
             if (!Number.isSafeInteger(pid) || pid <= 0) process.exit(1);
-            console.log(pid);
+            if (startToken !== undefined && (!text(startToken) || !startToken.trim())) process.exit(1);
+            console.log(startToken === undefined ? String(pid) : `${pid} marked`);
         ' "$1" "$2"
     elif command -v python3 >/dev/null 2>&1; then
         python3 - "$1" "$2" <<'PY'
@@ -213,36 +216,144 @@ else:
         text(record.get("host")) and type(record.get("port")) is int and text(record.get("authToken"))
     ):
         sys.exit(1)
-    if status in ("stopped", "crashed"):
+    if status in ("stopped", "crashed") and "pid" not in record:
         sys.exit(0)
 pid = record.get("pid")
 if type(pid) is not int or pid <= 0:
     sys.exit(1)
-print(pid)
+marked = "startToken" in record
+if marked and not (text(record["startToken"]) and record["startToken"].strip()):
+    sys.exit(1)
+print(f"{pid} marked" if marked else pid)
 PY
     else
         return 1
     fi
 }
 
-check_daemon_file() (
-    metadata=$2
-    if ! metadata_status=$(LC_ALL=C ls -d "$metadata" 2>&1); then
-        case "$metadata_status" in *'No such file or directory') exit 0 ;; esac
-        fail "Cannot inspect daemon metadata at $metadata."
+# Returns 1 only if the file is absent. Anything unreadable ends the subshell.
+daemon_file_exists() {
+    # Reports in the older format carry the instance token in their name.
+    case "$1" in
+        */daemon-state.json.shutdown-*) shown="$ohbaby_home/server/daemon-state.json.shutdown-*.json" ;;
+        *) shown=$1 ;;
+    esac
+    if ! metadata_status=$(LC_ALL=C ls -d "$1" 2>&1); then
+        case "$metadata_status" in *'No such file or directory') return 1 ;; esac
+        fail "Cannot inspect daemon metadata at $shown."
     fi
-    [ -f "$metadata" ] && [ -r "$metadata" ] ||
-        fail "Cannot read daemon metadata at $metadata."
-    pid=$(daemon_record_pid "$1" "$metadata" 2>/dev/null) ||
-        fail "Cannot parse daemon metadata at $metadata. Check the file and that a private Node, Perl (JSON::PP) or Python 3 is available."
-    [ -z "$pid" ] || process_is_gone "$pid" ||
-        fail "Daemon process $pid is still running or cannot be verified ($metadata). Check for active work, then run ohbaby serve stop and retry."
+    [ -f "$1" ] && [ -r "$1" ] || fail "Cannot read daemon metadata at $shown. Check its permissions, then retry."
+}
+
+# Prints a digest of every record that exists. Comparing two results shows that
+# a service started, stopped or wrote its report in between.
+daemon_snapshot() (
+    for metadata in "$ohbaby_home/server/daemon-state.json" "$ohbaby_home/server/daemon.pid" \
+        "$ohbaby_home/server/daemon-shutdown.json" "$ohbaby_home/server/daemon-state.json.shutdown-"*.json; do
+        daemon_file_exists "$metadata" || continue
+        digest=$(file_sha256 "$metadata") || fail "Cannot compute SHA-256 for $shown."
+        printf '%s %s\n' "$digest" "${metadata##*/}"
+    done
 )
 
-check_daemon() {
+# Asks the read-only checker of the first given release that ships one. Prints
+# its answer only if it allows an installation. Returns 2 if none has a checker.
+daemon_verdict() (
+    for candidate in "$@"; do
+        checker_node=$(release_node "$candidate") || continue
+        checker="$install_dir/releases/$candidate/node_modules/ohbaby-cli/dist/daemon-check.js"
+        [ -f "$checker" ] || continue
+        verdict=$(OHBABY_HOME="$ohbaby_home" "$checker_node" "$checker" 2>/dev/null) || exit 1
+        case "$verdict" in clear|notice|risk) ;; *) exit 1 ;; esac
+        printf '%s\n' "$verdict"
+        exit 0
+    done
+    exit 2
+)
+
+# The arguments name the releases whose checker may recognise a reused PID.
+check_daemon() (
+    suspect=
+    state_without_pid=0
     # Startup acquires the PID lock before publishing state. Read the lock last.
-    check_daemon_file state "$ohbaby_home/server/daemon-state.json" &&
-        check_daemon_file lock "$ohbaby_home/server/daemon.pid"
+    for kind in state lock; do
+        metadata="$ohbaby_home/server/daemon-state.json"
+        if [ "$kind" = lock ]; then metadata="$ohbaby_home/server/daemon.pid"; fi
+        daemon_file_exists "$metadata" || continue
+        record=$(daemon_record_pid "$kind" "$metadata" 2>/dev/null) ||
+            fail "Cannot parse daemon metadata at $metadata. Keep the file and check the logs in $log_dir. A private Node, Perl (JSON::PP) or Python 3 is needed to read it."
+        pid=${record%% *}
+        if [ -z "$pid" ]; then
+            state_without_pid=1
+        elif ! process_is_gone "$pid"; then
+            suspect="Daemon process $pid is still running or cannot be verified ($metadata). Save your work, quit the ohbaby app or press Ctrl+C in the terminal running ohbaby serve, then retry."
+            [ "$record" != "$pid" ] || fail "$suspect"
+        elif [ "$state_without_pid" = 1 ]; then
+            fail "Cannot verify which service wrote $ohbaby_home/server/daemon-state.json while $metadata exists. Keep both files and check the logs in $log_dir."
+        fi
+    done
+    [ -z "$suspect" ] || daemon_verdict "$@" >/dev/null || fail "$suspect"
+)
+
+# Covers releases without a checker. install.ps1 holds the same program.
+read_cleanup_report() {
+    OHBABY_HOME="$ohbaby_home" "$node_dir/bin/node" - 2>/dev/null <<'JS'
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const read = (name) => {
+  try {
+    return JSON.parse(readFileSync(join(process.env.OHBABY_HOME, 'server', name), 'utf8'));
+  } catch (error) {
+    if (error.code !== 'ENOENT') process.exit(1);
+  }
+};
+const text = (value) => typeof value === 'string' && value.trim().length > 0;
+const state = read('daemon-state.json');
+const lock = read('daemon.pid');
+const found = [read('daemon-shutdown.json')];
+for (const token of [state?.pidToken, lock?.token].filter(text)) {
+  // The older format names the file after its instance.
+  const report = read('daemon-state.json.shutdown-' + encodeURIComponent(token) + '.json');
+  if (report && report.pidToken !== token) process.exit(1);
+  found.push(report);
+}
+const reports = found.filter((report) => report !== undefined);
+const valid = (report) => Number.isSafeInteger(report?.pid) && report.pid > 0 && text(report.pidToken) &&
+  Number.isFinite(report.recordedAt) &&
+  ['confirmed', 'unconfirmed'].includes(report.cleanup?.status) &&
+  Array.isArray(report.cleanup.errors) && report.cleanup.errors.every((error) => typeof error === 'string');
+const named = (state?.pid ?? state?.pidToken) !== undefined;
+if (!reports.every(valid) || (named && !text(state.pidToken))) process.exit(1);
+// One instance cannot have two PIDs or two creation markers.
+const runs = [...reports, state, lock && { ...lock, pidToken: lock.token }].filter((run) => run?.pidToken);
+if (runs.some((one) => runs.some((other) => one.pidToken === other.pidToken && (one.pid !== other.pid ||
+  (one.startToken && other.startToken && one.startToken !== other.startToken))))) process.exit(1);
+const confirmed = (report) => report?.cleanup.status === 'confirmed';
+const clean = state
+  ? (!lock || lock.token === state.pidToken) &&
+    confirmed(reports.find((report) => report.pidToken === state.pidToken))
+  : !lock && reports.every(confirmed);
+console.log(clean ? 'clear' : 'notice');
+JS
+}
+
+# Runs right before switching, once the private Node can read the report. An
+# unclean exit is only worth a reminder here. Damaged or changed records stop.
+review_daemon_records() {
+    verdict=clear
+    if [ -n "$daemon_records" ]; then
+        verdict_status=0
+        verdict=$(daemon_verdict "$version" "$previous") || verdict_status=$?
+        if [ "$verdict_status" = 2 ]; then verdict=$(read_cleanup_report) || verdict=; fi
+        [ -n "$verdict" ] ||
+            fail "Cannot verify the last ohbaby service from daemon-state.json, daemon.pid and daemon-shutdown.json in $ohbaby_home/server. ohbaby $version was not activated. Keep these files, check the logs in $log_dir, then retry."
+    fi
+    latest_records=$(daemon_snapshot) || exit 1
+    [ "$latest_records" = "$daemon_records" ] ||
+        fail "The service records in $ohbaby_home/server changed during the installation. ohbaby $version was not activated. Quit ohbaby, then retry."
+    if [ "$verdict" != clear ]; then
+        warn "The last ohbaby service did not confirm its cleanup. Tasks may still be running, and this installation does not stop them."
+    fi
 }
 
 normalize_directory() {
@@ -635,7 +746,7 @@ offer_npm_removal() {
     fi
     case "$answer" in
         y|Y|yes|YES)
-            check_daemon || { warn "The optional npm uninstall was skipped."; return 1; }
+            check_daemon "$version" "$previous" || { warn "The optional npm uninstall was skipped."; return 1; }
             npm="$npm_prefix/bin/npm"
             if [ ! -x "$npm" ]; then npm=npm; fi
             PATH="$npm_prefix/bin:$PATH" "$npm" uninstall -g --prefix "$npm_prefix" ohbaby-cli || return 1
@@ -702,12 +813,14 @@ main() {
         fail "OHBABY_HOME must be an absolute directory path."
     install_dir=$(normalize_directory "${OHBABY_INSTALL_DIR:-$HOME/.ohbaby/install}") ||
         fail "OHBABY_INSTALL_DIR must be an absolute directory path."
+    log_dir=${OHBABY_LOG_DIR:-$ohbaby_home/logs}
     shell_name=${SHELL:-}
 
     init_display
     stage 1 "Checking the current installation"
     select_platform
-    check_daemon || exit 1
+    daemon_records=$(daemon_snapshot) || exit 1
+    check_daemon "$(cat "$install_dir/current" 2>/dev/null)" || exit 1
     requested=${OHBABY_INSTALL_VERSION:-latest}
     [ "$requested" = latest ] || version_is_safe "$requested" ||
         fail "OHBABY_INSTALL_VERSION must name a single version."
@@ -766,7 +879,8 @@ main() {
     if [ "$previous" != "$version" ]; then
         current_temp=$(mktemp "$install_dir/current.tmp.XXXXXXXX")
         printf '%s\n' "$version" > "$current_temp"
-        check_daemon || exit 1
+        check_daemon "$version" "$previous" || exit 1
+        review_daemon_records
         mv -f "$current_temp" "$install_dir/current" ||
             fail "Could not activate ohbaby $version."
         current_temp=

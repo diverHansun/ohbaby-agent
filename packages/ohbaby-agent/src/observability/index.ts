@@ -18,6 +18,7 @@ export {
   serverStartFailed,
   serverStarted,
   serverStopFailed,
+  serverPreviousCleanupUnconfirmed,
   serverPreviousRunUnclean,
   serverStateFilesCleanupFailed,
   serverStopped,

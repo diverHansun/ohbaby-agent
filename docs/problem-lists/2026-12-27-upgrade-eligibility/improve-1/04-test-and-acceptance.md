@@ -1,4 +1,6 @@
-# 安装升级验收（待实施）
+# 安装升级验收
+
+[实施结果与复测记录](05-implementation-acceptance.md)列出实际通过项、未覆盖场景和已知限制。下文保留定稿时的基线和验收条件。
 
 沿用[隔离环境和基线](../../2026-12-27-desktop-lifecycle/improve-1/04-test-and-acceptance.md)。原稿 U3 的启动部分见 [P0-A 的 A5a](../../2026-12-27-daemon-startup-recovery/improve-1/04-test-and-acceptance.md)，此处独立检查同号进程对升级的影响。
 

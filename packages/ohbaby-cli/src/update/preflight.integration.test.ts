@@ -5,15 +5,22 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, it, vi } from "vitest";
-import { runUpgradePreflight } from "./preflight.js";
+import {
+  reviewUpgrade,
+  runUninstallPreflight,
+  runUpgradePreflight,
+} from "./preflight.js";
 
 const { resolveOhbabyHome } =
   await vi.importActual<typeof import("ohbaby-agent")>("ohbaby-agent");
-const { inspectDaemonForMaintenance, stopDaemonFromState } =
-  await vi.importActual<typeof import("ohbaby-server")>("ohbaby-server");
+const {
+  inspectDaemonForMaintenance,
+  inspectDaemonForUpgrade,
+  stopDaemonFromState,
+} = await vi.importActual<typeof import("ohbaby-server")>("ohbaby-server");
 
 it.each([false, true])(
-  "protects an attached desktop and waits for confirmed exit (shared %s)",
+  "protects running services and waits for confirmed exit (shared %s)",
   async (shared) => {
     const root = await mkdtemp(join(tmpdir(), "ohbaby-idle-shutdown-"));
     const home = join(root, "ohbaby");
@@ -75,6 +82,7 @@ process.send("ready");`,
       const runtime = {
         resolveOhbabyHome,
         inspectDaemonForMaintenance,
+        inspectDaemonForUpgrade,
         stopDaemonFromState,
       };
       if (shared) {
@@ -105,25 +113,46 @@ process.send("ready");`,
         const foreground = await request("attach", "foreground");
         const desktop = await request("attach", "desktop");
         const stop = vi.fn(stopDaemonFromState);
-        expect(
-          await runUpgradePreflight(options, {
-            ...runtime,
-            stopDaemonFromState: stop,
-          }),
-        ).toMatchObject({
+        const using = { ...runtime, stopDaemonFromState: stop };
+        const inUse = {
           ok: false,
           reasons: [expect.stringContaining("desktop app is running")],
-        });
+        };
+        expect(await reviewUpgrade(options, using)).toMatchObject(inUse);
+        expect(await runUninstallPreflight(options, using)).toMatchObject(
+          inUse,
+        );
         expect(stop).not.toHaveBeenCalled();
         expect(child.exitCode).toBeNull();
         await request("release", "desktop");
         await desktop.body?.cancel();
         expect(foreground.body).toBeTruthy();
+        const review = await reviewUpgrade(options, runtime);
+        if (!review.ok) throw new Error(review.reasons.join("\n"));
+        expect(review).toMatchObject({
+          needsYes: true,
+          warnings: [expect.stringContaining("foreground ohbaby serve")],
+        });
+        expect(
+          await runUpgradePreflight(
+            { ...options, approved: review.daemon },
+            runtime,
+          ),
+        ).toEqual({ ok: true, stoppedDaemon: true });
+      } else {
+        // An update leaves such a service to the user. Uninstalling may stop it.
+        expect(await reviewUpgrade(options, runtime)).toMatchObject({
+          ok: false,
+          reasons: expect.arrayContaining([
+            expect.stringContaining("older ohbaby service"),
+          ]) as string[],
+        });
+        expect(child.exitCode).toBeNull();
+        expect(await runUninstallPreflight(options, runtime)).toEqual({
+          ok: true,
+          stoppedDaemon: true,
+        });
       }
-      expect(await runUpgradePreflight(options, runtime)).toEqual({
-        ok: true,
-        stoppedDaemon: true,
-      });
       expect(await exited).toEqual([0, null]);
       expect(
         JSON.parse(
@@ -134,10 +163,15 @@ process.send("ready");`,
         pidToken: state.pidToken,
         cleanup: { status: "confirmed" },
       });
-      expect(await runUpgradePreflight(options, runtime)).toEqual({
-        ok: true,
-        stoppedDaemon: false,
-      });
+      const after = await reviewUpgrade(options, runtime);
+      if (!after.ok) throw new Error(after.reasons.join("\n"));
+      expect(after).toMatchObject({ needsYes: false, warnings: [] });
+      expect(
+        await runUpgradePreflight(
+          { ...options, approved: after.daemon },
+          runtime,
+        ),
+      ).toEqual({ ok: true, stoppedDaemon: false });
     } finally {
       if (child.exitCode === null && child.signalCode === null) {
         child.kill("SIGKILL");

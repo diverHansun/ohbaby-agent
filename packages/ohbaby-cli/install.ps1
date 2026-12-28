@@ -57,15 +57,73 @@
         return ($Value -is [int] -or $Value -is [long] -or $Value -is [double])
     }
 
-    function Assert-DaemonStopped([string]$ConfigHome) {
+    # Lists a digest of every record that exists. Comparing two results shows that
+    # a service started, stopped or wrote its report in between.
+    function Get-DaemonSnapshot([string]$ConfigHome) {
         $serverDir = Join-Path $ConfigHome 'server'
+        try {
+            if ($null -eq (Get-PathAttributes $serverDir)) { return '' }
+            $paths = @('daemon-state.json', 'daemon.pid', 'daemon-shutdown.json' | ForEach-Object { Join-Path $serverDir $_ })
+            $paths += @([IO.Directory]::GetFiles($serverDir, 'daemon-state.json.shutdown-*.json') | Sort-Object)
+            $entries = foreach ($path in $paths) {
+                if ($null -ne (Get-PathAttributes $path)) { "$path $(Get-Sha256 $path)" }
+            }
+            return ($entries -join "`n")
+        } catch {
+            # Reports in the older format carry the instance token in their name, so omit the original error.
+            throw "Cannot read the service records in '$serverDir' (daemon-state.json, daemon.pid and shutdown reports). Check their permissions, then retry."
+        }
+    }
+
+    # Runs a read-only check. Anything but a clean exit and a known answer blocks.
+    function Invoke-DaemonReader([string]$Node, [string]$ConfigHome, [string[]]$Arguments) {
+        $ErrorActionPreference = 'Continue'
+        $originalHome = $env:OHBABY_HOME
+        try {
+            $env:OHBABY_HOME = $ConfigHome
+            $output = & $Node $Arguments 2>$null
+            $verdict = ($output -join $newline).Trim()
+            if ($verdict -cin @('clear', 'notice', 'risk') -and $LASTEXITCODE -eq 0) { return $verdict }
+        } catch {
+            # A reader that cannot start gives no answer.
+        } finally {
+            $env:OHBABY_HOME = $originalHome
+        }
+        return 'blocked'
+    }
+
+    # Asks the checker of the first given release that ships one. Returns $null if none does.
+    function Get-DaemonVerdict([string]$ConfigHome, [string]$InstallDir, [string[]]$Versions) {
+        foreach ($candidate in $Versions) {
+            if (-not $candidate) { continue }
+            $release = Join-Path $InstallDir "releases\$candidate"
+            $checker = Join-Path $release 'node_modules\ohbaby-cli\dist\daemon-check.js'
+            if (-not [IO.File]::Exists($checker)) { continue }
+            try { $releaseNode = Read-VersionPointer (Join-Path $release 'node-version') }
+            catch { continue }
+            $node = Join-Path $InstallDir "runtime\node-v$releaseNode\node.exe"
+            if (-not [IO.File]::Exists($node)) { continue }
+            return (Invoke-DaemonReader $node $ConfigHome @($checker))
+        }
+        return $null
+    }
+
+    # The versions name the releases whose checker may recognise a reused PID.
+    function Assert-DaemonStopped([string]$ConfigHome, [string]$InstallDir, [string[]]$Versions) {
+        $serverDir = Join-Path $ConfigHome 'server'
+        $logHint = "Keep the file and check the logs in '$(Get-LogDirectory $ConfigHome)'."
+        $suspect = $null
+        $stateWithoutPid = $false
         # Startup takes the PID lock before publishing state, so read the lock last.
         foreach ($name in 'daemon-state.json', 'daemon.pid') {
             $path = Join-Path $serverDir $name
             try {
                 $text = Read-TextIfPresent $path
                 if ($null -eq $text) { continue }
-                $record = ConvertFrom-Json -InputObject $text
+                # The original error can quote the file, which holds credentials.
+                try { $record = ConvertFrom-Json -InputObject $text }
+                catch { throw 'The file is not valid JSON.' }
+                if ($record -isnot [Management.Automation.PSCustomObject]) { throw 'The file is not a JSON object.' }
                 if ($name -eq 'daemon.pid') {
                     if ($record.pid -isnot [int] -or $record.pid -le 0 -or
                         $record.token -isnot [string] -or [string]::IsNullOrWhiteSpace($record.token) -or
@@ -83,17 +141,99 @@
                          $record.authToken -isnot [string] -or -not $record.authToken)) {
                         throw 'Incomplete running daemon state.'
                     }
-                    # Final state is written before the lock is released, so the lock check covers it.
-                    if ($record.status -cin @('stopped', 'crashed')) { continue }
+                    # Only a final state in the older format may omit the PID.
+                    if ($record.status -cin @('stopped', 'crashed') -and $null -eq $record.PSObject.Properties['pid']) {
+                        $stateWithoutPid = $true
+                        continue
+                    }
                     if ($record.pid -isnot [int] -or $record.pid -le 0) { throw 'Invalid daemon PID.' }
                 }
+                $marker = $record.PSObject.Properties['startToken']
+                if ($null -ne $marker -and
+                    ($marker.Value -isnot [string] -or [string]::IsNullOrWhiteSpace($marker.Value))) {
+                    throw 'Invalid process creation marker.'
+                }
                 $running = Test-ProcessPresent $record.pid
+                if (-not $running -and $stateWithoutPid) {
+                    throw 'daemon-state.json does not name the service that wrote it.'
+                }
             } catch {
-                throw "Cannot verify daemon status at '$path'. $($_.Exception.Message)"
+                throw "Cannot verify daemon status at '$path'. $($_.Exception.Message) $logHint"
             }
             if ($running) {
-                throw "Daemon PID $($record.pid) is still present (record: '$path'). Make sure it is idle, run 'ohbaby serve stop', then retry."
+                $suspect = "Daemon PID $($record.pid) is still present or cannot be verified (record: '$path'). Save your work, quit the ohbaby app or press Ctrl+C in the terminal running ohbaby serve, then retry."
+                # Without a creation marker, a reused PID looks the same as the old service.
+                if ($null -eq $marker) { throw $suspect }
             }
+        }
+        if ($suspect -and (Get-DaemonVerdict $ConfigHome $InstallDir $Versions) -cnotin @('clear', 'notice', 'risk')) {
+            throw $suspect
+        }
+    }
+
+    function Get-LogDirectory([string]$ConfigHome) {
+        if ($env:OHBABY_LOG_DIR) { return $env:OHBABY_LOG_DIR }
+        return (Join-Path $ConfigHome 'logs')
+    }
+
+    # Covers releases without a checker. install.sh holds the same program.
+    # Windows PowerShell drops double quotes from native arguments, so it has none.
+    $cleanupReader = @'
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const read = (name) => {
+  try {
+    return JSON.parse(readFileSync(join(process.env.OHBABY_HOME, 'server', name), 'utf8'));
+  } catch (error) {
+    if (error.code !== 'ENOENT') process.exit(1);
+  }
+};
+const text = (value) => typeof value === 'string' && value.trim().length > 0;
+const state = read('daemon-state.json');
+const lock = read('daemon.pid');
+const found = [read('daemon-shutdown.json')];
+for (const token of [state?.pidToken, lock?.token].filter(text)) {
+  // The older format names the file after its instance.
+  const report = read('daemon-state.json.shutdown-' + encodeURIComponent(token) + '.json');
+  if (report && report.pidToken !== token) process.exit(1);
+  found.push(report);
+}
+const reports = found.filter((report) => report !== undefined);
+const valid = (report) => Number.isSafeInteger(report?.pid) && report.pid > 0 && text(report.pidToken) &&
+  Number.isFinite(report.recordedAt) &&
+  ['confirmed', 'unconfirmed'].includes(report.cleanup?.status) &&
+  Array.isArray(report.cleanup.errors) && report.cleanup.errors.every((error) => typeof error === 'string');
+const named = (state?.pid ?? state?.pidToken) !== undefined;
+if (!reports.every(valid) || (named && !text(state.pidToken))) process.exit(1);
+// One instance cannot have two PIDs or two creation markers.
+const runs = [...reports, state, lock && { ...lock, pidToken: lock.token }].filter((run) => run?.pidToken);
+if (runs.some((one) => runs.some((other) => one.pidToken === other.pidToken && (one.pid !== other.pid ||
+  (one.startToken && other.startToken && one.startToken !== other.startToken))))) process.exit(1);
+const confirmed = (report) => report?.cleanup.status === 'confirmed';
+const clean = state
+  ? (!lock || lock.token === state.pidToken) &&
+    confirmed(reports.find((report) => report.pidToken === state.pidToken))
+  : !lock && reports.every(confirmed);
+console.log(clean ? 'clear' : 'notice');
+'@
+
+    # Runs right before switching, once the private Node can read the report. An
+    # unclean exit is only worth a reminder here. Damaged or changed records stop.
+    function Assert-DaemonRecords([string]$ConfigHome, [string]$InstallDir, [string[]]$Versions, [string]$Node, [string]$Before) {
+        $serverDir = Join-Path $ConfigHome 'server'
+        $verdict = 'clear'
+        if ($Before) {
+            $verdict = Get-DaemonVerdict $ConfigHome $InstallDir $Versions
+            if ($null -eq $verdict) { $verdict = Invoke-DaemonReader $Node $ConfigHome @('-e', $cleanupReader) }
+            if ($verdict -ceq 'blocked') {
+                throw "Cannot verify the last ohbaby service from daemon-state.json, daemon.pid and daemon-shutdown.json in '$serverDir'. The new version was not activated. Keep these files, check the logs in '$(Get-LogDirectory $ConfigHome)', then retry."
+            }
+        }
+        if ((Get-DaemonSnapshot $ConfigHome) -cne $Before) {
+            throw "The service records in '$serverDir' changed during the installation. The new version was not activated. Quit ohbaby, then retry."
+        }
+        if ($verdict -cne 'clear') {
+            Write-Warning 'The last ohbaby service did not confirm its cleanup. Tasks may still be running, and this installation does not stop them.'
         }
     }
 
@@ -469,13 +609,13 @@ public static extern System.IntPtr SendMessageTimeout(System.IntPtr hwnd, uint m
         }
     }
 
-    function Remove-OldNpmInstall([string]$Prefix, [string]$ConfigHome, [string]$Node, [string]$Npm) {
+    function Remove-OldNpmInstall([string]$Prefix, [string]$ConfigHome, [string]$InstallDir, [string[]]$Versions, [string]$Node, [string]$Npm) {
         if (-not $Prefix) { return }
         $answer = if ($env:OHBABY_NON_INTERACTIVE -ne '1' -and [Environment]::UserInteractive) {
             Read-Host "Uninstall the npm copy at '$Prefix'? [y/N]"
         }
         if ($answer -in @('y', 'yes')) {
-            Assert-DaemonStopped $ConfigHome
+            Assert-DaemonStopped $ConfigHome $InstallDir $Versions
             $shim = Join-Path $Prefix 'npm.cmd'
             if (-not [IO.File]::Exists($shim)) {
                 $shim = (Get-Command npm.cmd -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Path
@@ -564,7 +704,8 @@ public static extern System.IntPtr SendMessageTimeout(System.IntPtr hwnd, uint m
             throw 'OHBABY_INSTALL_VERSION must be an exact version or latest.'
         }
 
-        Assert-DaemonStopped $configHome
+        $daemonRecords = Get-DaemonSnapshot $configHome
+        Assert-DaemonStopped $configHome $installDir @(Read-VersionPointer (Join-Path $installDir 'current'))
         $npmPrefix = Find-NpmOhbabyPrefix
         $lock = "$installDir.lock"
         Enter-InstallLock $lock
@@ -585,7 +726,8 @@ public static extern System.IntPtr SendMessageTimeout(System.IntPtr hwnd, uint m
             Install-Launcher $binDir
             if ($version -cne $previous) {
                 $stage = 'switch the current version'
-                Assert-DaemonStopped $configHome
+                Assert-DaemonStopped $configHome $installDir @($version, $previous)
+                Assert-DaemonRecords $configHome $installDir @($version, $previous) $node $daemonRecords
                 Write-AtomicText $current "$version$newline"
                 $switched = $true
             }
@@ -604,7 +746,7 @@ public static extern System.IntPtr SendMessageTimeout(System.IntPtr hwnd, uint m
                 Clear-OldReleases $releases $runtime $version $previous
             }
             $stage = 'handle the existing npm installation'
-            Remove-OldNpmInstall $npmPrefix $configHome $node $npm
+            Remove-OldNpmInstall $npmPrefix $configHome $installDir @($version, $previous) $node $npm
 
             if (-not $previous) { $headline = "Installed ohbaby $version." }
             elseif ($previous -cne $version) { $headline = "Updated ohbaby from $previous to $version." }

@@ -1,5 +1,7 @@
 # 测试与验收标准
 
+[实施结果与复测记录](05-implementation-acceptance.md)列出实际通过项、未覆盖场景和已知限制。下文保留定稿时的基线和验收条件。
+
 ## 基线与复跑
 
 先在隔离环境复现 [01](01-problem-analysis-and-current-state.md)，再对照 [02](02-optimization-plan-and-change-scope.md) 验收。仓库内沿用 Vitest 和 Electron 的现有分类。以下命令在仓库根目录执行。

@@ -11,6 +11,7 @@ const { setTimeout: delay } = require("node:timers/promises");
 const { startRuntime } = require("../src/runtime.cjs");
 const { createWindow } = require("../src/window.cjs");
 const { browserSession } = require("../src/browser.cjs");
+const { leave } = require("./leave.cjs");
 
 const temp = mkdtempSync(join(tmpdir(), "ohbaby-desktop-smoke-"));
 app.setPath("userData", temp);
@@ -43,6 +44,7 @@ async function test() {
   const service = await startRuntime({ app });
   const root = new URL(service.url);
   const win = createWindow(service, browserSession(root));
+  win.once("ready-to-show", () => win.show());
   const wc = win.webContents;
   const evaluate = (script) => wc.executeJavaScript(script);
   const click = async (label) => {
@@ -144,7 +146,8 @@ async function test() {
         "(() => { const e=document.querySelector('.ohb-browser-snapshot'); return e && {image:e.style.backgroundImage.slice(0,27), size:e.style.backgroundSize, width:e.clientWidth}; })()",
       );
       assert.equal(still?.image, 'url("data:image/jpeg;base64', name);
-      assert.equal(parseFloat(still.size), still.width, name);
+      // clientWidth is rounded to whole CSS pixels at fractional display scales.
+      assert.equal(Math.round(parseFloat(still.size)), still.width, name);
       await evaluate(
         "document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))",
       );
@@ -197,10 +200,7 @@ async function test() {
         views().length === 1 && views()[0].webContents.getTitle() === "First",
       "open view at shutdown",
     );
-    assert.ok(
-      await service.stop(),
-      "idle service should stop with the UI attached",
-    );
+    await leave(service);
     console.log(
       "PASS: real Web UI, two native tabs, navigation, layout, retention, isolation, teardown.",
     );
@@ -221,7 +221,7 @@ async function test() {
   } finally {
     win.destroy();
     await delay(200);
-    assert.ok(await service.stop(), "dedicated test runtime should stop");
+    await leave(service);
   }
 }
 test()

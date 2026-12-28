@@ -5,8 +5,10 @@ import {
   Ssh,
   collectCleanup,
   createShutdownOptions,
+  matchRecordedProcess,
   withinShutdown,
   type CleanupResult,
+  serverPreviousCleanupUnconfirmed,
   serverPreviousRunUnclean,
   serverStateFilesCleanupFailed,
   serverStopFailed,
@@ -15,6 +17,11 @@ import {
 } from "ohbaby-agent";
 import { emitDiagnosticSafely } from "../../observability/emit.js";
 import { FilePidFile } from "./pid-file.js";
+import {
+  identityConflict,
+  previousRunFinished,
+  type MatchProcess,
+} from "./startup-records.js";
 import { JsonDaemonStateFile } from "./state-file.js";
 import type {
   DaemonPidFile,
@@ -60,6 +67,9 @@ export interface SupervisorOptions {
   readonly exit?: (code: number) => void;
   readonly logger?: Logger;
   readonly disposeDiagnostics?: () => Promise<void>;
+  /** The last shutdown reported that it could not confirm its own cleanup. */
+  readonly onPreviousCleanupUnconfirmed?: () => void;
+  readonly matchProcess?: MatchProcess;
   readonly now?: () => number;
 }
 
@@ -71,6 +81,7 @@ export class Supervisor {
   private readonly exit: (code: number) => void;
   private readonly logger: Logger;
   private readonly now: () => number;
+  private readonly matchProcess: MatchProcess;
   private pidLock: DaemonPidLock | undefined;
   private runtime: DaemonRuntimeHandle | undefined;
   private startedAt: number | undefined;
@@ -86,11 +97,16 @@ export class Supervisor {
   };
 
   constructor(private readonly options: SupervisorOptions) {
+    this.matchProcess = options.matchProcess ?? matchRecordedProcess;
     this.pidFile =
       options.pidFile ??
       new FilePidFile(
         options.pidFilePath ?? resolve(DEFAULT_STATE_DIR, "daemon.pid"),
-        options.now,
+        {
+          matchProcess: this.matchProcess,
+          now: options.now,
+          statePath: options.stateFilePath,
+        },
       );
     this.stateFile =
       options.stateFile ??
@@ -122,8 +138,17 @@ export class Supervisor {
     this.stopPromise = undefined;
     this.exiting = false;
     this.pidLock = await this.pidFile.acquire();
+    let previous: DaemonState | undefined;
     try {
-      await this.recordPreviousRun();
+      previous = await this.readPreviousRun();
+    } catch (error) {
+      // The records still belong to the previous run. Give back only our lock,
+      // without writing "crashed" over the evidence.
+      await this.releasePidLock().catch(() => undefined);
+      throw error;
+    }
+    try {
+      await this.recordPreviousRun(previous);
       try {
         await this.stateFile.removeStaleFiles?.();
       } catch (error) {
@@ -322,23 +347,44 @@ export class Supervisor {
     if (errors.length) throw new Error(errors.join("; "));
   }
 
-  private async recordPreviousRun(): Promise<void> {
-    try {
-      const state = await this.stateFile.read?.();
-      if (
-        (state?.status === "running" || state?.status === "stopping") &&
-        state.pid !== undefined
-      ) {
-        emitDiagnosticSafely(this.logger, serverPreviousRunUnclean, {
-          previousPid: state.pid,
-          previousStatus: state.status,
-          previousStartedAt: state.startedAt,
-          previousUpdatedAt: state.updatedAt,
-        });
-      }
-    } catch {
-      // Previous-run diagnostics must not block startup.
+  /** Holding the lock does not prove that a service which lost it has exited. */
+  private async readPreviousRun(): Promise<DaemonState | undefined> {
+    const state = await this.stateFile.readForStartup?.();
+    if (state?.pid !== undefined) {
+      const previous = await this.matchProcess({
+        pid: state.pid,
+        startToken: state.startToken,
+      });
+      if (!previousRunFinished(state, previous))
+        throw identityConflict(state.pid);
     }
+    return state;
+  }
+
+  /** Runs before the sweep, which removes reports in the older format. */
+  private async recordPreviousRun(
+    state: DaemonState | undefined,
+  ): Promise<void> {
+    if (state?.pid === undefined) return;
+    if (state.status === "running" || state.status === "stopping") {
+      emitDiagnosticSafely(this.logger, serverPreviousRunUnclean, {
+        previousPid: state.pid,
+        previousStatus: state.status,
+        previousStartedAt: state.startedAt,
+        previousUpdatedAt: state.updatedAt,
+      });
+    }
+    if (!state.pidToken) return;
+    const cleanup = await this.stateFile.readCleanup?.({
+      pid: state.pid,
+      token: state.pidToken,
+    });
+    if (cleanup?.status !== "unconfirmed") return;
+    emitDiagnosticSafely(this.logger, serverPreviousCleanupUnconfirmed, {
+      previousPid: state.pid,
+      errorCount: cleanup.errors.length,
+    });
+    this.options.onPreviousCleanupUnconfirmed?.();
   }
 
   private scheduleIdleStop(): void {
@@ -374,6 +420,9 @@ export class Supervisor {
       ...(this.pidLock?.record?.token === undefined
         ? {}
         : { pidToken: this.pidLock.record.token }),
+      ...(this.pidLock?.record?.startToken === undefined
+        ? {}
+        : { startToken: this.pidLock.record.startToken }),
       startedAt: this.startedAt,
       updatedAt: this.now(),
       error,

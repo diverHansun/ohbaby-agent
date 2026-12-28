@@ -25,6 +25,10 @@ export type {
   PersistentUiBackendClient,
   PersistentUiBackendOptions,
 } from "./adapters/ui-persistent.js";
+export type {
+  ExitItem,
+  ReadExitItems,
+} from "./adapters/ui-inprocess/exit-items.js";
 export { buildCoreAPIImpl } from "./host/core-api-factory.js";
 export {
   createStructuredUiCommandRecorder,
@@ -229,7 +233,10 @@ export {
   DatabaseShutdownError,
 } from "./services/database/index.js";
 
-export { installSystemProxy } from "./utils/network-proxy/index.js";
+export {
+  installSystemProxy,
+  prepareSystemProxy,
+} from "./utils/network-proxy/index.js";
 
 export type {
   InstanceSettingsReader,

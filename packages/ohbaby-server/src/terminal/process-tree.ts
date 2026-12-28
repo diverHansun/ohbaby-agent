@@ -1,6 +1,7 @@
 import { execFile, execFileSync } from "node:child_process";
 import { basename } from "node:path";
 import { promisify } from "node:util";
+import { LINUX_PS_REQUIRED } from "./errors.js";
 import { readMacosSessions } from "./macos-session.js";
 
 export interface TerminalProcess {
@@ -57,12 +58,24 @@ export async function readProcessTable(): Promise<TerminalProcess[]> {
   const selectedColumns = linux
     ? columns.replace("comm=", "sid=,comm=")
     : columns;
-  const { stdout } = await exec(
-    "/bin/ps",
-    ["-A", "-o", selectedColumns],
-    psOptions,
-  );
-  const rows = parseProcessTable(stdout, linux);
+  let rows: TerminalProcess[];
+  try {
+    const { stdout } = await exec(
+      "/bin/ps",
+      ["-A", "-o", selectedColumns],
+      psOptions,
+    );
+    rows = parseProcessTable(stdout, linux);
+  } catch (error) {
+    if (
+      linux &&
+      ["ENOENT", "EACCES", 1].includes(
+        (error as { code: string | number }).code,
+      )
+    )
+      throw new Error(LINUX_PS_REQUIRED, { cause: error });
+    throw error;
+  }
   if (linux) return rows;
   const sessions = await readMacosSessions(rows.map(({ pid }) => pid));
   return rows

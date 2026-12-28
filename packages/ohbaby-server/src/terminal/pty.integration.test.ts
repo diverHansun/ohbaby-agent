@@ -135,6 +135,56 @@ it("cleans a paused shell and shares simultaneous termination", async () => {
   await first;
   await expect.poll(() => alive(pid), { timeout: 5_000 }).toBe(false);
 });
+// Real ConPTY and Job evidence exists only on Windows.
+const itWindows = it.runIf(windows);
+// Base64 keeps the script clear of PowerShell quoting and of the echoed input.
+function nodeCommand(script: string): string {
+  const encoded = Buffer.from(script).toString("base64");
+  return `& '${process.execPath}' -e ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}')))\r`;
+}
+itWindows(
+  "ends two attached generations before confirming a Windows close",
+  async () => {
+    const { pty, pid, waitFor } = await open();
+    pty.write(
+      nodeCommand(
+        "const c=require('child_process').spawn(process.execPath,['-e','setTimeout(()=>{},20000)'],{stdio:'inherit'});console.log('TREE:'+process.pid+':'+c.pid+':END')",
+      ),
+    );
+    const tree = /TREE:(\d+):(\d+):END/;
+    const [, child, grandchild] = matchOutput(await waitFor(tree), tree);
+    await pty.terminate();
+    expect([pid, Number(child), Number(grandchild)].map(alive)).toEqual([
+      false,
+      false,
+      false,
+    ]);
+  },
+  15_000,
+);
+// Store builds of PowerShell start children outside the Job, so run this with an
+// ordinary PowerShell install.
+itWindows(
+  "does not confirm a Windows close while a detached child is still running",
+  async () => {
+    const { pty, waitFor } = await open();
+    pty.write(
+      nodeCommand(
+        "const c=require('child_process').spawn(process.execPath,['-e','setTimeout(()=>{},20000)'],{detached:true,stdio:'ignore'});c.unref();console.log('DETACHED:'+c.pid+':END')",
+      ),
+    );
+    const marker = /DETACHED:(\d+):END/;
+    const child = Number(matchOutput(await waitFor(marker), marker)[1]);
+    try {
+      await expect(pty.terminate()).rejects.toThrow("unconfirmed");
+      expect(alive(child)).toBe(true);
+    } finally {
+      if (alive(child)) process.kill(child);
+    }
+    await pty.terminate();
+  },
+  15_000,
+);
 itPosix(
   "kills an ignoring child after the shell exits first, and frees its listening port",
   async () => {

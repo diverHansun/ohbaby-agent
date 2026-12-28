@@ -73,6 +73,8 @@ npm install -g ohbaby-cli
 
 Once installed, the CLI is available as `ohbaby`. Use `ohbaby update` to upgrade and `ohbaby uninstall` to remove it.
 
+In development builds, `ohbaby update` updates the CLI, TUI and web UI. Update the desktop app from within the app. If the previous service exited without confirming cleanup, check for leftover tasks before accepting the warning during a manual update. If cleanup fails during this update, installation stops. The app keeps the download. Retrying and accepting the warning updates only the app. Run `ohbaby serve` again to resume web access after a CLI upgrade.
+
 ## Quick start
 
 Start `ohbaby` in your project directory:
@@ -123,6 +125,8 @@ ohbaby serve
 ```
 
 From v0.1.26, the first command starts or reuses the daemon, stays in the foreground and opens the browser once. Use `--no-open` to skip the browser. Repeating the command prints the address and exits. Closing the browser leaves the service running. Ctrl+C closes access for web and remote TUI clients while keeping the desktop app and active tasks running. Use `ohbaby serve stop` to stop the entire service.
+
+On Windows and Linux, close the main window to quit. On macOS, closing the window or pressing ⌘W hides it. Press ⌘Q to quit. If a foreground `ohbaby serve` is connected, quitting the app leaves work running, but you lose terminal tabs in unsent drafts. Otherwise, the app asks before interrupting work or closing terminals.
 
 ```bash
 ohbaby serve status  # check daemon status and URL

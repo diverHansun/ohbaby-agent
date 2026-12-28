@@ -73,6 +73,8 @@ npm install -g ohbaby-cli
 
 装好后直接用 `ohbaby` 命令启动，后续可用 `ohbaby update` 更新、`ohbaby uninstall` 卸载。
 
+开发版中，`ohbaby update` 更新 CLI、TUI 和 Web，桌面版请在 App 内更新。若上次服务已退出但未能确认清理结果，请先检查遗留任务。手动升级时可以确认风险后继续。如果本次停服清理异常，安装会中止。App 会保留下载，重试并确认风险后只更新 App。CLI 升级后如需继续使用 Web，请重新运行 `ohbaby serve`。
+
 ## 快速开始
 
 在项目目录下运行：
@@ -123,6 +125,8 @@ ohbaby serve
 ```
 
 从 v0.1.26 起，第一个命令启动或复用后台，保持前台运行，默认打开一次浏览器。用 `--no-open` 可以跳过这一步。重复执行只显示服务地址。关闭浏览器不会停止服务。按 Ctrl+C 会关闭 Web 和远程 TUI 的接入，已打开的 App 和正在运行的任务继续工作。要停止整个后台，请用 `ohbaby serve stop`。
+
+在 Windows 和 Linux 上，关闭主窗口会请求退出。macOS 上，关窗或按 ⌘W 会隐藏窗口，按 ⌘Q 才退出。如果前台 `ohbaby serve` 仍在运行，退出 App 会保留后台工作，未发送草稿中的终端标签会丢失。否则，App 会在中断工作或关闭终端前请你确认。
 
 ```bash
 ohbaby serve status  # 查看 daemon 状态和地址

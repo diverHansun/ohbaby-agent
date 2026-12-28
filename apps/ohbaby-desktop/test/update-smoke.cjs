@@ -12,6 +12,7 @@ const { desktopUpdates } = require("../src/update-window.cjs");
 const { createWindow } = require("../src/window.cjs");
 const { startRuntime } = require("../src/runtime.cjs");
 const { browserSession } = require("../src/browser.cjs");
+const { leave } = require("./leave.cjs");
 
 const temp = mkdtempSync(join(tmpdir(), "ohbaby-update-"));
 app.setPath("userData", temp);
@@ -89,8 +90,9 @@ async function run() {
       if (!token) return { status: "confirm", confirmation: "instance-1" };
       assert.equal(token, "instance-1");
       actions.push("stop");
-      return { status: "stopped" };
+      return { status: "stopped", exited: true };
     },
+    inspect: async () => ({ kind: "clear", fingerprint: "a" }),
     afterStop: () => win.destroy(),
     sync: async () => {
       actions.push("sync");
@@ -98,6 +100,7 @@ async function run() {
     },
   });
   const win = createWindow(service, browserSession(new URL(service.url)), ui);
+  win.once("ready-to-show", () => win.show());
   const wc = win.webContents;
   try {
     await win.loadURL(service.url);
@@ -257,7 +260,7 @@ async function run() {
   } finally {
     if (!win.isDestroyed()) win.destroy();
     ui.panel?.destroy();
-    await service.stop();
+    await leave(service);
   }
 }
 run().then(

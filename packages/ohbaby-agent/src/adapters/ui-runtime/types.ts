@@ -25,6 +25,7 @@ import type { TodoService, TodoWorkScopeRegistry } from "../../tools/todo.js";
 import type { RunLedger } from "../../runtime/run-ledger/index.js";
 import type { RunManager } from "../../runtime/run-manager/index.js";
 import type { StreamBridge } from "../../runtime/stream-bridge/index.js";
+import type { RuntimeExitWork } from "../ui-inprocess/exit-items.js";
 
 export type PublishUiEvent = (event: UiEvent) => void;
 
@@ -121,6 +122,7 @@ export interface UiRuntimeComposition {
   preflightShellSessions?(sessionIds: readonly string[]): Promise<void>;
   stopShellSessions?(sessionIds: readonly string[]): Promise<void>;
   getActivityReasons(): readonly string[];
+  getExitWork(): RuntimeExitWork;
   closeAdmission?(): void;
   dispose(options?: ShutdownOptions): Promise<CleanupTaskResult>;
 }

@@ -44,7 +44,10 @@ describe("InProcessRuntimeController", () => {
       updateStatus: (): Promise<void> => Promise.resolve(),
     });
 
-    await expect(controller.getRuntime()).resolves.toBe(createdRuntime);
+    expect(controller.getExitWork()).toBeUndefined();
+    const starting = controller.getRuntime();
+    expect(controller.getExitWork()?.strayCleanup).toBe(true);
+    await expect(starting).resolves.toBe(createdRuntime);
     await expect(controller.getRuntime()).resolves.toBe(createdRuntime);
 
     expect(createCount).toBe(1);

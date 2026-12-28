@@ -393,6 +393,10 @@ import {
 } from "../config/tools/search/index.js";
 import { InProcessEventRouter } from "./ui-inprocess/event-router.js";
 import {
+  prepareExitItems,
+  type ReadExitItems,
+} from "./ui-inprocess/exit-items.js";
+import {
   InProcessRuntimeController,
   RuntimeSwitchPendingError,
   type RunStreamProjection,
@@ -628,6 +632,8 @@ export interface InProcessUiBackendClient
   ): { runId: string; goalId: string } | undefined;
   getLocalActiveRunId(sessionId: string): Promise<string | undefined>;
   getActivityReasons(): readonly string[];
+  /** Resolves to a synchronous reader of the work that stopping affects. */
+  prepareExitItems(): Promise<ReadExitItems>;
   closeAdmission(): void;
   dispose(options?: ShutdownOptions): Promise<CleanupResult>;
 }
@@ -1920,6 +1926,7 @@ export function createInProcessUiBackendClient(
   const backgroundRunning = new Set<string>();
   const backgroundRerun = new Set<string>();
   const backgroundDeferring = new Set<string>();
+  const subagentWaking = new Set<string>();
   let unsubscribeBackgroundStore: (() => void) | undefined;
   const wakeFromBackground = currentRunInputStore
     ? createBackgroundTaskWakeup({
@@ -2044,7 +2051,14 @@ export function createInProcessUiBackendClient(
     executions: subagentExecutionStore,
     isIdle: isMainSessionIdle,
     now: () => now().getTime(),
-    wake: wakeFromSubagent,
+    async wake(sessionId, snapshot): Promise<boolean> {
+      subagentWaking.add(sessionId);
+      try {
+        return await wakeFromSubagent(sessionId, snapshot);
+      } finally {
+        subagentWaking.delete(sessionId);
+      }
+    },
     checkWakeup: subagentDelivery
       ? (record): ReturnType<typeof subagentDelivery.checkWakeup> =>
           subagentDelivery.checkWakeup(record)
@@ -7161,6 +7175,25 @@ export function createInProcessUiBackendClient(
     },
     assertSessionRoutable,
     getLocalActiveRunId,
+    prepareExitItems: () =>
+      prepareExitItems({
+        activeRunId: (sessionId) =>
+          activePromptsBySession.get(sessionId)?.runId,
+        approvals: () => permission.listPending(),
+        claimedPrompts: () => promptScheduler.claimedPrompts(),
+        gate: sessionExecution,
+        goals: sharedGoalService,
+        wakingSessions: () => [
+          ...backgroundQueued,
+          ...backgroundRunning,
+          ...backgroundDeferring,
+          ...subagentWaking,
+        ],
+        listQueued: () => promptSubmissionStore.listQueued(promptScopeKey),
+        listRunInputs: async (runId) =>
+          (await currentRunInputStore?.listByRun(runId)) ?? [],
+        runtimeWork: () => runtimeController.getExitWork(),
+      }),
     getActivityReasons(): readonly string[] {
       return [
         ...runtimeController.getActivityReasons(),

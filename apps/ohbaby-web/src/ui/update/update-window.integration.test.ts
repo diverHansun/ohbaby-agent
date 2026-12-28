@@ -32,6 +32,12 @@ type PanelState = Partial<DesktopUpdateState> & {
   background?: boolean;
   detail?: string;
   errorCode?: string;
+  confirmUpdate?: boolean;
+  detached?: boolean;
+  cliUpdated?: boolean;
+  showLogs?: boolean;
+  logs?: string;
+  file?: string;
 };
 async function open(first: PanelState = {}): Promise<{
   readonly perform: Mock<(action: string) => Promise<void>>;
@@ -158,6 +164,61 @@ describe("update window", () => {
     await flush();
     buttons()[1].click();
     expect(perform).toHaveBeenLastCalledWith("confirm");
+  });
+
+  it("asks before updating over an unconfirmed cleanup, with Cancel as the default", async () => {
+    const { perform, push } = await open();
+    for (const locale of Object.keys(dictionaries) as Locale[]) {
+      const messages = dictionaries[locale];
+      push({ locale, status: "installing", notice: "checkTasks" });
+      push({
+        locale,
+        status: "ready",
+        version: "0.1.27",
+        detached: true,
+        confirmUpdate: true,
+        notice: "cleanupUnconfirmed",
+        showLogs: true,
+        logs: "/logs/serve",
+      });
+      expect(text("title")).toBe(messages["desktop.waiting"]);
+      expect(text("body")).toContain(messages["desktop.cleanupUnconfirmed"]);
+      expect(text("body")).toContain("/logs/serve");
+      expect(text("body")).toContain(messages["desktop.appOnly"]);
+      expect(labels()).toEqual([
+        messages["common.cancel"],
+        messages["desktop.recheck"],
+      ]);
+      expect(document.activeElement).toBe(buttons()[0]);
+    }
+    buttons()[1].click();
+    expect(perform.mock.calls).toEqual([["confirm"]]);
+  });
+
+  it("offers only Quit and Try again when the records block the update", async () => {
+    const { push } = await open({
+      status: "ready",
+      version: "0.1.27",
+      detached: true,
+      notice: "startupRecord",
+      hint: "startupRecordHelp",
+      file: "daemon-state.json",
+      showLogs: true,
+      logs: "/logs/serve",
+    });
+    expect(text("body")).toContain("File: daemon-state.json");
+    expect(text("body")).toContain("Log location: /logs/serve");
+    expect(labels()).toEqual(["Quit", "Try again"]);
+    push({
+      status: "ready",
+      version: "0.1.27",
+      detached: true,
+      notice: "recordsChanged",
+      cliUpdated: true,
+    });
+    expect(text("title")).toBe("Update on hold");
+    expect(text("body")).toContain("terminal version was updated");
+    expect(labels()).toEqual(["Quit", "Try again"]);
   });
 
   it("names the installing step and cannot be interrupted", async () => {

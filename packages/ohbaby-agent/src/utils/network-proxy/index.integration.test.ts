@@ -6,7 +6,8 @@ import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getGlobalDispatcher } from "undici";
 import axios from "axios";
-import { installSystemProxy } from "./index.js";
+import * as system from "./system.js";
+import { installSystemProxy, prepareSystemProxy } from "./index.js";
 import type { SystemProxySettings } from "./system.js";
 
 const cleanups: (() => Promise<unknown>)[] = [];
@@ -80,6 +81,48 @@ function nodeGet(url: string): Promise<string> {
       .on("error", reject);
   });
 }
+describe("daemon proxy discovery", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  it("skips the OS query when the environment supplies a proxy", () => {
+    vi.stubEnv("HTTP_PROXY", "http://localhost:8888");
+    const read = vi.spyOn(system, "readSystemProxy");
+    expect(prepareSystemProxy(new AbortController().signal)).toBe(
+      installSystemProxy,
+    );
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("waits for installation to route traffic and consumes the early result only once", async () => {
+    vi.useFakeTimers();
+    for (const key of ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"]) {
+      vi.stubEnv(key, undefined);
+      vi.stubEnv(key.toLowerCase(), undefined);
+    }
+    const original = getGlobalDispatcher();
+    const query = new AbortController();
+    const read = vi
+      .spyOn(system, "readSystemProxy")
+      .mockRejectedValueOnce(new system.SystemProxyReadError("unavailable"))
+      .mockResolvedValue({ source: "system" });
+    const install = prepareSystemProxy(query.signal);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(read).toHaveBeenCalledWith({ signal: query.signal });
+    expect(getGlobalDispatcher()).toBe(original);
+    const handle = await install({ pollIntervalMs: 20 });
+    cleanups.push(() => handle.dispose());
+    expect(read).toHaveBeenCalledTimes(1);
+    query.abort();
+    await vi.advanceTimersByTimeAsync(25);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenLastCalledWith();
+  });
+});
+
 describe("owned global network transport", () => {
   it("applies loopback bypass before Axios rewrites an environment proxy target", async () => {
     const port = await listen(http.createServer((_req, res) => res.end("OK")));

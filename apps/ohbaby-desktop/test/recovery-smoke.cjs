@@ -36,7 +36,10 @@ async function run() {
     writeFileSync(process.env.OHBABY_HOME, "not a directory");
   }
   let seen;
-  dialog.showMessageBox = async (options) => {
+  dialog.showMessageBox = async (owner, options) => {
+    // The startup window carries the prompt.
+    assert.match(owner.webContents.getURL(), /^data:text\/html/);
+    assert.ok(owner.isVisible());
     seen = options.buttons;
     return { response: 0 };
   };
@@ -50,11 +53,11 @@ async function run() {
   require("../src/main.cjs");
   for (let i = 0; i < 200; i++) {
     await delay(100);
-    const windows = BrowserWindow.getAllWindows();
-    if (!windows[0]?.isVisible()) continue;
-    assert.equal(windows.length, 1);
-    const wc = windows[0].webContents;
-    assert.match(wc.getURL(), /\/update-window\.html$/);
+    // The startup window comes first and leaves once the update window shows.
+    const [win, ...others] = BrowserWindow.getAllWindows();
+    if (others.length || !win?.isVisible()) continue;
+    const wc = win.webContents;
+    if (!/\/update-window\.html$/.test(wc.getURL())) continue;
     const text = await wc.executeJavaScript("document.body.innerText");
     if (!text.includes("No newer version")) continue;
     assert.match(text, /Try again/);

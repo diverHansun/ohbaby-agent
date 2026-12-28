@@ -154,6 +154,17 @@ export const serverPreviousRunUnclean = defineDiagnosticEvent({
   level: "warn",
 });
 
+/** Counts only: raw cleanup errors can name commands and paths. */
+export const serverPreviousCleanupUnconfirmed = defineDiagnosticEvent({
+  component: "server",
+  event: "server.previous_cleanup.unconfirmed",
+  fields: {
+    previousPid: diagnosticField.integer(),
+    errorCount: diagnosticField.integer(),
+  },
+  level: "warn",
+});
+
 export const serverStateFilesCleanupFailed = defineDiagnosticEvent({
   component: "server",
   event: "server.state_files.cleanup.failed",

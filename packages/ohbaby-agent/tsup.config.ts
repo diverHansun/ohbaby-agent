@@ -2,7 +2,11 @@ import { defineConfig } from "tsup";
 
 export default defineConfig({
   define: { OHBABY_SHELL_GRAMMAR_ASSETS: JSON.stringify("./assets/") },
-  entry: ["src/index.ts"],
+  entry: {
+    index: "src/index.ts",
+    // Loaded alone by the desktop main process.
+    "process-identity": "src/shell/process-identity.ts",
+  },
   format: ["esm"],
   dts: false,
   splitting: false,

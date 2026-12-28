@@ -69,6 +69,29 @@ function snapshot(
   });
 }
 
+/** Overlap the Windows settings query with loading the server. Installation
+ * still waits for the daemon lock, and later polls always read fresh settings. */
+export function prepareSystemProxy(
+  signal: AbortSignal,
+): typeof installSystemProxy {
+  if (proxyEnvironment(readProxyEnvironment(process.env)).explicit)
+    return installSystemProxy;
+  let first: Promise<SystemProxySettings> | undefined = readSystemProxy({
+    signal,
+  });
+  // The server may never acquire the lock. Installation handles query errors.
+  void first.catch(() => undefined);
+  return (options) =>
+    installSystemProxy({
+      ...options,
+      readSystem() {
+        const result = first;
+        first = undefined;
+        return result ?? readSystemProxy();
+      },
+    });
+}
+
 /** Explicit CLI-owned installation; importing ohbaby-agent never changes globals. */
 export async function installSystemProxy(
   options: SystemProxyOptions = {},

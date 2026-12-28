@@ -9,10 +9,18 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
+import { readProcessStart } from "../../../../ohbaby-agent/src/shell/process-identity.js";
 import { NodeSqliteConnection } from "../../../../ohbaby-agent/src/services/database/connection.js";
 import { describe, expect, it, vi } from "vitest";
 import type { UiBackendClient } from "ohbaby-sdk";
 import type { PersistentUiBackendOptions } from "ohbaby-agent";
+
+/** Marks a fixture record as this test process, which stands in for a service. */
+async function ownStartToken(): Promise<string> {
+  const start = await readProcessStart(process.pid);
+  if (start.state !== "present") throw new Error("Process start unavailable");
+  return start.startToken;
+}
 
 const noopLogger = { emit: (): void => undefined };
 
@@ -589,6 +597,7 @@ describe("startDaemonServer", () => {
         packageVersion: "0.1.0",
         pid: process.pid,
         pidToken: "pid_token",
+        startToken: await ownStartToken(),
         port: 4096,
         scopeRoot,
         status: "running",
@@ -598,7 +607,7 @@ describe("startDaemonServer", () => {
     );
     await writeFile(
       join(tempDir, "daemon.pid"),
-      `${JSON.stringify({ pid: process.pid, startedAt: 1, token: "pid_token" })}\n`,
+      `${JSON.stringify({ pid: process.pid, startedAt: 1, startToken: await ownStartToken(), token: "pid_token" })}\n`,
       "utf8",
     );
 
@@ -652,6 +661,7 @@ describe("startDaemonServer", () => {
         packageVersion: "0.1.6",
         pid: process.pid,
         pidToken: "pid_token",
+        startToken: await ownStartToken(),
         port: 4096,
         status: "running",
         updatedAt: Date.now(),
@@ -660,7 +670,7 @@ describe("startDaemonServer", () => {
     );
     await writeFile(
       join(tempDir, "daemon.pid"),
-      `${JSON.stringify({ pid: process.pid, startedAt: 1, token: "pid_token" })}\n`,
+      `${JSON.stringify({ pid: process.pid, startedAt: 1, startToken: await ownStartToken(), token: "pid_token" })}\n`,
       "utf8",
     );
 
@@ -694,6 +704,7 @@ describe("startDaemonServer", () => {
         host: "127.0.0.1",
         pid: process.pid,
         pidToken: "pid_token",
+        startToken: await ownStartToken(),
         port: 4096,
         status: "running",
         updatedAt: Date.now(),
@@ -702,7 +713,7 @@ describe("startDaemonServer", () => {
     );
     await writeFile(
       join(tempDir, "daemon.pid"),
-      `${JSON.stringify({ pid: process.pid, startedAt: 1, token: "pid_token" })}\n`,
+      `${JSON.stringify({ pid: process.pid, startedAt: 1, startToken: await ownStartToken(), token: "pid_token" })}\n`,
       "utf8",
     );
 
@@ -730,9 +741,10 @@ describe("startDaemonServer", () => {
     await mkdir(scopeRoot);
     await writeFile(
       pidFilePath,
-      `${JSON.stringify({ pid: process.pid, startedAt: 1, token: "pid_token" })}\n`,
+      `${JSON.stringify({ pid: process.pid, startedAt: 1, startToken: await ownStartToken(), token: "pid_token" })}\n`,
       "utf8",
     );
+    const startToken = await ownStartToken();
     const publishState = setTimeout(() => {
       void writeFile(
         stateFilePath,
@@ -742,6 +754,7 @@ describe("startDaemonServer", () => {
           packageVersion: "0.1.7",
           pid: process.pid,
           pidToken: "pid_token",
+          startToken,
           port: 4096,
           status: "running",
           updatedAt: Date.now(),
@@ -874,6 +887,7 @@ describe("startDaemonServer", () => {
         packageVersion: "0.1.0",
         pid: process.pid,
         pidToken: "pid_token",
+        startToken: await ownStartToken(),
         port: 4096,
         scopeRoot,
         status: "running",
@@ -883,7 +897,7 @@ describe("startDaemonServer", () => {
     );
     await writeFile(
       join(tempDir, "daemon.pid"),
-      `${JSON.stringify({ pid: process.pid, startedAt: 1, token: "pid_token" })}\n`,
+      `${JSON.stringify({ pid: process.pid, startedAt: 1, startToken: await ownStartToken(), token: "pid_token" })}\n`,
       "utf8",
     );
 
@@ -1242,11 +1256,90 @@ describe("startDaemonServer", () => {
           stateFilePath,
           pidFilePath: join(directory, "daemon.pid"),
         }),
-      ).rejects.toThrow(/process lock/);
+      ).rejects.toMatchObject({ startupReason: "identity", pid: process.pid });
     } finally {
       await rm(directory, { force: true, recursive: true });
     }
   });
+
+  it.each([
+    { marker: "missing", conflict: true },
+    { marker: "reused", conflict: false },
+  ])(
+    "never contacts the recorded address when the process marker is $marker",
+    async ({ marker, conflict }) => {
+      const homeDirectory = await mkdtemp(join(tmpdir(), "ohbaby-reused-pid-"));
+      const network = vi
+        .spyOn(globalThis, "fetch")
+        .mockRejectedValue(new Error("unexpected request"));
+      const signals = vi.spyOn(process, "kill");
+      try {
+        const {
+          inspectServeTarget,
+          listDaemonConnections,
+          stopDaemonFromState,
+        } = await import("./main.js");
+        const options = { homeDirectory, workdir: homeDirectory };
+        const directory = join(homeDirectory, ".ohbaby", "server");
+        await mkdir(directory, { recursive: true });
+        const source = (await ownStartToken()).split(":", 1)[0];
+        const identity = {
+          pid: process.pid,
+          ...(marker === "reused" ? { startToken: `${source}:1:1` } : {}),
+        };
+        const lock = JSON.stringify({
+          ...identity,
+          startedAt: 1,
+          token: "previous",
+        });
+        const state = JSON.stringify({
+          ...identity,
+          authToken: "fixture-secret",
+          host: "127.0.0.1",
+          packageVersion: "0.0.1",
+          pidToken: "previous",
+          port: 4096,
+          shared: true,
+          status: "running",
+          updatedAt: 1,
+        });
+        await writeFile(join(directory, "daemon.pid"), lock);
+        await writeFile(join(directory, "daemon-state.json"), state);
+
+        if (conflict) {
+          // The version is not evidence either: no update hint, only a conflict.
+          const refused = { startupReason: "identity", pid: process.pid };
+          await expect(inspectServeTarget(options)).rejects.toMatchObject(
+            refused,
+          );
+          await expect(listDaemonConnections(options)).rejects.toMatchObject(
+            refused,
+          );
+        } else {
+          await expect(inspectServeTarget(options)).resolves.toBeUndefined();
+          await expect(listDaemonConnections(options)).resolves.toEqual([]);
+          await expect(stopDaemonFromState(options)).resolves.toMatchObject({
+            processExit: "not-running",
+            cleanup: "unknown",
+          });
+        }
+        expect(network).not.toHaveBeenCalled();
+        expect(signals.mock.calls.every(([, signal]) => signal === 0)).toBe(
+          true,
+        );
+        expect(await readFile(join(directory, "daemon.pid"), "utf8")).toBe(
+          lock,
+        );
+        expect(
+          await readFile(join(directory, "daemon-state.json"), "utf8"),
+        ).toBe(state);
+      } finally {
+        signals.mockRestore();
+        network.mockRestore();
+        await rm(homeDirectory, { force: true, recursive: true });
+      }
+    },
+  );
 
   it("reads the same global state regardless of the current repository", async () => {
     vi.resetModules();
@@ -1345,6 +1438,7 @@ describe("startDaemonServer", () => {
         stopDaemonFromState({
           homeDirectory: tempDir,
           kill,
+          matchProcess: () => Promise.resolve("same"),
           observeProcess: vi
             .fn()
             .mockReturnValueOnce("alive")

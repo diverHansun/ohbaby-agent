@@ -37,13 +37,19 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true });
 });
 
-function createRuntime() {
+const clear = { kind: "clear", fingerprint: "seen" } as const;
+const plain = { warnings: [], needsYes: false } as const;
+
+function createRuntime(tty = false) {
   const stdout = { write: vi.fn() };
   const stderr = { write: vi.fn() };
   return {
     stdout,
     stderr,
     resolveOhbabyHome: () => home,
+    reviewUpgrade: vi
+      .fn<NonNullable<CliCommandRuntime["reviewUpgrade"]>>()
+      .mockResolvedValue({ ok: true, daemon: clear, ...plain }),
     runUpgradePreflight: vi
       .fn<NonNullable<CliCommandRuntime["runUpgradePreflight"]>>()
       .mockResolvedValue({ ok: true, stoppedDaemon: false }),
@@ -52,20 +58,20 @@ function createRuntime() {
     failUsage(message): never {
       throw new Error(message);
     },
-    isStdinTTY: () => false,
+    isStdinTTY: () => tty,
   } satisfies Partial<CliCommandRuntime>;
 }
 
 async function command(
   args: string[],
   runtime: ReturnType<typeof createRuntime>,
+  input = "",
 ): Promise<void> {
+  const stdin = new PassThrough();
+  stdin.end(input);
   await yargs(args)
     .command(
-      createUpdateCommand(
-        runtime as unknown as CliCommandRuntime,
-        new PassThrough(),
-      ),
+      createUpdateCommand(runtime as unknown as CliCommandRuntime, stdin),
     )
     .exitProcess(false)
     .fail((message, error: Error | undefined) => {
@@ -111,6 +117,7 @@ it("accepts the actual version and requires confirmation for a different one", a
     "Pass -y to update in a non-interactive terminal.\n",
   );
   expect(runtime.setExitCode).toHaveBeenCalledWith(1);
+  expect(runtime.reviewUpgrade).not.toHaveBeenCalled();
   expect(runtime.runUpgradePreflight).not.toHaveBeenCalled();
   expect(runInstallerCommand).not.toHaveBeenCalled();
 });
@@ -127,8 +134,9 @@ it("does not downgrade to the registry's latest version unless requested explici
     );
     expect(runtime.runUpgradePreflight).not.toHaveBeenCalled();
 
-    await command(["update", "0.1.17"], runtime);
-    expect(runtime.stdout.write).toHaveBeenCalledWith(
+    const interactive = createRuntime(true);
+    await command(["update", "0.1.17"], interactive);
+    expect(interactive.stdout.write).toHaveBeenCalledWith(
       "Update ohbaby from 0.1.18 to 0.1.17 (script)?\n",
     );
   } finally {
@@ -310,4 +318,134 @@ it("exits automatic startup when a failed script install leaves current unreadab
   expect(runtime.stderr.write).toHaveBeenCalledWith(
     expect.stringContaining("ohbaby update --auto off"),
   );
+});
+
+const written = (runtime: ReturnType<typeof createRuntime>): string =>
+  runtime.stderr.write.mock.calls.map(([chunk]) => String(chunk)).join("");
+
+const unclean = {
+  ok: true,
+  daemon: { kind: "risk", fingerprint: "seen" },
+  warnings: ["Cleanup was not confirmed."],
+  needsYes: true,
+} as const;
+
+it.each([
+  { answer: "", installs: false },
+  { answer: "\n", installs: false },
+  { answer: "n\n", installs: false },
+  { answer: "y\n", installs: true },
+  { answer: "YES\n", installs: true },
+])(
+  "asks once and installs after a warning only on an explicit yes: $answer",
+  async ({ answer, installs }) => {
+    const runtime = createRuntime(true);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(new Response("test installer"))),
+    );
+    vi.mocked(runInstallerCommand).mockImplementation(async () => {
+      await writeFile(join(installDir, "current"), "0.1.19\n");
+      return { status: "0", output: "" };
+    });
+    runtime.reviewUpgrade.mockResolvedValue(unclean);
+    await command(["update", "0.1.19"], runtime, answer);
+    const output = written(runtime);
+    expect(output).toContain("Cleanup was not confirmed.\n");
+    expect(output.split("[y/N]")).toHaveLength(2);
+    expect(runtime.reviewUpgrade).toHaveBeenCalledOnce();
+    expect(runtime.reviewUpgrade).toHaveBeenCalledWith(
+      expect.objectContaining({ waitMs: 12_000 }),
+    );
+    expect(runInstallerCommand).toHaveBeenCalledTimes(Number(installs));
+    expect(
+      runtime.runUpgradePreflight.mock.calls.map(([options]) => options),
+    ).toEqual(
+      installs ? [expect.objectContaining({ approved: unclean.daemon })] : [],
+    );
+  },
+);
+
+it("keeps Enter as the default for a reminder", async () => {
+  const runtime = createRuntime(true);
+  runtime.reviewUpgrade.mockResolvedValue({ ...unclean, needsYes: false });
+  runtime.runUpgradePreflight.mockResolvedValue({ ok: false, reasons: [] });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => Promise.resolve(new Response("test installer"))),
+  );
+  await command(["update", "0.1.19"], runtime, "\n");
+  expect(written(runtime)).toContain("Press Enter to continue");
+  expect(runtime.runUpgradePreflight).toHaveBeenCalledOnce();
+});
+
+it("never waits, asks or installs unattended after a warning", async () => {
+  // A terminal is present: -y and the automatic update still count as nobody.
+  const runtime = createRuntime(true);
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  runtime.reviewUpgrade.mockResolvedValue(unclean);
+  await command(["update", "0.1.19", "-y"], runtime, "y\n");
+  expect(runtime.setExitCode).toHaveBeenCalledWith(1);
+  await expect(
+    runAutomaticUpdate({
+      ohbabyHome: home,
+      currentVersion: "0.1.18",
+      targetVersion: "0.1.19",
+      runtime: runtime as unknown as CliCommandRuntime,
+    }),
+  ).resolves.toBe("continue");
+  expect(written(runtime).split("without -y")).toHaveLength(3);
+  expect(
+    runtime.reviewUpgrade.mock.calls.map(([{ waitMs }]) => waitMs),
+  ).toEqual([0, 0]);
+  expect(fetch).not.toHaveBeenCalled();
+  expect(runtime.runUpgradePreflight).not.toHaveBeenCalled();
+});
+
+it("stops before the question when the installation is blocked", async () => {
+  const runtime = createRuntime(true);
+  runtime.reviewUpgrade.mockResolvedValue({
+    ok: false,
+    reasons: ["still running"],
+  });
+  await command(["update", "0.1.19"], runtime, "y\n");
+  expect(written(runtime)).toBe("still running\n");
+  expect(runtime.setExitCode).toHaveBeenCalledWith(1);
+});
+
+it("says how to restore a foreground service even when nothing was installed", async () => {
+  const runtime = createRuntime(true);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => Promise.resolve(new Response("test installer"))),
+  );
+  runtime.reviewUpgrade.mockResolvedValue({
+    ok: true,
+    needsYes: true,
+    warnings: ["Updating will end the foreground ohbaby serve command."],
+    daemon: {
+      kind: "running",
+      fingerprint: "seen",
+      target: { pid: 1, token: "service" },
+      service: {
+        desktop: false,
+        foreground: true,
+        web: 0,
+        tui: 0,
+        reasons: [],
+        confirmation: "seen",
+        packageVersion: "0.1.18",
+      },
+    },
+  });
+  runtime.runUpgradePreflight.mockResolvedValue({
+    ok: false,
+    reasons: ["cleanup could not be confirmed"],
+    stoppedDaemon: true,
+  });
+  await command(["update", "0.1.19"], runtime, "y\n");
+  expect(written(runtime)).toContain("original terminal and directory");
+  expect(written(runtime)).toContain("cleanup could not be confirmed");
+  expect(runInstallerCommand).not.toHaveBeenCalled();
 });

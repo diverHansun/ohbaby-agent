@@ -157,6 +157,12 @@ export interface ShellJobRegistryOptions {
   ) => Promise<void>;
 }
 
+export interface ShellExitJob {
+  readonly jobId: string;
+  readonly runId?: string;
+  readonly background: boolean;
+}
+
 interface UnspawnedJob {
   readonly jobId: string;
   readonly sessionId: string;
@@ -278,6 +284,7 @@ export class ShellJobRegistry {
   private admissionClosed = false;
   private readonly jobs = new Map<string, ShellJob>();
   private readonly unspawnedJobs = new Map<string, UnspawnedJob>();
+  private readonly startingBackground = new Set<string>();
   private readonly foregroundResults = new Map<
     string,
     { snapshot: ShellJobSnapshot; sessionId: string; contextScopeId?: string }
@@ -297,6 +304,19 @@ export class ShellJobRegistry {
     const jobId = this.createJobId();
     if (this.jobs.has(jobId))
       throw new Error("Shell job identity already exists.");
+    if (!input.background) return this.launch(jobId, input);
+    this.startingBackground.add(jobId);
+    try {
+      return await this.launch(jobId, input);
+    } finally {
+      this.startingBackground.delete(jobId);
+    }
+  }
+
+  private async launch(
+    jobId: string,
+    input: ShellJobStartInput,
+  ): Promise<ShellJobSnapshot> {
     const owner = input.owner;
     const rejected = (): boolean =>
       this.admissionClosed ||
@@ -863,6 +883,22 @@ export class ShellJobRegistry {
       [...this.jobs.values()].some((job) => job.background) ||
       [...this.unspawnedJobs.values()].some((job) => job.background)
     );
+  }
+
+  /**
+   * Every command held here, from before a background one spawns until its
+   * cleanup is confirmed. A subagent's commands are included: they normally end
+   * with it, but keep running when that cleanup fails.
+   */
+  getExitJobs(): readonly ShellExitJob[] {
+    const jobs = new Map<string, ShellExitJob>();
+    for (const jobId of this.startingBackground)
+      jobs.set(jobId, { jobId, background: true });
+    for (const { background, jobId, rootRunId } of this.unspawnedJobs.values())
+      jobs.set(jobId, { jobId, background, runId: rootRunId });
+    for (const { background, jobId, owner } of this.jobs.values())
+      jobs.set(jobId, { jobId, background, runId: owner?.rootRunId });
+    return [...jobs.values()];
   }
 
   hasActiveWork(rootRunId?: string): boolean {

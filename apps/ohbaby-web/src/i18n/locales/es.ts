@@ -448,23 +448,29 @@ export const es = {
     "No se pudo verificar el acceso de la aplicación de escritorio.",
   "desktop.active": "No se pudieron comprobar las tareas activas.",
   "desktop.activity": "La actividad del servicio cambió. Inténtalo de nuevo.",
+  "desktop.appOnly":
+    "Solo se actualizará la aplicación de escritorio. La versión de terminal no cambiará.",
   "desktop.attach":
     "No se puede conectar al servicio de ohbaby en ejecución. Comprueba si hay otra ventana abierta.",
   "desktop.available": "Actualización disponible",
   "desktop.background":
     "La descarga continúa en segundo plano. Cuando termine, usa el botón para reiniciar y actualizar.",
-  "desktop.busy":
-    "El servicio sigue ocupado. Espera a que terminen las tareas y cierra cualquier terminal abierto antes de salir.",
   "desktop.changed": "Cambió la identidad del servicio de ohbaby.",
   "desktop.check": "Buscar actualizaciones",
   "desktop.checkConnection": "Comprueba tu conexión e inténtalo de nuevo.",
   "desktop.checkFailed": "No se pudieron buscar actualizaciones",
   "desktop.checkTasks": "Comprobando tareas activas…",
   "desktop.checking": "Buscando actualizaciones…",
+  "desktop.cleanupMissing":
+    "El servicio anterior finalizó de forma inesperada. Es posible que aún haya tareas en ejecución; la actualización no las detendrá.",
+  "desktop.cleanupUnconfirmed":
+    "ohbaby no pudo confirmar que la limpieza terminara cuando su servicio finalizó por última vez. Es posible que aún haya tareas en ejecución; la actualización no las detendrá. Compruébalas antes de continuar.",
   "desktop.cli":
     "ohbaby también intentará actualizar el comando de la terminal ({version}).",
   "desktop.cliFailed":
     "La versión de terminal no se actualizó. Sal de ohbaby y luego ejecuta ohbaby update.",
+  "desktop.cliUpdated":
+    "La versión de terminal se actualizó, pero la aplicación todavía no.",
   "desktop.compatibility":
     "No se pudo verificar la compatibilidad del servicio de ohbaby.",
   "desktop.confirm": "¿Detener el servicio compartido?",
@@ -483,6 +489,7 @@ export const es = {
   "desktop.exit": "El servicio de ohbaby finalizó.",
   "desktop.exitCode": "ohbaby se cerró con el código {code}.",
   "desktop.failed": "No funcionó. Inténtalo de nuevo.",
+  "desktop.fileName": "Archivo: {file}",
   "desktop.finish": "Reinicia ohbaby para finalizar la actualización.",
   "desktop.handshake":
     "El protocolo de enlace con el servicio de ohbaby no es válido.",
@@ -503,28 +510,57 @@ export const es = {
   "desktop.installing": "Instalando…",
   "desktop.keepOpen":
     "Mantén esta ventana abierta para reiniciar automáticamente. Si la cierras, la descarga continuará y podrás reiniciar más tarde.",
+  "desktop.launching": "Iniciando ohbaby…",
   "desktop.later": "Más tarde",
   "desktop.lock":
     "No se puede verificar el bloqueo del proceso del servicio de ohbaby en ejecución.",
+  "desktop.logLocation": "Ubicación de los registros: {path}",
   "desktop.metadata": "Los metadatos de ejecución de ohbaby no son válidos.",
   "desktop.missingVersion": "Falta la versión de la CLI de ohbaby incluida.",
   "desktop.move": "Mueve ohbaby a Aplicaciones antes de actualizar.",
   "desktop.newService": "No se pudo verificar el nuevo servicio de ohbaby.",
   "desktop.noNewer": "Aún no hay una versión más reciente disponible.",
-  "desktop.notExited": "El servicio no finalizó",
   "desktop.notes": "Notas de la versión",
   "desktop.onlyApp":
     "Después de la actualización, solo se reiniciará la aplicación de escritorio. Vuelve a ejecutar ohbaby serve para usar la aplicación web o conectar un TUI remoto.",
   "desktop.other":
-    "Sal de otras aplicaciones de ohbaby o ejecuta ohbaby serve stop y vuelve a intentarlo.",
+    "No se pudo confirmar que el servicio de ohbaby haya finalizado. Guarda tu trabajo, sal de la aplicación original de ohbaby o pulsa Ctrl+C en el terminal donde se ejecuta ohbaby serve, y vuelve a intentarlo.",
   "desktop.password": "Es posible que se te pida tu contraseña.",
   "desktop.prepareError":
     "No se pudo preparar la instalación. Comprueba el espacio libre y los permisos de escritura.",
-  "desktop.process": "No se puede verificar el proceso del servicio de ohbaby.",
+  "desktop.processId": "ID del proceso: {pid}",
   "desktop.quit": "Salir",
+  "desktop.quitChanged": "Tu trabajo ha cambiado. Confírmalo de nuevo.",
+  "desktop.quitCheckFailed":
+    "No se pudieron comprobar las tareas. Es posible que sigan ejecutándose en segundo plano.",
+  "desktop.quitClose": "Cerrar aplicación",
+  "desktop.quitEffects": "Al salir, ohbaby va a {effects}.",
+  "desktop.quitJobsOne": "interrumpir {count} tarea en segundo plano",
+  "desktop.quitJobsOther": "interrumpir {count} tareas en segundo plano",
+  "desktop.quitOnlyApp": "Cerrar solo la aplicación",
+  "desktop.quitQueuedOne":
+    "Se conservará {count} mensaje en cola, pero no se enviará automáticamente.",
+  "desktop.quitQueuedOther":
+    "Se conservarán {count} mensajes en cola, pero no se enviarán automáticamente.",
+  "desktop.quitRecheck": "Comprobar de nuevo",
+  "desktop.quitRequestsOne": "cancelar {count} solicitud pendiente",
+  "desktop.quitRequestsOther": "cancelar {count} solicitudes pendientes",
+  "desktop.quitRunning":
+    "Es posible que el servicio siga ejecutándose en segundo plano.",
+  "desktop.quitRunsOne": "interrumpir {count} tarea en ejecución",
+  "desktop.quitRunsOther": "interrumpir {count} tareas en ejecución",
+  "desktop.quitStop": "Finalizar y salir",
+  "desktop.quitTerminalsOne": "cerrar {count} terminal",
+  "desktop.quitTerminalsOther": "cerrar {count} terminales",
+  "desktop.quitTitle": "¿Salir de ohbaby agent?",
+  "desktop.quitUncleaned":
+    "No se pudo confirmar que la limpieza terminara. Comprueba si quedan tareas.",
+  "desktop.quitUnknown":
+    "No se pudo confirmar si el servicio se está deteniendo. Es posible que siga ejecutándose en segundo plano.",
   "desktop.ready": "Listo para actualizar",
-  "desktop.release":
-    "No se puede liberar la conexión con el servicio de ohbaby.",
+  "desktop.recheck": "Comprobar de nuevo y actualizar la aplicación",
+  "desktop.recordsChanged":
+    "Los registros del servicio cambiaron mientras se preparaba la actualización. Inténtalo de nuevo.",
   "desktop.reopen": "Volver a abrir ohbaby",
   "desktop.restart": "Reiniciar para actualizar",
   "desktop.restartAfter": "ohbaby se reiniciará al terminar.",
@@ -539,6 +575,20 @@ export const es = {
   "desktop.starting": "Iniciando…",
   "desktop.startup":
     "ohbaby no pudo iniciarse. Busca una actualización o intenta abrir la aplicación de nuevo.",
+  "desktop.startupConflict":
+    "No se pudo confirmar que el servicio anterior de ohbaby haya finalizado",
+  "desktop.startupConflictAgain":
+    "Sigue sin poder confirmarse el estado del servicio",
+  "desktop.startupConflictAgainHelp":
+    "Si no encuentras la aplicación o el terminal originales, guarda tu trabajo, reinicia el equipo e inténtalo de nuevo. Si ohbaby sigue sin iniciarse, anota el ID del proceso y la ubicación de los registros para diagnosticar el problema.",
+  "desktop.startupConflictHelp":
+    "Guarda tu trabajo, espera a que terminen las tareas y sal de la otra aplicación de ohbaby. Luego elige «Reintentar».\n\nSi ejecutaste ohbaby serve en un terminal, pulsa Ctrl+C allí. Esto desconectará la aplicación web y los TUI remotos.",
+  "desktop.startupRecord": "No se pudo leer el registro de inicio de ohbaby",
+  "desktop.startupRecordHelp":
+    "Vuelve a intentarlo en un momento. Si sigue fallando, anota el nombre del archivo y la ubicación de los registros para diagnosticar el problema. No elimines ni compartas este archivo.",
+  "desktop.startupTimeout": "ohbaby tardó demasiado en iniciarse",
+  "desktop.startupTimeoutHelp":
+    "No se pudo conectar con el servicio local después de 45 segundos. Es posible que el servicio aún se esté iniciando. Puedes reintentarlo o salir y abrir ohbaby más tarde.",
   "desktop.stop": "Detener servicio y actualizar",
   "desktop.timeout": "El servicio de ohbaby no finalizó a tiempo.",
   "desktop.tryAgain": "Inténtalo de nuevo.",
@@ -549,6 +599,10 @@ export const es = {
   "desktop.version": "Versión {version}",
   "desktop.wait":
     "Espera a que terminen las tareas activas, cierra los terminales abiertos e inténtalo de nuevo.",
+  "desktop.waitAlone":
+    "Si no encuentras un terminal, guarda tu trabajo, sal de ohbaby y elige «Finalizar y salir». Luego vuelve a abrirlo para actualizar.",
+  "desktop.waitShared":
+    "Si no encuentras un terminal, puedes ejecutar ohbaby serve stop para detener todo el servicio. Esto afecta a todos los clientes, así que guarda antes tu trabajo.",
   "desktop.waiting": "Actualización en pausa",
   "desktop.web":
     "No se pueden verificar la interfaz web y el servicio local de ohbaby.",
@@ -1165,6 +1219,8 @@ export const es = {
   "shared.sync":
     "Se perdió la sincronización con tus servicios. Recarga la página si no se soluciona.",
 
+  "shell.cleanupUnconfirmed":
+    "La última vez que se cerró, ohbaby no pudo confirmar que la limpieza hubiera terminado. Comprueba el estado de las tareas antes de volver a ejecutarlas.",
   "shell.closeTerminal": "¿Cerrar el terminal?",
   "shell.connecting": "Conectando…",
   "shell.disconnected": "Desconectado",

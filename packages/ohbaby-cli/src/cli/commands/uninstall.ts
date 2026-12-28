@@ -148,7 +148,7 @@ export function createUninstallCommand(
         if (
           !runtime.resolveOhbabyHome ||
           !runtime.resolveOhbabyDataPaths ||
-          !runtime.runUpgradePreflight
+          !runtime.runUninstallPreflight
         ) {
           throw new Error("The install safety check is unavailable.");
         }
@@ -180,7 +180,7 @@ export function createUninstallCommand(
         try {
           if (installDir)
             await validateUninstallDirectory(installDir, protectedPaths);
-          const preflight = await runtime.runUpgradePreflight({
+          const preflight = await runtime.runUninstallPreflight({
             installMethod: method,
           });
           if (!preflight.ok) throw new Error(preflight.reasons.join("\n"));

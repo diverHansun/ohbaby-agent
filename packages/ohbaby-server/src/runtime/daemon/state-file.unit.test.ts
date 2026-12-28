@@ -51,6 +51,61 @@ describe("JsonDaemonStateFile", () => {
     }
   });
 
+  it("retries a Windows sharing conflict without removing the previous record", async () => {
+    const file = new JsonDaemonStateFile(statePath);
+    const report = {
+      pid: 123,
+      pidToken: "old",
+      recordedAt: 1,
+      cleanup: { status: "confirmed", errors: [] },
+    } as const;
+    await file.writeShutdownReport(report);
+    const path = join(dir, "daemon-shutdown.json");
+    const busy = Object.assign(new Error("open reader"), { code: "EPERM" });
+    const replace = vi.mocked(rename);
+    vi.stubGlobal(
+      "process",
+      Object.create(process, { platform: { value: "win32" } }),
+    );
+    try {
+      replace.mockImplementationOnce(async () => {
+        expect(JSON.parse(await readFile(path, "utf8"))).toEqual(report);
+        throw busy;
+      });
+      const next = { ...report, pidToken: "new" };
+      await file.writeShutdownReport(next);
+      expect(JSON.parse(await readFile(path, "utf8"))).toEqual(next);
+      replace.mockClear();
+      for (let i = 0; i < 5; ++i) replace.mockRejectedValueOnce(busy);
+      await expect(file.writeShutdownReport(report)).rejects.toBe(busy);
+      expect(replace).toHaveBeenCalledTimes(5);
+      expect(JSON.parse(await readFile(path, "utf8"))).toEqual(next);
+      expect(await readdir(dir)).toEqual(["daemon-shutdown.json"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps the previous report whole when publishing a new one fails", async () => {
+    const file = new JsonDaemonStateFile(statePath);
+    const report = {
+      pid: 123,
+      pidToken: "first",
+      recordedAt: 1,
+      cleanup: { status: "confirmed", errors: [] },
+    } as const;
+    await file.writeShutdownReport(report);
+    const failure = new Error("publication failed");
+    vi.mocked(rename).mockRejectedValueOnce(failure);
+    await expect(
+      file.writeShutdownReport({ ...report, pidToken: "second" }),
+    ).rejects.toBe(failure);
+    expect(await readdir(dir)).toEqual(["daemon-shutdown.json"]);
+    expect(
+      JSON.parse(await readFile(join(dir, "daemon-shutdown.json"), "utf8")),
+    ).toEqual(report);
+  });
+
   it("removes its temporary file if renaming fails", async () => {
     await mkdir(statePath);
     await expect(
@@ -201,6 +256,30 @@ describe("JsonDaemonStateFile", () => {
       status: "stopped",
       updatedAt: 1_002,
     });
+  });
+
+  it.each([
+    { pid: "123" },
+    { pid: 2 ** 32 + 1 },
+    { pid: 123, pidToken: null },
+    { pid: 123, startToken: "" },
+  ])("preserves malformed identity fields on disk: %j", async (fields) => {
+    const raw = JSON.stringify({ status: "stopped", updatedAt: 1, ...fields });
+    await writeFile(statePath, raw);
+    await expect(
+      new JsonDaemonStateFile(statePath).readForStartup(),
+    ).rejects.toMatchObject({
+      startupReason: "record",
+      fileName: "daemon-state.json",
+    });
+    expect(await readFile(statePath, "utf8")).toBe(raw);
+  });
+
+  it("names an unparsable file without quoting it", async () => {
+    await writeFile(statePath, '{"authToken":"fixture-secret');
+    await expect(new JsonDaemonStateFile(statePath).read()).rejects.toThrow(
+      `Invalid daemon state file ${statePath}.`,
+    );
   });
 
   it("writes daemon state with owner-only file permissions on POSIX", async () => {

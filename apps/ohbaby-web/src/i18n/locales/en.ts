@@ -426,23 +426,28 @@ export const en = {
   "desktop.access": "Could not verify desktop access.",
   "desktop.active": "Could not check active work.",
   "desktop.activity": "Service activity changed. Try again.",
+  "desktop.appOnly":
+    "This updates only the desktop app. The terminal version stays as it is.",
   "desktop.attach":
     "Cannot attach to the running ohbaby service. Check for another open window.",
   "desktop.available": "Update available",
   "desktop.background":
     "The download is running in the background. When it finishes, choose Restart to update.",
-  "desktop.busy":
-    "The service is still busy. Wait for tasks to finish and close any open terminals before quitting.",
   "desktop.changed": "The ohbaby service identity changed.",
   "desktop.check": "Check for updates",
   "desktop.checkConnection": "Check your connection and try again.",
   "desktop.checkFailed": "Couldn’t check for updates",
   "desktop.checkTasks": "Checking for active tasks…",
   "desktop.checking": "Checking for updates…",
+  "desktop.cleanupMissing":
+    "The last service exited unexpectedly. Tasks may still be running, and updating won’t stop them.",
+  "desktop.cleanupUnconfirmed":
+    "ohbaby couldn’t confirm that cleanup finished when its service last exited. Tasks may still be running, and updating won’t stop them. Check them first.",
   "desktop.cli":
     "ohbaby will also try to update the terminal command ({version}).",
   "desktop.cliFailed":
     "The terminal version wasn't updated. Quit ohbaby, then run ohbaby update.",
+  "desktop.cliUpdated": "The terminal version was updated, but the app wasn’t.",
   "desktop.compatibility": "Could not verify ohbaby service compatibility.",
   "desktop.confirm": "Stop the shared service?",
   "desktop.connections": "Service connections changed. Try again.",
@@ -458,6 +463,7 @@ export const en = {
   "desktop.exit": "The ohbaby service exited.",
   "desktop.exitCode": "ohbaby exited with code {code}.",
   "desktop.failed": "That didn't work. Try again.",
+  "desktop.fileName": "File: {file}",
   "desktop.finish": "Restart ohbaby to finish the update.",
   "desktop.handshake": "Invalid ohbaby service handshake.",
   "desktop.home": "OHBABY_HOME must be absolute.",
@@ -475,26 +481,55 @@ export const en = {
   "desktop.installing": "Installing…",
   "desktop.keepOpen":
     "Keep this window open to restart automatically. If you close it, the download continues and you can restart later.",
+  "desktop.launching": "Starting ohbaby…",
   "desktop.later": "Later",
   "desktop.lock": "Cannot verify the live ohbaby service's process lock.",
+  "desktop.logLocation": "Log location: {path}",
   "desktop.metadata": "Invalid ohbaby runtime metadata.",
   "desktop.missingVersion": "Missing bundled ohbaby CLI version.",
   "desktop.move": "Move ohbaby to Applications before updating.",
   "desktop.newService": "Could not verify the new ohbaby service.",
   "desktop.noNewer": "No newer version is available yet.",
-  "desktop.notExited": "The service did not exit",
   "desktop.notes": "Release notes",
   "desktop.onlyApp":
     "After the update, only the desktop app will restart. Run ohbaby serve again to use the web app or connect a remote TUI.",
   "desktop.other":
-    "Quit other ohbaby apps or run ohbaby serve stop, then retry.",
+    "Couldn’t confirm that the ohbaby service has exited. Save your work, then quit the original ohbaby app or press Ctrl+C in the terminal running ohbaby serve, and try again.",
   "desktop.password": "You may be asked for your password.",
   "desktop.prepareError":
     "Couldn’t prepare the installation. Check available space and write permissions.",
-  "desktop.process": "Cannot verify the ohbaby service process.",
+  "desktop.processId": "Process ID: {pid}",
   "desktop.quit": "Quit",
+  "desktop.quitChanged": "Your work has changed. Please confirm again.",
+  "desktop.quitCheckFailed":
+    "Couldn’t check for active work. It may keep running in the background.",
+  "desktop.quitClose": "Close app",
+  "desktop.quitEffects": "Quitting will {effects}.",
+  "desktop.quitJobsOne": "stop {count} background task",
+  "desktop.quitJobsOther": "stop {count} background tasks",
+  "desktop.quitOnlyApp": "Close app only",
+  "desktop.quitQueuedOne":
+    "{count} queued message will be kept but not sent automatically.",
+  "desktop.quitQueuedOther":
+    "{count} queued messages will be kept but not sent automatically.",
+  "desktop.quitRecheck": "Check again",
+  "desktop.quitRequestsOne": "cancel {count} pending request",
+  "desktop.quitRequestsOther": "cancel {count} pending requests",
+  "desktop.quitRunning": "The service may still be running in the background.",
+  "desktop.quitRunsOne": "stop {count} running task",
+  "desktop.quitRunsOther": "stop {count} running tasks",
+  "desktop.quitStop": "End and quit",
+  "desktop.quitTerminalsOne": "close {count} terminal",
+  "desktop.quitTerminalsOther": "close {count} terminals",
+  "desktop.quitTitle": "Quit ohbaby agent?",
+  "desktop.quitUncleaned":
+    "Couldn’t confirm that cleanup finished. Check for leftover tasks.",
+  "desktop.quitUnknown":
+    "Couldn’t confirm whether the service is stopping. Work may keep running in the background.",
   "desktop.ready": "Ready to update",
-  "desktop.release": "Unable to release the ohbaby service connection.",
+  "desktop.recheck": "Check again and update app",
+  "desktop.recordsChanged":
+    "The service records changed while the update was being prepared. Try again.",
   "desktop.reopen": "Reopen ohbaby",
   "desktop.restart": "Restart to update",
   "desktop.restartAfter": "ohbaby will restart when it's done.",
@@ -507,6 +542,19 @@ export const en = {
   "desktop.starting": "Starting…",
   "desktop.startup":
     "ohbaby couldn't start. Check for an update or try opening the app again.",
+  "desktop.startupConflict":
+    "Couldn’t confirm that the previous ohbaby service has stopped",
+  "desktop.startupConflictAgain": "Still couldn’t confirm the service status",
+  "desktop.startupConflictAgainHelp":
+    "If you can’t find the original app or terminal, save your work, restart your computer and try again. If it still won’t start, note the process ID and log location for troubleshooting.",
+  "desktop.startupConflictHelp":
+    "Save your work, wait for tasks to finish and quit the other ohbaby app. Then choose Try again.\n\nIf you ran ohbaby serve in a terminal, press Ctrl+C there. This disconnects the web app and remote TUIs.",
+  "desktop.startupRecord": "Couldn’t read ohbaby’s startup record",
+  "desktop.startupRecordHelp":
+    "Try again in a moment. If it still fails, note the file name and log location for troubleshooting. Don’t delete or share this file.",
+  "desktop.startupTimeout": "ohbaby took too long to start",
+  "desktop.startupTimeoutHelp":
+    "Couldn’t connect to the local service after 45 seconds. The service may still be starting. Try again, or quit and open the app later.",
   "desktop.stop": "Stop service and update",
   "desktop.timeout": "The ohbaby service did not exit in time.",
   "desktop.tryAgain": "Try again.",
@@ -516,6 +564,10 @@ export const en = {
   "desktop.version": "Version {version}",
   "desktop.wait":
     "Wait for active tasks to finish and close open terminals, then try again.",
+  "desktop.waitAlone":
+    "Can’t find a terminal? Save your work, quit ohbaby and choose “End and quit”. Then reopen it to update.",
+  "desktop.waitShared":
+    "Can’t find a terminal? You can run ohbaby serve stop to stop the whole service. This affects every client, so save your work first.",
   "desktop.waiting": "Update on hold",
   "desktop.web": "Cannot verify the local ohbaby Web UI and service.",
   "desktop.window": "ohbaby agent update",
@@ -1109,6 +1161,8 @@ export const en = {
   "shared.sync":
     "Lost sync with your services. Reload the page if this doesn't clear.",
 
+  "shell.cleanupUnconfirmed":
+    "ohbaby couldn’t confirm that cleanup finished when it last quit. Check task status before running tasks again.",
   "shell.closeTerminal": "Close terminal?",
   "shell.connecting": "Connecting…",
   "shell.disconnected": "Disconnected",

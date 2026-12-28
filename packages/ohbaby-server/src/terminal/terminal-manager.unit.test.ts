@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { TerminalManager } from "./terminal-manager.js";
+import { LINUX_PS_REQUIRED } from "./errors.js";
 import type { TerminalSession } from "./terminal-session.js";
 import type { TerminalPty } from "./pty.js";
 import type { TerminalServerMessage } from "ohbaby-sdk";
@@ -79,6 +80,14 @@ function setup(): { manager: TerminalManager; ptys: FakePty[] } {
   return { manager, ptys };
 }
 const options = { directory: "/tmp", cols: 80, rows: 24 };
+
+it("names a missing ps dependency in the aggregate shutdown failure", async () => {
+  const { manager, ptys } = setup();
+  await manager.create(options);
+  ptys[0].terminate = (): Promise<void> =>
+    Promise.reject(new Error(LINUX_PS_REQUIRED));
+  await expect(manager.stop()).rejects.toThrow(/\/bin\/ps.*procps/);
+});
 function viewer(): {
   open: boolean;
   bufferedAmount: number;
