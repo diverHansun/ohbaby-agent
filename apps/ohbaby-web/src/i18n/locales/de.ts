@@ -452,6 +452,8 @@ export const de = {
   "desktop.active": "Laufende Aufgaben konnten nicht überprüft werden.",
   "desktop.activity":
     "Die Dienstaktivität hat sich geändert. Versuchen Sie es erneut.",
+  "desktop.appOnly":
+    "Es wird nur die Desktop-App aktualisiert. Die Terminal-Version bleibt unverändert.",
   "desktop.attach":
     "Verbindung zum laufenden ohbaby-Dienst nicht möglich. Prüfen Sie, ob ein weiteres Fenster geöffnet ist.",
   "desktop.available": "Update verfügbar",
@@ -466,10 +468,16 @@ export const de = {
   "desktop.checkFailed": "Suche nach Updates fehlgeschlagen",
   "desktop.checkTasks": "Prüfe auf aktive Aufgaben…",
   "desktop.checking": "Suche nach Updates…",
+  "desktop.cleanupMissing":
+    "Der vorherige Dienst wurde unerwartet beendet. Möglicherweise laufen noch Aufgaben. Das Update stoppt sie nicht.",
+  "desktop.cleanupUnconfirmed":
+    "ohbaby konnte beim letzten Beenden des Dienstes nicht bestätigen, dass die Bereinigung abgeschlossen wurde. Möglicherweise laufen noch Aufgaben. Das Update stoppt sie nicht. Prüfen Sie diese zuerst.",
   "desktop.cli":
     "ohbaby versucht auch, den Terminalbefehl ({version}) zu aktualisieren.",
   "desktop.cliFailed":
     "Die Terminal-Version wurde nicht aktualisiert. Beenden Sie ohbaby und führen Sie dann ohbaby update aus.",
+  "desktop.cliUpdated":
+    "Die Terminal-Version wurde aktualisiert, die App jedoch noch nicht.",
   "desktop.compatibility":
     "Die Kompatibilität des ohbaby-Dienstes konnte nicht überprüft werden.",
   "desktop.confirm": "Freigegebenen Dienst stoppen?",
@@ -520,20 +528,20 @@ export const de = {
     "Verschieben Sie ohbaby vor dem Update in den Ordner Programme.",
   "desktop.newService": "Der neue ohbaby-Dienst konnte nicht überprüft werden.",
   "desktop.noNewer": "Es ist noch keine neuere Version verfügbar.",
-  "desktop.notExited": "Der Dienst wurde nicht beendet",
   "desktop.notes": "Versionshinweise",
   "desktop.onlyApp":
     "Nach dem Update wird nur die Desktop-App neu gestartet. Führen Sie ohbaby serve erneut aus, um die Web-App zu nutzen oder ein entferntes TUI zu verbinden.",
   "desktop.other":
-    "Beenden Sie andere ohbaby-Apps oder führen Sie ohbaby serve stop aus und versuchen Sie es erneut.",
+    "Es konnte nicht bestätigt werden, dass der ohbaby-Dienst beendet wurde. Speichern Sie Ihre Arbeit, beenden Sie die ursprüngliche ohbaby-App oder drücken Sie Strg+C im Terminal, in dem ohbaby serve läuft, und versuchen Sie es erneut.",
   "desktop.password": "Möglicherweise werden Sie nach Ihrem Passwort gefragt.",
   "desktop.prepareError":
     "Die Installation konnte nicht vorbereitet werden. Prüfen Sie Speicherplatz und Schreibrechte.",
-  "desktop.process":
-    "Der Prozess des ohbaby-Dienstes konnte nicht überprüft werden.",
   "desktop.processId": "Prozess-ID: {pid}",
   "desktop.quit": "Beenden",
   "desktop.ready": "Bereit für das Update",
+  "desktop.recheck": "Erneut prüfen und App aktualisieren",
+  "desktop.recordsChanged":
+    "Die Dienstdaten haben sich während der Vorbereitung des Updates geändert. Versuchen Sie es erneut.",
   "desktop.release":
     "Die Verbindung zum ohbaby-Dienst kann nicht freigegeben werden.",
   "desktop.reopen": "ohbaby erneut öffnen",

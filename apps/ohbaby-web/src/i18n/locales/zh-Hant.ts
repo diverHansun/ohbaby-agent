@@ -414,6 +414,7 @@ export const zhHant = {
   "desktop.access": "無法驗證桌面應用程式的存取權限。",
   "desktop.active": "無法檢查進行中的工作。",
   "desktop.activity": "服務活動狀態已變更，請重試。",
+  "desktop.appOnly": "這次只會更新桌面應用程式，終端機版本維持不變。",
   "desktop.attach":
     "無法連線至執行中的 ohbaby 服務。請檢查是否已有其他開啟的視窗。",
   "desktop.available": "有可用的更新",
@@ -427,9 +428,14 @@ export const zhHant = {
   "desktop.checkFailed": "無法檢查更新",
   "desktop.checkTasks": "正在檢查執行中的任務…",
   "desktop.checking": "正在檢查更新…",
+  "desktop.cleanupMissing":
+    "上次服務異常結束，可能仍有任務在執行。更新不會停止這些任務。",
+  "desktop.cleanupUnconfirmed":
+    "上次服務結束時，ohbaby 無法確認清理是否完成。可能仍有任務在執行，更新不會停止這些任務。請先檢查相關任務。",
   "desktop.cli": "ohbaby 也會嘗試更新終端機指令（{version}）。",
   "desktop.cliFailed":
     "終端機版本未能更新。請先結束 ohbaby，再執行 ohbaby update。",
+  "desktop.cliUpdated": "終端機版本已更新，但桌面應用程式尚未更新。",
   "desktop.compatibility": "無法驗證 ohbaby 服務的相容性。",
   "desktop.confirm": "要停止共用服務嗎？",
   "desktop.connections": "服務連線狀態已變更，請重試。",
@@ -470,18 +476,18 @@ export const zhHant = {
   "desktop.move": "更新前請先將 ohbaby 移至「應用程式」資料夾。",
   "desktop.newService": "無法驗證新的 ohbaby 服務。",
   "desktop.noNewer": "目前沒有更新的版本。",
-  "desktop.notExited": "服務未結束",
   "desktop.notes": "版本資訊",
   "desktop.onlyApp":
     "更新後僅桌面應用程式會重新啟動。若要使用網頁應用程式或連線遠端 TUI，請再次執行 ohbaby serve。",
   "desktop.other":
-    "請結束其他 ohbaby 應用程式或執行 ohbaby serve stop，然後重試。",
+    "無法確認 ohbaby 服務是否已結束。請先儲存工作，結束原本的 ohbaby 應用程式，或在執行 ohbaby serve 的終端機按 Ctrl+C，然後重試。",
   "desktop.password": "系統可能會要求您輸入密碼。",
   "desktop.prepareError": "無法準備安裝。請檢查可用磁碟空間和寫入權限。",
-  "desktop.process": "無法驗證 ohbaby 服務程序。",
   "desktop.processId": "程序 ID：{pid}",
   "desktop.quit": "結束",
   "desktop.ready": "已準備好更新",
+  "desktop.recheck": "重新檢查並更新應用程式",
+  "desktop.recordsChanged": "準備更新期間，服務記錄發生變更，請重試。",
   "desktop.release": "無法釋放 ohbaby 服務連線。",
   "desktop.reopen": "重新開啟 ohbaby",
   "desktop.restart": "重新啟動以更新",

@@ -432,6 +432,8 @@ export const ko = {
   "desktop.access": "데스크톱 앱의 접근 권한을 확인할 수 없습니다.",
   "desktop.active": "진행 중인 작업을 확인할 수 없습니다.",
   "desktop.activity": "서비스 활동 상태가 변경되었습니다. 다시 시도하세요.",
+  "desktop.appOnly":
+    "이번에는 데스크톱 앱만 업데이트합니다. 터미널 버전은 그대로 유지됩니다.",
   "desktop.attach":
     "실행 중인 ohbaby 서비스에 연결할 수 없습니다. 열려 있는 다른 창이 있는지 확인하세요.",
   "desktop.available": "업데이트 가능",
@@ -445,9 +447,15 @@ export const ko = {
   "desktop.checkFailed": "업데이트를 확인할 수 없습니다",
   "desktop.checkTasks": "활성 작업 확인 중…",
   "desktop.checking": "업데이트 확인 중…",
+  "desktop.cleanupMissing":
+    "이전 서비스가 비정상적으로 종료되었습니다. 작업이 아직 실행 중일 수 있으며, 업데이트해도 중지되지 않습니다.",
+  "desktop.cleanupUnconfirmed":
+    "이전 서비스가 종료될 때 ohbaby가 정리 완료 여부를 확인하지 못했습니다. 작업이 아직 실행 중일 수 있으며, 업데이트해도 중지되지 않습니다. 먼저 작업을 확인하세요.",
   "desktop.cli": "터미널의 ohbaby 명령({version})도 업데이트를 시도합니다.",
   "desktop.cliFailed":
     "터미널 버전이 업데이트되지 않았습니다. ohbaby를 종료한 뒤 ohbaby update를 실행하세요.",
+  "desktop.cliUpdated":
+    "터미널 버전은 업데이트되었지만 앱은 아직 업데이트되지 않았습니다.",
   "desktop.compatibility": "ohbaby 서비스의 호환성을 확인할 수 없습니다.",
   "desktop.confirm": "공유 서비스를 중지할까요?",
   "desktop.connections": "서비스 연결 상태가 변경되었습니다. 다시 시도하세요.",
@@ -491,19 +499,20 @@ export const ko = {
   "desktop.move": "업데이트하기 전에 ohbaby를 응용 프로그램 폴더로 이동하세요.",
   "desktop.newService": "새 ohbaby 서비스를 확인할 수 없습니다.",
   "desktop.noNewer": "아직 새 버전이 없습니다.",
-  "desktop.notExited": "서비스가 종료되지 않았습니다",
   "desktop.notes": "릴리스 노트",
   "desktop.onlyApp":
     "업데이트 후에는 데스크톱 앱만 다시 시작됩니다. 웹 앱을 사용하거나 원격 TUI를 연결하려면 ohbaby serve를 다시 실행하세요.",
   "desktop.other":
-    "다른 ohbaby 앱을 종료하거나 ohbaby serve stop을 실행한 뒤 다시 시도하세요.",
+    "ohbaby 서비스가 종료되었는지 확인할 수 없습니다. 작업을 저장하고 기존 ohbaby 앱을 종료하거나 ohbaby serve를 실행 중인 터미널에서 Ctrl+C를 누른 뒤 다시 시도하세요.",
   "desktop.password": "비밀번호 입력을 요청받을 수 있습니다.",
   "desktop.prepareError":
     "설치를 준비하지 못했습니다. 디스크 여유 공간과 쓰기 권한을 확인하세요.",
-  "desktop.process": "ohbaby 서비스 프로세스를 확인할 수 없습니다.",
   "desktop.processId": "프로세스 ID: {pid}",
   "desktop.quit": "종료",
   "desktop.ready": "업데이트 준비 완료",
+  "desktop.recheck": "다시 확인하고 앱 업데이트",
+  "desktop.recordsChanged":
+    "업데이트를 준비하는 동안 서비스 기록이 변경되었습니다. 다시 시도하세요.",
   "desktop.release": "ohbaby 서비스 연결을 해제할 수 없습니다.",
   "desktop.reopen": "ohbaby 다시 열기",
   "desktop.restart": "다시 시작하여 업데이트",

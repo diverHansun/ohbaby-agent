@@ -89,8 +89,9 @@ async function run() {
       if (!token) return { status: "confirm", confirmation: "instance-1" };
       assert.equal(token, "instance-1");
       actions.push("stop");
-      return { status: "stopped" };
+      return { status: "stopped", exited: true };
     },
+    inspect: async () => ({ kind: "clear", fingerprint: "a" }),
     afterStop: () => win.destroy(),
     sync: async () => {
       actions.push("sync");

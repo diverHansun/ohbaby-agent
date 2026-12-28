@@ -426,6 +426,8 @@ export const en = {
   "desktop.access": "Could not verify desktop access.",
   "desktop.active": "Could not check active work.",
   "desktop.activity": "Service activity changed. Try again.",
+  "desktop.appOnly":
+    "This updates only the desktop app. The terminal version stays as it is.",
   "desktop.attach":
     "Cannot attach to the running ohbaby service. Check for another open window.",
   "desktop.available": "Update available",
@@ -439,10 +441,15 @@ export const en = {
   "desktop.checkFailed": "Couldn’t check for updates",
   "desktop.checkTasks": "Checking for active tasks…",
   "desktop.checking": "Checking for updates…",
+  "desktop.cleanupMissing":
+    "The last service exited unexpectedly. Tasks may still be running, and updating won’t stop them.",
+  "desktop.cleanupUnconfirmed":
+    "ohbaby couldn’t confirm that cleanup finished when its service last exited. Tasks may still be running, and updating won’t stop them. Check them first.",
   "desktop.cli":
     "ohbaby will also try to update the terminal command ({version}).",
   "desktop.cliFailed":
     "The terminal version wasn't updated. Quit ohbaby, then run ohbaby update.",
+  "desktop.cliUpdated": "The terminal version was updated, but the app wasn’t.",
   "desktop.compatibility": "Could not verify ohbaby service compatibility.",
   "desktop.confirm": "Stop the shared service?",
   "desktop.connections": "Service connections changed. Try again.",
@@ -484,19 +491,20 @@ export const en = {
   "desktop.move": "Move ohbaby to Applications before updating.",
   "desktop.newService": "Could not verify the new ohbaby service.",
   "desktop.noNewer": "No newer version is available yet.",
-  "desktop.notExited": "The service did not exit",
   "desktop.notes": "Release notes",
   "desktop.onlyApp":
     "After the update, only the desktop app will restart. Run ohbaby serve again to use the web app or connect a remote TUI.",
   "desktop.other":
-    "Quit other ohbaby apps or run ohbaby serve stop, then retry.",
+    "Couldn’t confirm that the ohbaby service has exited. Save your work, then quit the original ohbaby app or press Ctrl+C in the terminal running ohbaby serve, and try again.",
   "desktop.password": "You may be asked for your password.",
   "desktop.prepareError":
     "Couldn’t prepare the installation. Check available space and write permissions.",
-  "desktop.process": "Cannot verify the ohbaby service process.",
   "desktop.processId": "Process ID: {pid}",
   "desktop.quit": "Quit",
   "desktop.ready": "Ready to update",
+  "desktop.recheck": "Check again and update app",
+  "desktop.recordsChanged":
+    "The service records changed while the update was being prepared. Try again.",
   "desktop.release": "Unable to release the ohbaby service connection.",
   "desktop.reopen": "Reopen ohbaby",
   "desktop.restart": "Restart to update",

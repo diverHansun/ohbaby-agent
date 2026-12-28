@@ -2,7 +2,7 @@
 const { t } = require("./language.cjs");
 const { app, dialog, Menu } = require("electron");
 const { createWindow } = require("./window.cjs");
-const { startRuntime, hasLiveDaemon } = require("./runtime.cjs");
+const { startRuntime, checkInstallation } = require("./runtime.cjs");
 const { startWithRetry } = require("./startup.cjs");
 const { browserSession } = require("./browser.cjs");
 const { desktopUpdates } = require("./update-window.cjs");
@@ -95,15 +95,11 @@ async function run() {
       // Finish reading the last attempt before this one can replace its marker.
       await previous;
       if (service) return service.stopForUpdate(confirmation);
-      // Startup recovery has no service handle. Never assume the daemon that
-      // refused our version has exited, nor try to stop it from this app.
-      if (await hasLiveDaemon())
-        return {
-          status: "busy",
-          notice: "other",
-        };
-      return { status: "stopped" };
+      // Startup recovery, or a retry after our service has exited. Never stop
+      // another one from this app: inspect decides from the records alone.
+      return { status: "absent" };
     },
+    inspect: (waitMs) => checkInstallation({ app, waitMs }),
     afterStop() {
       service = undefined;
       window?.destroy();

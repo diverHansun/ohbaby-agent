@@ -443,6 +443,8 @@ export const ptBR = {
     "Não foi possível verificar o acesso do aplicativo para computador.",
   "desktop.active": "Não foi possível verificar as tarefas ativas.",
   "desktop.activity": "A atividade do serviço mudou. Tente novamente.",
+  "desktop.appOnly":
+    "Somente o aplicativo desktop será atualizado. A versão de terminal não será alterada.",
   "desktop.attach":
     "Não é possível conectar ao serviço ohbaby em execução. Verifique se há outra janela aberta.",
   "desktop.available": "Atualização disponível",
@@ -456,10 +458,16 @@ export const ptBR = {
   "desktop.checkFailed": "Não foi possível verificar atualizações",
   "desktop.checkTasks": "Verificando tarefas ativas…",
   "desktop.checking": "Verificando atualizações…",
+  "desktop.cleanupMissing":
+    "O serviço anterior foi encerrado inesperadamente. Ainda pode haver tarefas em execução, e a atualização não vai interrompê-las.",
+  "desktop.cleanupUnconfirmed":
+    "O ohbaby não conseguiu confirmar se a limpeza foi concluída quando o serviço foi encerrado pela última vez. Ainda pode haver tarefas em execução, e a atualização não vai interrompê-las. Verifique-as antes de continuar.",
   "desktop.cli":
     "O ohbaby também tentará atualizar o comando do terminal ({version}).",
   "desktop.cliFailed":
     "A versão de terminal não foi atualizada. Saia do ohbaby e execute ohbaby update.",
+  "desktop.cliUpdated":
+    "A versão de terminal foi atualizada, mas o aplicativo ainda não.",
   "desktop.compatibility":
     "Não foi possível verificar a compatibilidade do serviço do ohbaby.",
   "desktop.confirm": "Parar o serviço compartilhado?",
@@ -506,20 +514,20 @@ export const ptBR = {
   "desktop.move": "Mova o ohbaby para Aplicativos antes de atualizar.",
   "desktop.newService": "Não foi possível verificar o novo serviço do ohbaby.",
   "desktop.noNewer": "Ainda não há uma versão mais recente disponível.",
-  "desktop.notExited": "O serviço não foi encerrado",
   "desktop.notes": "Notas da versão",
   "desktop.onlyApp":
     "Após a atualização, apenas o aplicativo desktop será reiniciado. Execute ohbaby serve novamente para usar o aplicativo web ou conectar um TUI remoto.",
   "desktop.other":
-    "Saia de outros aplicativos ohbaby ou execute ohbaby serve stop e tente novamente.",
+    "Não foi possível confirmar se o serviço do ohbaby foi encerrado. Salve seu trabalho, saia do aplicativo ohbaby original ou pressione Ctrl+C no terminal que está executando ohbaby serve e tente novamente.",
   "desktop.password": "Pode ser solicitada a sua senha.",
   "desktop.prepareError":
     "Não foi possível preparar a instalação. Confira o espaço livre e as permissões de gravação.",
-  "desktop.process":
-    "Não foi possível verificar o processo do serviço do ohbaby.",
   "desktop.processId": "ID do processo: {pid}",
   "desktop.quit": "Sair",
   "desktop.ready": "Pronto para atualizar",
+  "desktop.recheck": "Verificar novamente e atualizar o aplicativo",
+  "desktop.recordsChanged":
+    "Os registros do serviço mudaram enquanto a atualização era preparada. Tente novamente.",
   "desktop.release": "Não foi possível liberar a conexão com o serviço ohbaby.",
   "desktop.reopen": "Reabrir o ohbaby",
   "desktop.restart": "Reiniciar para atualizar",

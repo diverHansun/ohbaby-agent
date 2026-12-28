@@ -3,12 +3,14 @@ const { app, BrowserWindow, shell } = require("electron");
 const { join } = require("node:path");
 const { pathToFileURL } = require("node:url");
 const language = require("./language.cjs");
+const { logDirectory } = require("./startup.cjs");
 const { createUpdates } = require("./update.cjs");
 const { detectCli } = require("./cli-sync.cjs");
 
 function desktopUpdates({
   updater,
   stop,
+  inspect,
   afterStop,
   isQuitting,
   requiresMove,
@@ -24,7 +26,8 @@ function desktopUpdates({
           .filter(Boolean)
           .join(" ")
       : state.message;
-    if (win === panel) return { ...state, ...language.forPanel() };
+    if (win === panel)
+      return { ...state, logs: logDirectory(), ...language.forPanel() };
     return { ...state, message };
   }
   function broadcast(state) {
@@ -36,6 +39,7 @@ function desktopUpdates({
   const updates = createUpdates({
     updater,
     stop,
+    inspect,
     afterStop,
     sync,
     detect,
@@ -100,7 +104,8 @@ function desktopUpdates({
       check: () => updates.check(),
       cancel: () => win.close(),
       quit: () => {
-        if (updates.getState().recovery) app.quit();
+        const { recovery, detached } = updates.getState();
+        if (recovery || detached) app.quit();
       },
       reopen: () => {
         if (!updates.getState().reopen) return;
@@ -122,10 +127,9 @@ function desktopUpdates({
     win.once("closed", () => {
       panel = undefined;
       updates.cancel();
-      if (
-        (updates.getState().recovery || updates.getState().reopen) &&
-        updates.getState().status !== "installing"
-      )
+      // Without a main window there is nothing left to go back to.
+      const { recovery, reopen, detached, status } = updates.getState();
+      if ((recovery || reopen || detached) && status !== "installing")
         app.quit();
     });
     win.once("ready-to-show", () => win.show());

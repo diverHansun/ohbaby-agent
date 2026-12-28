@@ -51,8 +51,15 @@ function loadRecords(packaged, cli) {
       ? join(process.resourcesPath, "runtime", "node_modules")
       : resolve(cli, "..");
   const { matchRecordedProcess: matchProcess } = require(join(root, agent));
-  const { readStartupRecords, waitForDaemon } = require(join(root, server));
-  return { matchProcess, readStartupRecords, waitForDaemon };
+  const { inspectInstallation, readStartupRecords, waitForDaemon } = require(
+    join(root, server),
+  );
+  return {
+    inspectInstallation,
+    matchProcess,
+    readStartupRecords,
+    waitForDaemon,
+  };
 }
 
 async function readRecord(path) {
@@ -86,25 +93,11 @@ function runtimeHome() {
   return home;
 }
 
-async function hasLiveDaemon() {
-  const base = join(runtimeHome(), "server");
-  const lock = await readRecord(join(base, "daemon.pid"));
-  if (
-    lock !== undefined &&
-    (!Number.isSafeInteger(lock?.pid) || lock.pid <= 0 || !lock.token)
-  )
-    throw new Error(t("identity"));
-  if (alive(lock?.pid)) return true;
-  const state = await readRecord(join(base, "daemon-state.json"));
-  if (
-    state === undefined ||
-    state?.status === "stopped" ||
-    state?.status === "crashed"
-  )
-    return false;
-  if (!Number.isSafeInteger(state?.pid) || state.pid <= 0)
-    throw new Error(t("process"));
-  return alive(state.pid);
+// Whether the records allow replacing the app. Shares the CLI's rules, and
+// never contacts or stops a service.
+async function checkInstallation({ app, waitMs }) {
+  const { inspectInstallation, matchProcess } = loadRecords(app.isPackaged);
+  return inspectInstallation({ home: runtimeHome(), matchProcess, waitMs });
 }
 
 function assertCompatible(state, version) {
@@ -451,7 +444,9 @@ async function connect(
     reportExit();
   })();
 
-  async function stopForUpdate(confirmation) {
+  // Resolves to the reason the service keeps running, or to undefined once it
+  // may be stopping.
+  async function requestStop(confirmation) {
     let sent = false;
     try {
       await checkIdentity();
@@ -475,6 +470,7 @@ async function connect(
           status: "busy",
           notice: "connections",
         };
+      await checkIdentity();
       stopping = true;
       sent = true;
       const result = await post("stop", { mode: "update", confirmation });
@@ -492,13 +488,23 @@ async function connect(
       // Losing the acknowledgement does not undo a shutdown. Keep the
       // expected-exit handler suppressed until the original PID has exited.
     }
+  }
+
+  async function stopForUpdate(confirmation) {
+    // After a timeout the control stream has ended and nobody is left to ask.
+    // A retry only keeps watching the same process.
+    const refused = ended ? undefined : await requestStop(confirmation);
+    if (refused) return refused;
     for (let i = 0; i < 250; i++) {
       // Windows can report a dead PID before Node delivers the child's exit code.
       const owned = child?.pid === state.pid;
+      // Another program may take over the PID. Asking the system for its
+      // identity is slow on macOS, so do that about once a second.
       if (
         owned
           ? child.exitCode !== null || child.signalCode !== null
-          : !alive(state.pid)
+          : !alive(state.pid) ||
+            (i % 20 === 19 && (await records.matchProcess(state)) === "gone")
       ) {
         try {
           const report = await readRecord(
@@ -518,11 +524,7 @@ async function connect(
       }
       await delay(50);
     }
-    return {
-      status: "unclean",
-      exited: false,
-      message: t("timeout"),
-    };
+    return { status: "unclean", exited: false, notice: "timeout" };
   }
 
   let shutdown;
@@ -568,4 +570,4 @@ async function connect(
   };
 }
 
-module.exports = { startRuntime, hasLiveDaemon };
+module.exports = { startRuntime, checkInstallation };
