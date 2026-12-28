@@ -145,7 +145,8 @@ async function test() {
         "(() => { const e=document.querySelector('.ohb-browser-snapshot'); return e && {image:e.style.backgroundImage.slice(0,27), size:e.style.backgroundSize, width:e.clientWidth}; })()",
       );
       assert.equal(still?.image, 'url("data:image/jpeg;base64', name);
-      assert.equal(parseFloat(still.size), still.width, name);
+      // clientWidth is rounded to whole CSS pixels at fractional display scales.
+      assert.equal(Math.round(parseFloat(still.size)), still.width, name);
       await evaluate(
         "document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))",
       );

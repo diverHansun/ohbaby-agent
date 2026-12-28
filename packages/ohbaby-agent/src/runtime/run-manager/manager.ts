@@ -324,6 +324,29 @@ export class RunManager {
     this.deps.revokePermissionsForRun?.(runId, reason);
   }
 
+  /** Unfinished runs, and finished ones that still hold their environment or tools. */
+  unsettledRuns(isCleaning: (runId: string) => boolean): readonly {
+    readonly runId: string;
+    readonly sessionId: string;
+    readonly contextScopeId?: string;
+    readonly active: boolean;
+  }[] {
+    return [...this.recordsById.values()].flatMap((record) => {
+      const { runId, sessionId, releaseEnvironment } = record;
+      const active = isActive(record);
+      return active || releaseEnvironment !== undefined || isCleaning(runId)
+        ? [
+            {
+              runId,
+              sessionId,
+              contextScopeId: record.options.contextScopeId,
+              active,
+            },
+          ]
+        : [];
+    });
+  }
+
   hasActiveWork(): boolean {
     return this.activeBySession.size > 0 || this.hasPendingCleanup();
   }
@@ -644,6 +667,7 @@ export class RunManager {
         void release.then(
           () => {
             this.pendingEnvironmentReleases.delete(release);
+            record.releaseEnvironment = undefined;
           },
           (error: unknown) => {
             this.pendingEnvironmentReleases.delete(release);

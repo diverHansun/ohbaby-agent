@@ -9,6 +9,7 @@ import {
   type RunStreamProjectionOptions,
 } from "../ui-runtime/run-stream-adapter.js";
 import type { UiRuntimeComposition } from "../ui-runtime/types.js";
+import type { RuntimeExitWork } from "./exit-items.js";
 import type { NoticeDraft } from "./types.js";
 import type {
   SettingsConfigVersions,
@@ -211,6 +212,15 @@ export class InProcessRuntimeController {
         : []),
       ...(this.resolvedRuntime?.getActivityReasons() ?? []),
     ];
+  }
+
+  getExitWork(): RuntimeExitWork | undefined {
+    if (this.resolvedRuntime) return this.resolvedRuntime.getExitWork();
+    // An idle workspace has no runtime. During initialization there is work
+    // we cannot associate with a run yet, so the exit check must retry.
+    if (this.runtimePromise || this.admittedWork > 0)
+      return { runs: [], shellJobs: [], subagents: [], strayCleanup: true };
+    return undefined;
   }
 
   getActiveRunId(sessionId?: string): string | undefined {

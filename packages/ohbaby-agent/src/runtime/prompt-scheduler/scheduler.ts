@@ -997,6 +997,14 @@ export class WorkspacePromptScheduler {
     );
   }
 
+  /** Claimed prompts by session, from the claim until the result is saved. */
+  claimedPrompts(): ReadonlyMap<string, string> {
+    const claimed = new Map(this.activeBySession);
+    for (const [sessionId, { prompt }] of this.pendingFinalizations)
+      if (prompt) claimed.set(sessionId, prompt.promptId);
+    return claimed;
+  }
+
   getActivityReasons(): readonly string[] {
     return [
       ...[...this.activeBySession].map(
@@ -1236,10 +1244,14 @@ export class WorkspacePromptScheduler {
         try {
           const claimed = await this.commit(candidate.sessionId, async () => {
             if (
+              this.isClosed() ||
               this.options.isClaimPaused?.(candidate.sessionId) ||
               this.options.executionGate?.isHeld(candidate.sessionId)
             )
               return null;
+            // Before the durable claim, so no await separates this prompt's
+            // identity from its lease. Dropped below unless execution starts.
+            this.activeBySession.set(candidate.sessionId, candidate.promptId);
             const result = await this.options.store.claim(candidate.promptId);
             if (result) this.notify(result, this.options.onUpdated);
             if (result && this.options.executionGate) {
@@ -1271,7 +1283,6 @@ export class WorkspacePromptScheduler {
             }
             break;
           }
-          this.activeBySession.set(claimed.sessionId, claimed.promptId);
           const execution = this.executeClaimed(
             claimed,
             this.options.executionGate ? token : undefined,
@@ -1284,7 +1295,14 @@ export class WorkspacePromptScheduler {
               this.fault(error);
             });
         } finally {
-          if (!handedOff) this.options.executionGate?.release(token);
+          if (!handedOff) {
+            if (
+              this.activeBySession.get(candidate.sessionId) ===
+              candidate.promptId
+            )
+              this.activeBySession.delete(candidate.sessionId);
+            this.options.executionGate?.release(token);
+          }
         }
       }
     } finally {

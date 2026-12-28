@@ -219,6 +219,7 @@ import {
 } from "./prompt-context.js";
 import { formatUnknown } from "./runtime-format.js";
 import { createStreamBridgeRunEventSource } from "./stream-bridge-run-event-source.js";
+import type { RuntimeExitWork } from "../ui-inprocess/exit-items.js";
 import type { UiRuntimeComposition } from "./types.js";
 
 import { createPermissionSourcePort } from "./permission-source.js";
@@ -2269,6 +2270,17 @@ export async function createUiRuntimeComposition(
         );
     },
 
+    getExitWork(): RuntimeExitWork {
+      const { strayCleanup, subagents } = subagentHost.getExitWork();
+      return {
+        runs: runManager.unsettledRuns(
+          (runId) => toolScheduler.getRunCleanup(runId).cleaning === true,
+        ),
+        shellJobs: shellJobRegistry.getExitJobs(),
+        subagents,
+        strayCleanup: strayCleanup || pendingLifecycleCleanups.size > 0,
+      };
+    },
     getActivityReasons(): readonly string[] {
       return [
         ...(runManager.hasPendingCleanup()
