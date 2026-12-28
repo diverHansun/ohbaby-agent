@@ -1,66 +1,19 @@
 "use strict";
-const { join } = require("node:path");
-const { readFile, writeFile, rm } = require("node:fs/promises");
 const semver = require("semver");
-const {
-  detectCli,
-  exactVersion,
-  probeCli,
-  syncCli,
-} = require("./cli-sync.cjs");
+const cliSync = require("./cli-sync.cjs");
+const { exactVersion } = cliSync;
+const { clearPending, writePending } = require("./pending.cjs");
 
-const pendingFile = (dir) => join(dir, "update-pending.json");
-
-async function previousUpdate(dir, current, detect = probeCli) {
-  const path = pendingFile(dir);
-  let record;
-  try {
-    record = JSON.parse(await readFile(path, "utf8"));
-  } catch {
-    return;
-  }
-  // npm may still be replacing files after a timeout. Defer the CLI check
-  // to the next launch instead of encouraging a second concurrent install.
-  if (
-    record?.cli === "timeout" &&
-    Number.isSafeInteger(record.pid) &&
-    record.pid > 0
-  ) {
-    try {
-      process.kill(record.pid, 0);
-      return;
-    } catch (error) {
-      if (error.code !== "ESRCH") return;
-    }
-    // Windows may close the .cmd launcher with Electron while npm is still
-    // writing. Skip the automatic restart's check, then verify on next launch.
-    if (process.platform === "win32" && record.target === current) {
-      await writeFile(path, JSON.stringify({ ...record, pid: undefined }));
-      return;
-    }
-  }
-  let notice;
-  if (exactVersion(record?.target)) {
-    if (semver.lt(current, record.target)) notice = "retry";
-    else if (
-      [
-        "updated",
-        "failed",
-        "timeout",
-        "probe-timeout",
-        "unreadable",
-        "app-only",
-      ].includes(record.cli)
-    ) {
-      const cli = await detect();
-      // A slow launch is not evidence the user uninstalled the CLI. Keep the
-      // pending check until we know whether the terminal actually needs help.
-      if (cli === "probe-timeout") return;
-      if (cli?.version && semver.lt(cli.version, current)) notice = "cli";
-    }
-  }
-  await rm(path, { force: true });
-  return notice;
+// What this update may do about the command the user's terminal runs. A CLI we
+// could not identify is not the same as having none.
+function offer(found, target) {
+  if (!found) return {};
+  const version = exactVersion(found.version) ? found.version : undefined;
+  if (version && !semver.lt(version, target)) return {};
+  if (found.kind === "npm") return { status: "npm", version };
+  if (found.kind === "script" && version)
+    return { status: "linked", version, found };
+  return { status: "other", version };
 }
 
 // The updater owns the feed, cached download and installer. Only this process
@@ -74,8 +27,8 @@ function createUpdates({
   inspect,
   afterStop,
   canInstall,
-  detect = detectCli,
-  sync = syncCli,
+  detect = cliSync.detectCli,
+  prepareCli = cliSync.prepareCli,
   requiresMove = () => false,
 }) {
   let state = { status: "idle", currentVersion };
@@ -84,8 +37,10 @@ function createUpdates({
   let approval,
     downloaded,
     recovery,
-    synced,
     committing = false;
+  // The CLI half of this update. Only a "ready" one is handed over. Replacing
+  // the object also retires whatever was still being prepared for the old one.
+  let cli = {};
   // Our service has exited and taken the main window with it.
   let detached = false;
   // The stop made by this app did not end cleanly.
@@ -95,23 +50,45 @@ function createUpdates({
   updater.autoDownload = false;
   updater.autoInstallOnAppQuit = false;
 
+  function useCli(next) {
+    if (cli.status === "preparing") cli.control.abort();
+    cli = next;
+  }
+  function limitToApp() {
+    if (cli.status && cli.status !== "npm")
+      useCli({ status: "skipped", version: cli.version });
+  }
+  const waitingForCli = () => ["preparing", "failed"].includes(cli.status);
+
   function publish(status, fields = {}) {
-    state = { currentVersion, status, ...fields };
+    // The next check decides afresh what to do about the CLI.
+    if (status === "idle" || status === "error") useCli({});
+    state = {
+      ...fields,
+      currentVersion,
+      status,
+      cliStatus: cli.status,
+      cliVersion: cli.version,
+    };
     if (recovery) {
       state.recovery = true;
       // The check may finish before the recovery renderer first subscribes.
       if (status === "error") state.reason = recovery;
     }
     if (detached) state.detached = true;
-    if (synced === "updated") state.cliUpdated = true;
     changed(state);
   }
   function ready(fields = {}) {
+    // With our service gone, retrying is about getting this App back.
+    if (detached) limitToApp();
     publish("ready", { version: downloaded, ...fields });
   }
-  function failedInstall(detail, error) {
+  async function failedInstall(detail, error) {
     clearTimeout(installTimer);
     installTimer = undefined;
+    // Reopening must not race revocation of the old CLI hand-off.
+    if (detail !== "prepareError" && cli.status === "ready")
+      await revokeLink().catch(() => {});
     publish("error", {
       notice: "installFailed",
       detail,
@@ -123,6 +100,36 @@ function createUpdates({
       hint: "retryOpen",
       reopen: true,
     });
+  }
+  // This attempt may not switch the CLI any more, even if the user installs the
+  // App by hand later. The target stays, so a reopened old App can say why.
+  async function revokeLink() {
+    try {
+      await writePending(dir, { target: downloaded });
+    } catch {
+      await clearPending(dir);
+    }
+  }
+
+  // Runs beside the download while the service keeps working.
+  async function prepareLinked(target) {
+    const task = {
+      ...cli,
+      status: "preparing",
+      control: new AbortController(),
+    };
+    cli = task;
+    let prepared;
+    try {
+      prepared = await prepareCli(task.found, target, {
+        signal: task.control.signal,
+      });
+    } catch {
+      // Offered again as a retry below.
+    }
+    if (cli !== task) return;
+    cli = { ...task, status: prepared ? "ready" : "failed", prepared };
+    publish(state.status, state);
   }
   updater.on("error", (error) => {
     // Check/download also reject their promises. Native macOS installation
@@ -154,13 +161,12 @@ function createUpdates({
       const version = result.updateInfo.version;
       if (!exactVersion(version) || !semver.gt(version, currentVersion))
         throw new Error("Invalid version");
-      const cli = await detect().catch(() => null);
-      publish("available", {
-        version,
-        message: recovery,
-        cliVersion:
-          cli && semver.lt(cli.version, version) ? cli.version : undefined,
-      });
+      // Recovery only has to get the App running again.
+      const found = recovery
+        ? null
+        : await detect().catch(() => ({ kind: "other" }));
+      useCli(offer(found, version));
+      publish("available", { version, message: recovery });
     } catch {
       if (manual) publish("error", { notice: "checkFailed", hint: "tryAgain" });
       else publish(before.status, before);
@@ -226,6 +232,8 @@ function createUpdates({
     }
     if (ask && approved?.fingerprint !== fingerprint) {
       approval = { fingerprint };
+      // The new App would judge the same records again without the user.
+      limitToApp();
       ready({
         confirmUpdate: true,
         notice:
@@ -236,13 +244,14 @@ function createUpdates({
       });
       return;
     }
-    // The older CLI would judge the same records again without the user.
-    return { fingerprint, appOnly: ask || !!approved?.fingerprint };
+    return found;
   }
 
   async function install(confirm = false) {
     if (committing || confirm !== !!approval || !canInstall()) return;
     if (state.status === "available") {
+      // Leaving an unidentified CLI behind takes an explicit appOnly().
+      if (cli.status === "other") return;
       if (requiresMove()) {
         publish("error", {
           notice: "move",
@@ -250,6 +259,7 @@ function createUpdates({
         return;
       }
       const version = state.version;
+      if (cli.status === "linked") void prepareLinked(version);
       publish("downloading", { version, percent: 0 });
       try {
         await updater.downloadUpdate();
@@ -264,9 +274,10 @@ function createUpdates({
       downloaded = version;
       const background = state.background;
       ready();
+      // The only chance to go on by itself. After any wait the user restarts.
       if (background) return;
     }
-    if (state.status !== "ready" || !canInstall()) return;
+    if (state.status !== "ready" || waitingForCli() || !canInstall()) return;
     const approved = approval;
     approval = undefined;
     committing = true;
@@ -292,16 +303,7 @@ function createUpdates({
         version: downloaded,
         notice: process.platform === "linux" ? "password" : "installing",
       });
-      // Once per run: after a timeout npm may still be writing, and a retry
-      // must not start a second one beside it.
-      if (!target.appOnly)
-        synced ??= await sync(downloaded, join(dir, "cli-update.log")).catch(
-          () => "failed",
-        );
-      const result = synced ?? "app-only";
-      const cli = typeof result === "string" ? result : result.status;
-      const pid = cli === "timeout" ? result.pid : undefined;
-      // Syncing can take minutes. Look once more right before the hand-off.
+      // Look once more right before the hand-off.
       const last = await examine(0);
       if (last.kind === "blocked") {
         blocked(last.reason);
@@ -311,11 +313,21 @@ function createUpdates({
         ready({ notice: "recordsChanged" });
         return;
       }
-      await writeFile(
-        pendingFile(dir),
-        JSON.stringify({ target: downloaded, cli, pid }),
-        { mode: 0o600 },
-      );
+      const record = { target: downloaded };
+      if (cli.status === "ready") {
+        const { version, file, installDir, home, arch, candidateId } =
+          cli.prepared;
+        record.cli = {
+          version,
+          file,
+          installDir,
+          home,
+          arch,
+          candidateId,
+          fingerprint: last.fingerprint,
+        };
+      }
+      await writePending(dir, record);
       // Squirrel still needs this process to serve the ZIP and verify it.
       installTimer = setTimeout(
         () => failedInstall("installerTimeout"),
@@ -324,7 +336,10 @@ function createUpdates({
       installTimer.unref();
       updater.quitAndInstall(true, true);
     } catch (error) {
-      failedInstall(installTimer ? "installerError" : "prepareError", error);
+      await failedInstall(
+        installTimer ? "installerError" : "prepareError",
+        error,
+      );
     }
   }
 
@@ -341,6 +356,19 @@ function createUpdates({
     },
     check,
     install,
+    // The user leaves the CLI out of this update and goes on without it.
+    async appOnly() {
+      if (committing || approval || !canInstall()) return;
+      if (!["available", "ready"].includes(state.status)) return;
+      limitToApp();
+      await install();
+    },
+    retryCli() {
+      if (state.status !== "ready" || cli.status !== "failed") return;
+      void prepareLinked(downloaded);
+      ready();
+    },
+    // Closing the window. The download and the CLI may finish behind it.
     cancel() {
       if (state.status === "downloading" && !state.background)
         publish("downloading", { ...state, background: true });
@@ -355,4 +383,4 @@ function createUpdates({
     },
   };
 }
-module.exports = { createUpdates, previousUpdate };
+module.exports = { createUpdates };

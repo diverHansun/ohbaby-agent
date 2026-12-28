@@ -4,16 +4,34 @@ const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
 const {
   mkdtempSync,
+  mkdirSync,
   rmSync,
-  writeFileSync,
   readFileSync,
   existsSync,
 } = require("node:fs");
 const { tmpdir } = require("node:os");
-const { join, delimiter } = require("node:path");
-const { setTimeout: delay } = require("node:timers/promises");
-const { createUpdates, previousUpdate } = require("../src/update.cjs");
-const { detectCli, probeCli, syncCli } = require("../src/cli-sync.cjs");
+const { join } = require("node:path");
+const { setImmediate: settle } = require("node:timers/promises");
+const { createUpdates } = require("../src/update.cjs");
+
+// A script installation that this update may prepare and hand over.
+const terminal = {
+  kind: "script",
+  version: "0.1.25",
+  file: "/secret/bin/ohbaby",
+  installDir: "/secret/cli",
+  home: "/secret/home",
+  arch: "arm64",
+};
+const link = {
+  version: "0.1.25",
+  file: "/secret/bin/ohbaby",
+  installDir: "/secret/cli",
+  home: "/secret/home",
+  arch: "arm64",
+  candidateId: "id-1",
+  fingerprint: "a",
+};
 
 function fixture(t, options = {}) {
   const dir = mkdtempSync(join(tmpdir(), "ohbaby update "));
@@ -43,9 +61,9 @@ function fixture(t, options = {}) {
     },
     inspect: async () => ({ kind: "clear", fingerprint: "a" }),
     afterStop: () => calls.push("detach"),
-    sync: async (target) => {
-      calls.push(target);
-      return "failed";
+    prepareCli: async (cli, target) => {
+      calls.push("prepare " + target);
+      return { ...cli, candidateId: "id-1" };
     },
     canInstall: () => true,
     ...options,
@@ -105,7 +123,6 @@ test("a closed download stays ready even when reopened; one download and a singl
     "download",
     "stop",
     "detach",
-    "0.1.27",
     ["install", true, true],
   ]);
 });
@@ -173,6 +190,7 @@ test("unverified stop or a still-running daemon blocks installation", async (t) 
 });
 
 const installed = ["install", true, true];
+const prepared = ["check", "prepare 0.1.27", "download"];
 const pending = (dir) =>
   JSON.parse(readFileSync(join(dir, "update-pending.json"), "utf8"));
 
@@ -185,6 +203,7 @@ test("a stop that ends uncleanly aborts this round, and one click updates only t
     const waits = [];
     let running = true;
     const { updates, calls, dir } = fixture(t, {
+      detect: async () => terminal,
       stop: async () => {
         if (!running) return { status: "absent" };
         running = false;
@@ -197,19 +216,20 @@ test("a stop that ends uncleanly aborts this round, and one click updates only t
     });
     await updates.check();
     await updates.install();
-    assert.deepEqual(calls, ["check", "download", "detach"]);
+    assert.deepEqual(calls, [...prepared, "detach"]);
     const state = updates.getState();
     assert.equal(state.status, "ready");
     assert.equal(state.notice, "cleanupUnconfirmed");
     assert.equal(state.confirmUpdate, true);
     assert.equal(state.detached, true);
+    assert.equal(state.cliStatus, "skipped");
     assert.equal(existsSync(join(dir, "update-pending.json")), false);
     // Only the confirmation counts, and only once.
     await updates.install();
-    assert.equal(calls.length, 3);
+    assert.equal(calls.length, 4);
     await Promise.all([updates.install(true), updates.install(true)]);
-    assert.deepEqual(calls, ["check", "download", "detach", installed]);
-    assert.equal(pending(dir).cli, "app-only");
+    assert.deepEqual(calls, [...prepared, "detach", installed]);
+    assert.deepEqual(pending(dir), { target: "0.1.27" });
     assert.deepEqual(waits, [0, 12_000, 0]);
   }
 });
@@ -272,64 +292,84 @@ test("a live, unverified or unreadable service cannot be confirmed away", async 
   }
 });
 
-test("a change while the CLI syncs stops the hand-off without syncing twice", async (t) => {
+test("a change right before the hand-off cancels it, and the retry updates only the App", async (t) => {
   for (const [change, notice] of [
     [{ kind: "blocked" }, "other"],
     [{ kind: "clear", fingerprint: "b" }, "recordsChanged"],
   ]) {
-    let found = { kind: "clear", fingerprint: "a" };
+    let checks = 0;
     let running = true;
     const { updates, calls, dir } = fixture(t, {
+      detect: async () => {
+        calls.push("detect");
+        return terminal;
+      },
       stop: async () => {
         const status = running ? "stopped" : "absent";
         running = false;
         return { status, exited: status === "stopped" };
       },
-      inspect: async () => found,
-      sync: async () => {
-        calls.push("sync");
-        found = change;
-        return "updated";
-      },
+      inspect: async () =>
+        ++checks === 2 ? change : { kind: "clear", fingerprint: "a" },
     });
     await updates.check();
     await updates.install();
-    assert.deepEqual(calls, ["check", "download", "detach", "sync"]);
+    const first = ["check", "detect", "prepare 0.1.27", "download", "detach"];
+    assert.deepEqual(calls, first);
     const state = updates.getState();
     assert.equal(state.status, "ready");
     assert.equal(state.notice, notice);
-    assert.equal(state.cliUpdated, true);
+    assert.equal(state.cliStatus, "skipped");
     assert.equal(existsSync(join(dir, "update-pending.json")), false);
     assert.equal(updates.blocking, false);
-    found = { kind: "clear", fingerprint: "c" };
     await updates.install();
-    assert.deepEqual(calls.slice(3), ["sync", installed]);
-    assert.equal(pending(dir).cli, "updated");
+    assert.deepEqual(calls, [...first, installed]);
+    assert.deepEqual(pending(dir), { target: "0.1.27" });
   }
 });
 
-test("block quitting until sync finishes, surface late native installation errors", async (t) => {
+test("block quitting until the hand-off, and a failed installer ends the CLI's permission", async (t) => {
   const wait = Promise.withResolvers();
-  const { updates, updater, calls } = fixture(t, {
-    sync: () => wait.promise,
+  const { updates, updater, calls, dir } = fixture(t, {
+    detect: async () => terminal,
+    stop: () => wait.promise,
   });
   await updates.check();
   const installing = updates.install();
-  await delay(1);
+  await settle();
   assert.equal(updates.blocking, true);
-  assert.equal(calls.at(-1), "detach");
-  wait.reject(new Error("cannot run CLI"));
+  assert.deepEqual(calls, prepared);
+  wait.resolve({ status: "stopped", exited: true });
   await installing;
   assert.equal(updates.blocking, true);
-  assert.deepEqual(calls.at(-1), ["install", true, true]);
+  assert.deepEqual(calls.at(-1), installed);
+  assert.deepEqual(pending(dir), { target: "0.1.27", cli: link });
   updater.emit(
     "error",
     Object.assign(new Error("private path"), { code: "EACCES" }),
   );
-  assert.equal(updates.getState().reopen, true);
-  assert.equal(updates.getState().detail, "installerError");
-  assert.equal(updates.getState().errorCode, "EACCES");
-  assert.doesNotMatch(JSON.stringify(updates.getState()), /private path/);
+  assert.equal(updates.blocking, true);
+  for (let i = 0; i < 500 && updates.blocking; i++) await settle();
+  const state = updates.getState();
+  assert.equal(state.reopen, true);
+  assert.equal(state.detail, "installerError");
+  assert.equal(state.errorCode, "EACCES");
+  assert.equal(state.cliStatus, undefined);
+  assert.doesNotMatch(JSON.stringify(state), /private path|secret/);
+  assert.equal(updates.blocking, false);
+  // The old App still learns from the target that it was not replaced.
+  assert.deepEqual(pending(dir), { target: "0.1.27" });
+});
+
+test("never hand off without a reliable record", async (t) => {
+  const { updates, calls, dir } = fixture(t, { detect: async () => terminal });
+  // No file can replace a directory that is not empty.
+  mkdirSync(join(dir, "update-pending.json", "taken"), { recursive: true });
+  await updates.check();
+  await updates.install();
+  assert.deepEqual(calls, [...prepared, "stop", "detach"]);
+  const { status, detail, reopen } = updates.getState();
+  assert.deepEqual([status, detail, reopen], ["error", "prepareError", true]);
   assert.equal(updates.blocking, false);
 });
 
@@ -342,167 +382,229 @@ test("let the native installer quit only once it takes over", async (t) => {
   assert.equal(updates.blocking, false);
 });
 
-test("only verify real attempts and report the actual versions once", async (t) => {
-  const { dir } = fixture(t);
-  const verify = (version, cli = "timeout", current = "0.1.27") => {
-    writeFileSync(
-      join(dir, "update-pending.json"),
-      JSON.stringify({ target: "0.1.27", cli }),
-    );
-    return previousUpdate(dir, current, async () =>
-      version ? { version } : null,
-    );
-  };
-  assert.equal(await previousUpdate(dir, "0.1.26"), undefined);
-  assert.equal(await verify("0.1.26", "skipped"), undefined);
-  assert.equal(await verify("0.1.26", "failed", "0.1.26"), "retry");
-  assert.equal(await verify("0.1.26"), "cli");
-  assert.equal(await verify("0.1.26", "app-only"), "cli");
-  assert.equal(await verify("0.1.27", "app-only"), undefined);
-  assert.equal(await previousUpdate(dir, "0.1.27"), undefined);
-  assert.equal(await verify("0.1.27"), undefined);
-  assert.equal(await verify(null), undefined);
-});
-
-test("a CLI probe timeout retains the pending check until the version is known", async (t) => {
-  const { dir } = fixture(t);
-  const pending = join(dir, "update-pending.json");
-  for (const outcome of ["missing", "probe-timeout", "unreadable"]) {
-    const detect = async () => outcome;
-    assert.equal(
-      await syncCli("0.1.27", join(dir, "log"), { detect }),
-      outcome,
+test("only an older script CLI is linked, and an unknown one needs an explicit choice", async (t) => {
+  for (const [found, status, version] of [
+    [null],
+    [terminal, "linked", "0.1.25"],
+    [{ ...terminal, version: "0.1.27" }],
+    [{ ...terminal, version: "0.1.28" }],
+    [{ kind: "npm", version: "0.1.25", file: "/secret" }, "npm", "0.1.25"],
+    [{ kind: "npm", version: "0.1.27", file: "/secret" }],
+    [{ kind: "other", version: "0.1.20", file: "/secret" }, "other", "0.1.20"],
+    [{ kind: "other", file: "/secret" }, "other"],
+    [new Error("timeout"), "other"],
+  ]) {
+    const { updates, calls, dir } = fixture(t, {
+      detect: async () => {
+        if (found instanceof Error) throw found;
+        return found;
+      },
+    });
+    await updates.check();
+    const state = updates.getState();
+    assert.equal(state.status, "available");
+    assert.equal(state.cliStatus, status);
+    assert.equal(state.cliVersion, version);
+    assert.doesNotMatch(JSON.stringify(state), /secret/);
+    await updates.install();
+    if (status === "other") {
+      assert.deepEqual(calls, ["check"]);
+      await updates.appOnly();
+      assert.equal(updates.getState().cliStatus, "skipped");
+    }
+    assert.equal(calls.includes("prepare 0.1.27"), status === "linked");
+    assert.deepEqual(calls.at(-1), installed);
+    assert.deepEqual(
+      pending(dir),
+      status === "linked"
+        ? { target: "0.1.27", cli: link }
+        : { target: "0.1.27" },
     );
   }
-  writeFileSync(
-    pending,
-    JSON.stringify({ target: "0.1.27", cli: "probe-timeout" }),
-  );
-  assert.equal(
-    await previousUpdate(dir, "0.1.27", async () => "probe-timeout"),
-    undefined,
-  );
-  assert.equal(existsSync(pending), true);
-  assert.equal(
-    await previousUpdate(dir, "0.1.27", async () => ({ version: "0.1.26" })),
-    "cli",
-  );
-  assert.equal(existsSync(pending), false);
 });
 
-test("never install a missing, unreadable, current or newer CLI", async (t) => {
-  const { dir } = fixture(t);
-  const log = join(dir, "log");
-  assert.equal(await detectCli(dir), null);
-  assert.equal(await probeCli(dir), "missing");
-  for (const version of [null, "0.1.27", "0.1.28"]) {
-    const detect = async () =>
-      version ? { version, file: "unreachable" } : null;
-    assert.equal(await syncCli("0.1.27", log, { detect }), "skipped");
-  }
-  assert.equal(existsSync(log), false);
-});
-
-test("probe and update only the first external CLI, preserving PATH", async (t) => {
-  const { dir } = fixture(t),
-    second = fixture(t).dir;
-  const path = [dir, second].join(delimiter);
-  const win = process.platform === "win32";
-  const file = join(dir, win ? "ohbaby.cmd" : "ohbaby");
-  const log = join(dir, "log");
-  const detect = () => detectCli(path);
-  const launcher = (version) =>
-    win
-      ? '@echo off\r\nif "%~1"=="--version" (echo ' +
-        version +
-        ") else (echo %~1 %~2 %~3 %OHBABY_NO_MODIFY_PATH%)\r\n"
-      : '#!/bin/sh\nif [ "$1" = --version ]; then echo ' +
-        version +
-        '; else echo "$@ $OHBABY_NO_MODIFY_PATH"; fi\n';
-  writeFileSync(file, launcher("bad"), { mode: 0o755 });
-  writeFileSync(
-    join(second, win ? "ohbaby.cmd" : "ohbaby"),
-    launcher("0.1.22"),
-    { mode: 0o755 },
-  );
-  assert.equal(await detect(), null);
-  assert.equal(await probeCli(path), "unreadable");
-  writeFileSync(file, launcher("0.1.26"));
-  assert.deepEqual(await detect(), { file, version: "0.1.26" });
-  assert.equal(await syncCli("0.1.27", log, { detect }), "updated");
-  assert.equal(readFileSync(log, "utf8").trim(), "update 0.1.27 -y 1");
-});
-
-test(
-  "Windows probes a slow CLI and logs both streams of its Node child",
-  {
-    skip: process.platform !== "win32",
-  },
-  async (t) => {
-    const { dir } = fixture(t);
-    const file = join(dir, "ohbaby.cmd");
-    const log = join(dir, "update & %PATH% !.log");
-    writeFileSync(
-      file,
-      '@echo off\r\n"' + process.execPath + '" "%~dp0cli.cjs" %*\r\n',
-    );
-    writeFileSync(
-      join(dir, "cli.cjs"),
-      [
-        'if (process.argv[2] === "--version") setTimeout(() => console.log("0.1.26"), 3700);',
-        'else { console.log(process.argv.slice(2).join(" ")); console.error("diagnostics"); process.exitCode = 1; }',
-      ].join("\n"),
-    );
-    assert.equal(await probeCli(dir, 20), "probe-timeout");
-    assert.equal(
-      await syncCli("0.1.27", log, { detect: () => probeCli(dir) }),
-      "failed",
-    );
-    assert.match(
-      readFileSync(log, "utf8"),
-      /update 0\.1\.27 -y\r?\ndiagnostics/,
-    );
-  },
-);
-
-test("a timed-out installer can finish writing to its log", async (t) => {
-  const { dir } = fixture(t);
-  const win = process.platform === "win32";
-  const file = join(dir, win ? "ohbaby.cmd" : "ohbaby"),
-    log = join(dir, "log");
-  const script = win
-    ? '@echo off\r\n"' +
-      process.execPath +
-      '" -e "setTimeout(() => console.log(\'finished\'), 500)"\r\n'
-    : "#!/bin/sh\nsleep .2\necho finished\n";
-  writeFileSync(file, script, {
-    mode: 0o755,
+// Lets a test decide when each half of the update is done.
+function pausedFixture(t, options) {
+  const download = Promise.withResolvers();
+  const jobs = [];
+  const parts = fixture(t, {
+    detect: async () => terminal,
+    prepareCli: (cli, target, { signal }) => {
+      parts.calls.push("prepare " + target);
+      const job = Promise.withResolvers();
+      job.signal = signal;
+      job.done = () => job.resolve({ ...cli, candidateId: "id-1" });
+      jobs.push(job);
+      return job.promise;
+    },
+    ...options,
   });
-  const detect = async () => ({ file, version: "0.1.26" });
-  const result = await syncCli("0.1.27", log, { detect, timeout: 20 });
-  assert.equal(result.status, "timeout");
-  const pending = join(dir, "update-pending.json");
-  writeFileSync(
-    pending,
-    JSON.stringify({ target: "0.1.27", cli: "timeout", pid: result.pid }),
-  );
-  assert.equal(await previousUpdate(dir, "0.1.27", detect), undefined);
-  assert.equal(existsSync(pending), true);
-  for (let i = 0; i < 500 && !readFileSync(log, "utf8"); i++) await delay(20);
-  assert.match(readFileSync(log, "utf8"), /finished/);
-  if (win) {
-    // Electron may have closed the shim before its Node child is done.
-    const { pid } = require("node:child_process").spawnSync(
-      process.execPath,
-      ["-v"],
-      { windowsHide: true },
-    );
-    writeFileSync(
-      pending,
-      JSON.stringify({ target: "0.1.27", cli: "timeout", pid }),
-    );
-    assert.equal(await previousUpdate(dir, "0.1.27", detect), undefined);
-    assert.equal(await previousUpdate(dir, "0.1.27", detect), "cli");
-    assert.equal(existsSync(pending), false);
+  parts.updater.downloadUpdate = () => {
+    parts.calls.push("download");
+    return download.promise;
+  };
+  return { ...parts, download, jobs };
+}
+
+test("go on once if the CLI was ready before the App", async (t) => {
+  const { updates, updater, calls, dir, download, jobs } = pausedFixture(t);
+  await updates.check();
+  const installing = updates.install();
+  assert.equal(updates.getState().cliStatus, "preparing");
+  updater.emit("download-progress", { percent: 47 });
+  jobs[0].done();
+  await settle();
+  assert.equal(updates.getState().status, "downloading");
+  assert.equal(updates.getState().percent, 47);
+  assert.equal(updates.getState().cliStatus, "ready");
+  assert.deepEqual(calls, prepared);
+  download.resolve();
+  await installing;
+  assert.deepEqual(calls, [...prepared, "stop", "detach", installed]);
+  assert.deepEqual(pending(dir), { target: "0.1.27", cli: link });
+});
+
+test("a CLI that needs longer or fails keeps the service up until the user restarts", async (t) => {
+  for (const failsFirst of [true, false]) {
+    const { updates, calls, dir, download, jobs } = pausedFixture(t);
+    await updates.check();
+    const installing = updates.install();
+    if (failsFirst) {
+      jobs[0].reject(new Error("/secret"));
+      await settle();
+      // The App is still on its way. Nothing to decide yet.
+      updates.retryCli();
+      assert.equal(updates.getState().status, "downloading");
+    }
+    download.resolve();
+    await installing;
+    assert.equal(updates.getState().status, "ready");
+    if (!failsFirst) {
+      assert.equal(updates.getState().cliStatus, "preparing");
+      await updates.install();
+      updates.retryCli();
+      jobs[0].reject(new Error("/secret"));
+      await settle();
+    }
+    assert.equal(updates.getState().cliStatus, "failed");
+    assert.doesNotMatch(JSON.stringify(updates.getState()), /secret/);
+    await updates.install();
+    assert.deepEqual(calls, prepared);
+
+    // Only the CLI is prepared again, and only once at a time.
+    updates.retryCli();
+    updates.retryCli();
+    assert.equal(updates.getState().cliStatus, "preparing");
+    jobs[1].done();
+    await settle();
+    assert.equal(updates.getState().cliStatus, "ready");
+    assert.deepEqual(calls, [...prepared, "prepare 0.1.27"]);
+    await updates.install();
+    assert.deepEqual(calls.slice(4), ["stop", "detach", installed]);
+    assert.deepEqual(pending(dir), { target: "0.1.27", cli: link });
   }
+});
+
+test("both halves finish behind a closed window but never restart by themselves", async (t) => {
+  for (const cliFirst of [true, false]) {
+    const { updates, calls, dir, download, jobs } = pausedFixture(t);
+    await updates.check();
+    const installing = updates.install();
+    updates.cancel();
+    if (cliFirst) jobs[0].done();
+    await settle();
+    download.resolve();
+    await installing;
+    jobs[0].done();
+    await settle();
+    assert.equal(jobs[0].signal.aborted, false);
+    assert.equal(updates.getState().status, "ready");
+    assert.equal(updates.getState().cliStatus, "ready");
+    assert.deepEqual(calls, prepared);
+    await updates.install();
+    assert.deepEqual(pending(dir).cli, link);
+  }
+});
+
+test("choosing only the App before the download never prepares a CLI", async (t) => {
+  const { updates, calls, dir } = fixture(t, { detect: async () => terminal });
+  await updates.check();
+  await updates.appOnly();
+  assert.deepEqual(calls, ["check", "download", "stop", "detach", installed]);
+  assert.deepEqual(pending(dir), { target: "0.1.27" });
+});
+
+test("a late CLI result cannot undo the choice to update only the App", async (t) => {
+  for (const late of ["done", "reject"]) {
+    let asked = false;
+    const { updates, calls, dir, download, jobs } = pausedFixture(t, {
+      stop: async (token) => {
+        asked = !token;
+        return asked
+          ? { status: "confirm", confirmation: "active" }
+          : { status: "stopped", exited: true };
+      },
+    });
+    await updates.check();
+    const installing = updates.install();
+    download.resolve();
+    await installing;
+    await updates.appOnly();
+    assert.equal(asked, true);
+    assert.equal(jobs[0].signal.aborted, true);
+    const state = updates.getState();
+    assert.equal(state.confirmStop, true);
+    assert.equal(state.cliStatus, "skipped");
+    jobs[0][late](new Error("late"));
+    await settle();
+    // Not even a new state: the question on screen stays as it is.
+    assert.equal(updates.getState(), state);
+    await updates.appOnly();
+    updates.retryCli();
+    assert.equal(updates.getState(), state);
+    await updates.install(true);
+    assert.deepEqual(calls, [...prepared, "detach", installed]);
+    assert.deepEqual(pending(dir), { target: "0.1.27" });
+  }
+});
+
+test("a failed download gives up the CLI too, and a new attempt starts over", async (t) => {
+  const { updates, updater, calls, dir, download, jobs } = pausedFixture(t);
+  await updates.check();
+  const installing = updates.install();
+  download.reject(new Error("offline"));
+  await installing;
+  const state = updates.getState();
+  assert.equal(state.notice, "downloadFailed");
+  assert.equal(state.cliStatus, undefined);
+  assert.equal(jobs[0].signal.aborted, true);
+  jobs[0].done();
+  await settle();
+  assert.equal(updates.getState(), state);
+  await updates.install();
+  await updates.appOnly();
+  assert.deepEqual(calls, prepared);
+
+  updater.downloadUpdate = async () => {};
+  await updates.check();
+  assert.equal(updates.getState().cliStatus, "linked");
+  const again = updates.install();
+  jobs[1].done();
+  await again;
+  // Which half came first is up to chance here. Either way both are complete.
+  await updates.install();
+  assert.deepEqual(calls.at(-1), installed);
+  assert.deepEqual(pending(dir).cli, link);
+});
+
+test("recovery never looks for a CLI", async (t) => {
+  const { updates, calls, dir } = fixture(t, {
+    detect: () => assert.fail("must not wait for the CLI"),
+  });
+  await updates.recover("The database is newer.");
+  assert.equal(updates.getState().status, "available");
+  assert.equal(updates.getState().cliStatus, undefined);
+  await updates.install();
+  assert.deepEqual(calls, ["check", "download", "stop", "detach", installed]);
+  assert.deepEqual(pending(dir), { target: "0.1.27" });
 });
