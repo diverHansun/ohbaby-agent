@@ -96,7 +96,7 @@ function createRuntime(): CreatedRuntime {
     openUrl,
     readDaemonStatus,
     readStdin: (): Promise<string> => Promise.resolve(""),
-    renderTerminalUi: vi.fn(),
+    loadTerminalUi: vi.fn(),
     setExitCode: vi.fn(),
     startDaemonServer,
     stderr: { write: (chunk: string): number => stderr.push(chunk) },

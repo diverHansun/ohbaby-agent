@@ -100,6 +100,25 @@ export interface TerminalUiLifecycle {
   readonly unmount?: () => void;
 }
 
+interface CliTerminalUi {
+  /** Terminal capability probes that must finish before Ink owns stdin. */
+  readonly prepareTerminalUi?: () => Promise<void>;
+  readonly renderTerminalUi: (options: {
+    readonly initialPermission?: UiInitialPermission;
+    /** Connected to a daemon with --remote-port. */
+    readonly remote?: boolean;
+    readonly reportDurationClockAnomaly?: (identity: string) => void;
+    readonly pendingPromptWorkspace?: string;
+    readonly clearOnStart?: boolean;
+    readonly client: CoreAPI;
+    readonly initialNotices?: readonly string[];
+    readonly subscribeEvents: (handler: UiEventHandler) => UiUnsubscribe;
+    readonly subscribeDiagnosticsUnavailable?: (
+      listener: () => void,
+    ) => () => void;
+  }) => TerminalUiLifecycle;
+}
+
 export type CliStartupUpdateDecision = "continue" | "exit";
 
 /** Startup update hooks used only by the local TUI and `serve start`. */
@@ -144,22 +163,8 @@ export interface CliCommandRuntime {
   readonly openUrl: (url: string) => Promise<void>;
   readonly readDaemonStatus: () => Promise<CliDaemonState | undefined>;
   readonly readStdin: () => Promise<string>;
-  /** Terminal capability probes that must finish before Ink owns stdin. */
-  readonly prepareTerminalUi?: () => Promise<void>;
-  readonly renderTerminalUi: (options: {
-    readonly initialPermission?: UiInitialPermission;
-    /** Connected to a daemon with --remote-port. */
-    readonly remote?: boolean;
-    readonly reportDurationClockAnomaly?: (identity: string) => void;
-    readonly pendingPromptWorkspace?: string;
-    readonly clearOnStart?: boolean;
-    readonly client: CoreAPI;
-    readonly initialNotices?: readonly string[];
-    readonly subscribeEvents: (handler: UiEventHandler) => UiUnsubscribe;
-    readonly subscribeDiagnosticsUnavailable?: (
-      listener: () => void,
-    ) => () => void;
-  }) => TerminalUiLifecycle;
+  /** Loads React, Ink and the terminal UI, which other commands do without. */
+  readonly loadTerminalUi: () => Promise<CliTerminalUi>;
   readonly setExitCode: (code: number) => void;
   readonly showServeCoexistenceNotice?: () => Promise<void>;
   readonly takeStartupNotices?: () => readonly string[];

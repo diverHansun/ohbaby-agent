@@ -1,21 +1,24 @@
 /**
- * React picks its build from NODE_ENV when it is first loaded, and falls back
- * to the development one, which takes about three times as long per redraw.
- * bin.ts imports this file before anything that loads React, and none of its
- * own code runs until NODE_ENV is put back: commands the agent runs inherit
- * it, and `npm install` would skip a project's development dependencies.
+ * React selects its build on first import. Use the value from CLI startup,
+ * before project configuration, defaulting to production for fast redraws.
+ * Restore only NODE_ENV before the core host or a child command can inherit it.
  */
-if (process.env.NODE_ENV === undefined) {
-  process.env.NODE_ENV = "production";
+export async function preloadReact(
+  initialNodeEnv: string | undefined,
+): Promise<void> {
+  const current = process.env.NODE_ENV;
+  process.env.NODE_ENV = initialNodeEnv ?? "production";
   try {
-    await Promise.all([
+    // Keep the selection in effect until every import settles, even on failure.
+    const results = await Promise.allSettled([
       import("react"),
       import("react/jsx-runtime"),
       import("ink"),
     ]);
+    for (const result of results)
+      if (result.status === "rejected") throw result.reason;
   } finally {
-    delete process.env.NODE_ENV;
+    if (current === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = current;
   }
 }
-
-export {};

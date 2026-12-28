@@ -11,6 +11,7 @@ interface Harness {
   readonly order: string[];
   readonly stderr: string[];
   readonly installSystemProxy: ReturnType<typeof vi.fn>;
+  readonly preloadReact: ReturnType<typeof vi.fn>;
   readonly renderTerminalUi: ReturnType<typeof vi.fn>;
   readonly runAutomaticUpdate: ReturnType<typeof vi.fn>;
 }
@@ -20,11 +21,13 @@ let home: string;
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "ohbaby-startup-update-"));
   vi.stubEnv("OHBABY_NO_UPDATE_CHECK", "");
+  vi.stubEnv("NODE_ENV", "from-user");
 });
 
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.doUnmock("./cli/commands/update.js");
+  vi.doUnmock("./react-production.js");
   vi.doUnmock("./tui/index.js");
   vi.resetModules();
   rmSync(home, { recursive: true, force: true });
@@ -68,7 +71,15 @@ async function run(
     ...(await importOriginal<typeof import("./cli/commands/update.js")>()),
     runAutomaticUpdate,
   }));
-  vi.doMock("./tui/index.js", () => ({ renderTerminalUi }));
+  const preloadReact = vi.fn(() => {
+    order.push("react");
+    return Promise.resolve();
+  });
+  vi.doMock("./react-production.js", () => ({ preloadReact }));
+  vi.doMock("./tui/index.js", () => {
+    order.push("ui");
+    return { renderTerminalUi };
+  });
   const installSystemProxy = vi.fn(() => {
     order.push("proxy");
     return Promise.resolve({ dispose: (): Promise<void> => Promise.resolve() });
@@ -93,7 +104,9 @@ async function run(
         };
       },
       installSystemProxy,
-      loadRuntimeEnvIntoProcessEnv: () => undefined,
+      loadRuntimeEnvIntoProcessEnv: () => {
+        vi.stubEnv("NODE_ENV", "from-project");
+      },
       readServeCoexistenceNotice: () => Promise.resolve(undefined),
       resolveOhbabyHome: () => home,
       readDaemonStatus: () => Promise.resolve(undefined),
@@ -119,6 +132,7 @@ async function run(
     home,
     installSystemProxy,
     order,
+    preloadReact,
     renderTerminalUi,
     runAutomaticUpdate,
     stderr,
@@ -175,7 +189,15 @@ describe("startup update wiring", () => {
 
     const harness = await run([], "continue");
 
-    expect(harness.order).toEqual(["proxy", "auto-update", "host", "render"]);
+    expect(harness.order).toEqual([
+      "proxy",
+      "auto-update",
+      "react",
+      "ui",
+      "host",
+      "render",
+    ]);
+    expect(harness.preloadReact).toHaveBeenCalledWith("from-user");
     expect(harness.stderr.join("")).toContain("Preflight blocked");
     expect(initialNotices(harness)).toContain(
       "Preflight blocked: daemon is busy.",
@@ -189,7 +211,7 @@ describe("startup update wiring", () => {
     const harness = await run([]);
 
     expect(harness.runAutomaticUpdate).not.toHaveBeenCalled();
-    expect(harness.order).toEqual(["proxy", "host", "render"]);
+    expect(harness.order).toEqual(["react", "ui", "proxy", "host", "render"]);
     expect(initialNotices(harness)).toEqual([]);
   });
 
@@ -198,6 +220,7 @@ describe("startup update wiring", () => {
 
     const harness = await run(["serve", "--no-open"]);
 
+    expect(harness.order).toEqual(["proxy", "server"]);
     expect(harness.runAutomaticUpdate).not.toHaveBeenCalled();
     expect(harness.stderr.join("")).toContain(NEWER_VERSION);
   });
@@ -211,11 +234,13 @@ describe("startup update wiring", () => {
     ["serve", "ps"],
     ["update", "--help"],
     ["uninstall", "--help"],
-  ])("does not print a cached notice for %s", async (...argv) => {
+  ])("skips the cached notice and the terminal UI for %s", async (...argv) => {
     writeCache({ autoUpdate: true });
 
     const harness = await run(argv);
 
+    expect(harness.order).not.toContain("react");
+    expect(harness.order).not.toContain("ui");
     expect(harness.runAutomaticUpdate).not.toHaveBeenCalled();
     expect(harness.stderr.join("")).not.toContain(NEWER_VERSION);
   });

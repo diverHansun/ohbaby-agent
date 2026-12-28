@@ -20,10 +20,13 @@ it("unmounts and disposes the remote TUI after an explicit daemon disconnect", a
   const dispose = vi.fn(() => Promise.resolve());
   const runtime = {
     createCoreHost: () => ({ remoteDisconnected: connection.signal, dispose }),
-    renderTerminalUi: () => ({
-      unmount,
-      waitUntilExit: (): Promise<void> => exited,
-    }),
+    loadTerminalUi: () =>
+      Promise.resolve({
+        renderTerminalUi: () => ({
+          unmount,
+          waitUntilExit: (): Promise<void> => exited,
+        }),
+      }),
   } as unknown as CliCommandRuntime;
   const running = createTerminalCommand(runtime).handler({
     remotePort: 4096,
@@ -65,10 +68,13 @@ it.each(exitSignals)(
         },
         dispose,
       }),
-      renderTerminalUi: () => ({
-        unmount,
-        waitUntilExit: (): Promise<void> => drained,
-      }),
+      loadTerminalUi: () =>
+        Promise.resolve({
+          renderTerminalUi: () => ({
+            unmount,
+            waitUntilExit: (): Promise<void> => drained,
+          }),
+        }),
       onHostShutdownComplete,
       stderr: { write: vi.fn() },
     } as unknown as CliCommandRuntime;

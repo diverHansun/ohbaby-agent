@@ -87,6 +87,8 @@ export function createTerminalCommand(
         }
       }
       const updateNotice = runtime.startupUpdate?.readNotice();
+      // Before the host: loading briefly changes the environment it would inherit.
+      const terminalUi = await runtime.loadTerminalUi();
       const host = await runtime.createCoreHost({
         ...(args.continue === true ? { continue: true } : {}),
         diagnosticsRole: "tui",
@@ -115,8 +117,8 @@ export function createTerminalCommand(
         unmount?.();
       });
       try {
-        await runtime.prepareTerminalUi?.();
-        const instance = runtime.renderTerminalUi({
+        await terminalUi.prepareTerminalUi?.();
+        const instance = terminalUi.renderTerminalUi({
           ...((args.mode ?? args.permission) && {
             initialPermission: {
               ...(args.mode && { mode: args.mode }),
