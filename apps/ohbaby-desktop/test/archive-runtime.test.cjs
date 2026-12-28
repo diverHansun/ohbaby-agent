@@ -39,7 +39,7 @@ const outside = [
 ];
 
 test("the archive keeps every file the system opens itself outside", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "ohbaby archive 中文 "));
+  const root = await mkdtemp(join(tmpdir(), "ohbaby [ci] archive 中文 "));
   t.after(() => rm(root, { recursive: true, force: true }));
   const stage = join(root, "stage");
   for (const name of [...packed, ...outside]) {
@@ -52,7 +52,11 @@ test("the archive keeps every file the system opens itself outside", async (t) =
   await writeFile(join(stage, "pnpm-lock.yaml"), "lock");
 
   const target = join(root, "runtime.asar");
+  await mkdir(target + ".unpacked");
+  const stale = join(target + ".unpacked", "obsolete");
+  await writeFile(stale, "old");
   await archiveRuntime(stage, target);
+  assert.equal(existsSync(stale), false);
 
   const real = (name) => join(target + ".unpacked", "node_modules", name);
   assert.equal(existsSync(join(target + ".unpacked", "pnpm-lock.yaml")), false);

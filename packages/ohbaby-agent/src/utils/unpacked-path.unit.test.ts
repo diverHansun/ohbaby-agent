@@ -15,7 +15,9 @@ it("does not redirect a regular CLI under a directory named runtime.asar", () =>
 describe("bundled programs in a packaged app", () => {
   let root: string;
   beforeEach(async () => {
-    root = await fs.mkdtemp(path.join(os.tmpdir(), "ohbaby-unpacked-"));
+    root = await fs.realpath(
+      await fs.mkdtemp(path.join(os.tmpdir(), "ohbaby-unpacked-")),
+    );
     vi.stubGlobal("process", { ...process, resourcesPath: root });
     const archived = (name: string): string =>
       path.join(root, "runtime.asar", "node_modules", name);

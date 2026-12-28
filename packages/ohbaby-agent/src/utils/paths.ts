@@ -62,9 +62,14 @@ export function unpackedPath(file: string): string {
     typeof process.resourcesPath !== "string"
   )
     return file;
-  const archive = path.join(process.resourcesPath, "runtime.asar");
-  return file.startsWith(archive + path.sep)
-    ? archive + ".unpacked" + file.slice(archive.length)
+  // Module resolution can canonicalize the drive or a directory symlink.
+  const archive = path.join(
+    fs.realpathSync.native(process.resourcesPath),
+    "runtime.asar",
+  );
+  const relative = path.relative(archive, file);
+  return relative.startsWith("node_modules" + path.sep)
+    ? path.join(archive + ".unpacked", relative)
     : file;
 }
 
