@@ -1,5 +1,6 @@
 import { useI18n } from "../../i18n/index.js";
 import { type ReactElement, useEffect, useState } from "react";
+import type { DesktopCli } from "../../ohbaby-desktop.js";
 import { CopyButton } from "../shared/CopyButton.js";
 import { SettingsRow } from "../shared/SettingsRow.js";
 import {
@@ -21,7 +22,7 @@ export function AboutVersion(props: {
   const { t } = useI18n();
   const state = useDesktopUpdate();
   const [check, setCheck] = useState<"none" | "asked" | "failed">("none");
-  const cliVersion = useCliVersion(props.visible);
+  const cli = useCli(props.visible);
   const version = state?.currentVersion ?? props.version;
   if (version === undefined) return null;
 
@@ -82,16 +83,16 @@ export function AboutVersion(props: {
           </>
         }
       />
-      {state && cliVersion ? (
-        <CliNote appVersion={state.currentVersion} cliVersion={cliVersion} />
+      {state && cli ? (
+        <CliNote appVersion={state.currentVersion} cli={cli} />
       ) : null}
     </>
   );
 }
 
 /** Read again each time About opens, so a fixed mismatch goes away. */
-function useCliVersion(visible: boolean): string | null {
-  const [version, setVersion] = useState<string | null>(null);
+function useCli(visible: boolean): DesktopCli | null {
+  const [cli, setCli] = useState<DesktopCli | null>(null);
   useEffect(() => {
     if (!visible) return;
     let current = true;
@@ -99,42 +100,55 @@ function useCliVersion(visible: boolean): string | null {
       ?.getCliVersion()
       .then(
         (found) => {
-          if (current) setVersion(found);
+          if (current) setCli(found);
         },
         () => undefined,
       );
     return (): void => {
       current = false;
-      setVersion(null);
+      setCli(null);
     };
   }, [visible]);
-  return version;
+  return cli;
 }
 
 function CliNote(props: {
   readonly appVersion: string;
-  readonly cliVersion: string;
+  readonly cli: DesktopCli;
 }): ReactElement | null {
   const { t } = useI18n();
-  const order = compareVersions(props.cliVersion, props.appVersion);
+  const { version, kind } = props.cli;
+  const order = compareVersions(version, props.appVersion);
   if (order === null || order === 0) return null;
+  return (
+    <div className="ohb-about-cli" role="note">
+      <strong>{t("settings.terminalVersion", { version })}</strong>
+      {order > 0 ? (
+        t("settings.cliNewer")
+      ) : kind === "script" ? (
+        <CliCommand command={`ohbaby update ${props.appVersion}`} />
+      ) : (
+        t(kind === "npm" ? "settings.cliNpm" : "settings.cliOther")
+      )}
+    </div>
+  );
+}
+
+function CliCommand(props: { readonly command: string }): ReactElement {
+  const { t } = useI18n();
   const [start, end] = t("settings.quitUpdate", { command: "{command}" }).split(
     "{command}",
   );
   return (
-    <p className="ohb-about-cli" role="note">
-      <strong>
-        {t("settings.terminalVersion", { version: props.cliVersion })}
-      </strong>
-      {order < 0 ? (
-        <>
-          {start}
-          <code>ohbaby update</code>
-          {end}
-        </>
-      ) : (
-        t("settings.cliNewer")
-      )}
-    </p>
+    <>
+      {start}
+      <code>{props.command}</code>
+      {end}
+      <CopyButton
+        label={t("settings.copy", { label: props.command })}
+        copiedLabel={t("settings.copied", { label: props.command })}
+        text={props.command}
+      />
+    </>
   );
 }

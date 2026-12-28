@@ -57,7 +57,9 @@ export function updateLabel(state: DesktopUpdateState): string | null {
         ? t("update.downloading")
         : t("update.percent", { percent: updatePercent(state) });
     case "ready":
-      return t("update.restart");
+      return state.cliStatus === "preparing"
+        ? t("update.preparing")
+        : t("update.restart");
     case "installing":
       return t("update.installing");
     case "available":

@@ -440,6 +440,8 @@ export const ja = {
     "サービスの稼働状態が変更されました。もう一度お試しください。",
   "desktop.appOnly":
     "今回アップデートされるのはデスクトップアプリのみです。ターミナル版は変更されません。",
+  "desktop.appOnlyRestart": "アプリのみアップデートして再起動",
+  "desktop.appOnlyUpdate": "アプリのみアップデート",
   "desktop.attach":
     "実行中の ohbaby サービスに接続できません。他に開いているウィンドウがないか確認してください。",
   "desktop.available": "アップデートがあります",
@@ -456,11 +458,18 @@ export const ja = {
     "前回、サービスが予期せず終了しました。タスクがまだ実行中の可能性があります。アップデートしても、これらのタスクは停止しません。",
   "desktop.cleanupUnconfirmed":
     "前回のサービス終了時に、ohbaby はクリーンアップの完了を確認できませんでした。タスクがまだ実行中の可能性があり、アップデートしても停止しません。先にタスクを確認してください。",
-  "desktop.cli": "ターミナルの ohbaby コマンド（{version}）の更新も試みます。",
-  "desktop.cliFailed":
-    "ターミナル版がアップデートされませんでした。ohbaby を終了してから ohbaby update を実行してください。",
-  "desktop.cliUpdated":
-    "ターミナル版はアップデートされましたが、アプリはまだアップデートされていません。",
+  "desktop.cli": "ターミナルの CLI もアップデートします。",
+  "desktop.cliNotReady": "CLI のアップデートを準備できませんでした。",
+  "desktop.cliNpm":
+    "ターミナルの CLI は npm でインストールされているため、別途アップデートが必要です。",
+  "desktop.cliOld":
+    "古い CLI では、新しいバージョンのデータを開けない場合があります。",
+  "desktop.cliPreparing": "CLI のアップデートを準備中…",
+  "desktop.cliRetry": "CLI を再試行",
+  "desktop.cliUnknown":
+    "ターミナルの CLI のインストール方法を確認できないため、アプリのみアップデートします。",
+  "desktop.cliWait":
+    "アプリのアップデートは準備できています。作業を続け、CLI の準備ができてから再起動できます。",
   "desktop.compatibility": "ohbaby サービスの互換性を確認できませんでした。",
   "desktop.confirm": "共有サービスを停止しますか？",
   "desktop.connections":
@@ -507,6 +516,9 @@ export const ja = {
   "desktop.newService": "新しい ohbaby サービスを確認できませんでした。",
   "desktop.noNewer": "新しいバージョンはまだありません。",
   "desktop.notes": "リリースノート",
+  "desktop.olderService": "古いバージョンの ohbaby サービスがまだ実行中です",
+  "desktop.olderServiceHelp":
+    "作業を保存し、ohbaby serve を実行しているターミナルで Ctrl+C を押すか、元の ohbaby アプリを終了してから「再試行」を選択してください。Web とリモート TUI の接続は切断されます。",
   "desktop.onlyApp":
     "アップデート後、デスクトップアプリのみが再起動します。Web アプリの利用やリモート TUI の接続には、再度 ohbaby serve を実行してください。",
   "desktop.other":
@@ -955,6 +967,9 @@ export const ja = {
   "settings.clearPasswordTitle": "保存済みのパスワードを削除しますか？",
   "settings.cliNewer":
     "アプリより新しいバージョンです。アプリの更新を確認してください。",
+  "settings.cliNpm": "アプリを終了してから、npm で CLI を更新してください。",
+  "settings.cliOther":
+    "アプリを終了してから、インストール時と同じ方法で CLI を更新してください。",
   "settings.close": "設定を閉じる",
   "settings.connections": "接続",
   "settings.copied": "{label}をコピーしました",
@@ -1366,6 +1381,7 @@ export const ja = {
   "update.downloading": "更新をダウンロード中",
   "update.installing": "更新をインストール中",
   "update.percent": "ダウンロード中 {percent}%",
+  "update.preparing": "CLI の更新を準備中",
   "update.restart": "再起動して更新",
   "update.version": "{version} に更新",
 

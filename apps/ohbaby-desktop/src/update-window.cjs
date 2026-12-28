@@ -14,7 +14,7 @@ function desktopUpdates({
   afterStop,
   isQuitting,
   requiresMove,
-  sync,
+  prepareCli,
   detect = detectCli,
   currentVersion = app.getVersion(),
 }) {
@@ -41,7 +41,7 @@ function desktopUpdates({
     stop,
     inspect,
     afterStop,
-    sync,
+    prepareCli,
     detect,
     currentVersion,
     requiresMove,
@@ -49,6 +49,12 @@ function desktopUpdates({
     canInstall: () => !!panel && !isQuitting(),
     changed: broadcast,
   });
+
+  // The About page only compares versions. Where the CLI is stays in here.
+  async function cliInfo() {
+    const cli = await detect();
+    return cli?.version ? { version: cli.version, kind: cli.kind } : null;
+  }
 
   function attach(win, valid, operations) {
     const wc = win.webContents;
@@ -101,6 +107,8 @@ function desktopUpdates({
     attach(win, (url) => url === localPage, {
       install: () => updates.install(),
       confirm: () => updates.install(true),
+      appOnly: () => updates.appOnly(),
+      retryCli: () => updates.retryCli(),
       check: () => updates.check(),
       cancel: () => win.close(),
       quit: () => {
@@ -156,7 +164,7 @@ function desktopUpdates({
         {
           open,
           check: () => updates.check(),
-          cli: async () => (await detect())?.version ?? null,
+          cli: cliInfo,
         },
       );
     },

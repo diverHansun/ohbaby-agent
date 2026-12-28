@@ -4,7 +4,7 @@
 const { app, Menu } = require("electron");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
-const { mkdtempSync, writeFileSync } = require("node:fs");
+const { mkdtempSync, readFileSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
@@ -78,14 +78,25 @@ async function run() {
       actions.push("install");
     },
   });
+  const linked = {
+    kind: "script",
+    version: "0.1.25",
+    file: "/fixture/bin/ohbaby",
+    installDir: "/fixture/install",
+    home: "/fixture/home",
+    arch: process.arch,
+  };
   let busy = true,
-    cliVersion;
+    stops = 0,
+    cli = null,
+    preparation = Promise.withResolvers();
   const ui = desktopUpdates({
     updater,
     currentVersion: "0.1.26",
     isQuitting: () => false,
-    detect: async () => (cliVersion ? { version: cliVersion } : null),
+    detect: async () => cli,
     stop: async (token) => {
+      stops++;
       if (busy) return { status: "busy" };
       if (!token) return { status: "confirm", confirmation: "instance-1" };
       assert.equal(token, "instance-1");
@@ -94,9 +105,11 @@ async function run() {
     },
     inspect: async () => ({ kind: "clear", fingerprint: "a" }),
     afterStop: () => win.destroy(),
-    sync: async () => {
-      actions.push("sync");
-      return "skipped";
+    prepareCli: (found, target) => {
+      assert.deepEqual(found, linked);
+      assert.equal(target, "0.1.27");
+      actions.push("prepare");
+      return preparation.promise;
     },
   });
   const win = createWindow(service, browserSession(new URL(service.url)), ui);
@@ -136,19 +149,25 @@ async function run() {
     await until(() => hasText("Check for updates"), "About");
     assert.equal(await hasText("Your terminal uses"), false);
     await capture(wc, "about");
-    cliVersion = "0.1.25";
+    cli = linked;
     await click(wc, "Models");
     await click(wc, "About");
     await until(
       () => hasText("Your terminal uses ohbaby 0.1.25"),
       "CLI mismatch",
     );
+    assert.equal(await hasText("ohbaby update 0.1.26"), true);
+    assert.deepEqual(
+      await wc.executeJavaScript("window.ohbabyDesktop.update.getCliVersion()"),
+      { version: "0.1.25", kind: "script" },
+    );
     await capture(wc, "mismatch");
-    cliVersion = undefined;
+    cli = null;
     await click(wc, "Models");
     await click(wc, "About");
     await until(() => hasText("Check for updates"), "About recheck");
     assert.equal(await hasText("Your terminal uses"), false);
+    cli = linked;
     await click(wc, "Check for updates");
     await until(
       () =>
@@ -222,19 +241,41 @@ async function run() {
     ui.panel.close();
     await until(() => !ui.panel, "background");
     download.resolve();
-    await click(wc, "Restart to update");
+    // The app is downloaded first. Waiting for the CLI, a failure and a retry
+    // all leave the service alone, and so does the CLI once it is ready.
+    await click(wc, "Preparing CLI update");
     const next = await until(
       () => ui.panel?.isVisible() && ui.panel.webContents,
-      "ready window",
+      "waiting window",
     );
+    const shows = (label) =>
+      until(
+        () =>
+          next.executeJavaScript(
+            `document.body.innerText.includes(${JSON.stringify(label)})`,
+          ),
+        label,
+      );
+    await shows("Update app only and restart");
+    await capture(next, "cli-preparing");
+    preparation.reject(new Error("fixture"));
+    await shows("Couldn’t prepare the CLI update.");
+    await capture(next, "cli-failed");
+    preparation = Promise.withResolvers();
+    await click(next, "Retry CLI");
+    await shows("Preparing the CLI update");
+    preparation.resolve({ ...linked, candidateId: "1:2:3" });
+    await shows("Ready to update");
+    assert.equal(stops, 0);
     await click(next, "Restart to update");
     await capture(next, "busy");
-    assert.deepEqual(actions, ["download"]);
+    const prepared = ["prepare", "download", "prepare"];
+    assert.deepEqual(actions, prepared);
     busy = false;
     await click(next, "Try again");
     await capture(next, "confirm");
     await click(next, "Cancel");
-    assert.deepEqual(actions, ["download"]);
+    assert.deepEqual(actions, prepared);
     await click(wc, "Restart to update");
     const last = await until(
       () => ui.panel?.isVisible() && ui.panel.webContents,
@@ -243,7 +284,12 @@ async function run() {
     await click(last, "Restart to update");
     await click(last, "Stop service and update");
     await until(() => actions.includes("install"), "handoff");
-    assert.deepEqual(actions, ["download", "stop", "sync", "install"]);
+    assert.deepEqual(actions, [...prepared, "stop", "install"]);
+    const pending = JSON.parse(
+      readFileSync(join(temp, "update-pending.json"), "utf8"),
+    );
+    assert.equal(pending.target, "0.1.27");
+    assert.equal(pending.cli.candidateId, "1:2:3");
     ui.panel.close();
     await delay(100);
     assert.equal(last.isDestroyed(), false);

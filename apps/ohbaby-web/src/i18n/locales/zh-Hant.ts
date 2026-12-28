@@ -415,6 +415,8 @@ export const zhHant = {
   "desktop.active": "無法檢查進行中的工作。",
   "desktop.activity": "服務活動狀態已變更，請重試。",
   "desktop.appOnly": "這次只會更新桌面應用程式，終端機版本維持不變。",
+  "desktop.appOnlyRestart": "僅更新 App 並重新啟動",
+  "desktop.appOnlyUpdate": "僅更新 App",
   "desktop.attach":
     "無法連線至執行中的 ohbaby 服務。請檢查是否已有其他開啟的視窗。",
   "desktop.available": "有可用的更新",
@@ -430,10 +432,15 @@ export const zhHant = {
     "上次服務異常結束，可能仍有任務在執行。更新不會停止這些任務。",
   "desktop.cleanupUnconfirmed":
     "上次服務結束時，ohbaby 無法確認清理是否完成。可能仍有任務在執行，更新不會停止這些任務。請先檢查相關任務。",
-  "desktop.cli": "ohbaby 也會嘗試更新終端機指令（{version}）。",
-  "desktop.cliFailed":
-    "終端機版本未能更新。請先結束 ohbaby，再執行 ohbaby update。",
-  "desktop.cliUpdated": "終端機版本已更新，但桌面應用程式尚未更新。",
+  "desktop.cli": "將同時更新終端機中的 CLI。",
+  "desktop.cliNotReady": "未能準備好 CLI 更新。",
+  "desktop.cliNpm": "終端機中的 CLI 是透過 npm 安裝，需要另行更新。",
+  "desktop.cliOld": "舊版 CLI 可能無法開啟新版資料。",
+  "desktop.cliPreparing": "正在準備 CLI 更新…",
+  "desktop.cliRetry": "重試 CLI",
+  "desktop.cliUnknown": "無法確認終端機中 CLI 的安裝來源，這次只更新 App。",
+  "desktop.cliWait":
+    "App 更新已就緒。你可以繼續工作，等 CLI 準備好後再重新啟動。",
   "desktop.compatibility": "無法驗證 ohbaby 服務的相容性。",
   "desktop.confirm": "要停止共用服務嗎？",
   "desktop.connections": "服務連線狀態已變更，請重試。",
@@ -476,6 +483,9 @@ export const zhHant = {
   "desktop.newService": "無法驗證新的 ohbaby 服務。",
   "desktop.noNewer": "目前沒有更新的版本。",
   "desktop.notes": "版本資訊",
+  "desktop.olderService": "舊版 ohbaby 服務仍在執行",
+  "desktop.olderServiceHelp":
+    "請先儲存工作，在執行 ohbaby serve 的終端機按 Ctrl+C，或結束原本的 ohbaby 應用程式，再點選「重試」。這會中斷 Web 和遠端 TUI 的連線。",
   "desktop.onlyApp":
     "更新後僅桌面應用程式會重新啟動。若要使用網頁應用程式或連線遠端 TUI，請再次執行 ohbaby serve。",
   "desktop.other":
@@ -881,6 +891,8 @@ export const zhHant = {
   "settings.clearPasswordHint": "如果此裝置需要密碼，ohbaby 會再次詢問。",
   "settings.clearPasswordTitle": "清除已儲存的密碼？",
   "settings.cliNewer": "終端機版本較新，請檢查更新並升級應用程式。",
+  "settings.cliNpm": "結束應用程式後，請用 npm 更新 CLI。",
+  "settings.cliOther": "結束應用程式後，請依原本的安裝方式更新 CLI。",
   "settings.close": "關閉設定",
   "settings.connections": "連線",
   "settings.copied": "已複製{label}",
@@ -1252,6 +1264,7 @@ export const zhHant = {
   "update.downloading": "正在下載更新",
   "update.installing": "正在安裝更新",
   "update.percent": "正在下載 {percent}%",
+  "update.preparing": "正在準備 CLI 更新",
   "update.restart": "重新啟動以更新",
   "update.version": "更新至 {version}",
 

@@ -3,7 +3,7 @@
 // feed, download or OS installer should ever be reached by this test.
 const { app, BrowserWindow, dialog } = require("electron");
 const assert = require("node:assert/strict");
-const { mkdtempSync, writeFileSync } = require("node:fs");
+const { existsSync, mkdtempSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
@@ -28,6 +28,7 @@ async function run() {
       "CREATE TABLE migration (version TEXT PRIMARY KEY, applied_at INTEGER NOT NULL); INSERT INTO migration VALUES ('999_future', 0)",
     );
     db.close();
+    // As 0.1.27 wrote it. It explains the failure but never touches the CLI.
     writeFileSync(
       join(temp, "update-pending.json"),
       JSON.stringify({ target: "99.0.0", cli: "updated" }),
@@ -66,7 +67,21 @@ async function run() {
       assert.equal(seen, undefined);
       assert.match(text, /The update didn't finish/);
       assert.match(text, /updated your data/);
+      assert.equal(existsSync(join(temp, "update-pending.json")), false);
     } else assert.deepEqual(seen, ["Check for updates", "Quit"]);
+    autoUpdater.checkForUpdates = async () => ({
+      isUpdateAvailable: true,
+      updateInfo: { version: "99.0.0" },
+    });
+    const buttons = await wc.executeJavaScript(`new Promise((resolve) => {
+      const actions = document.getElementById("actions");
+      new MutationObserver(() => {
+        if (actions.querySelector('[data-action="install"]'))
+          resolve(Array.from(actions.children, (item) => item.textContent));
+      }).observe(actions, { childList: true });
+      actions.querySelector('[data-action="check"]').click();
+    })`);
+    assert.deepEqual(buttons, ["Quit", "Update app only"]);
     if (process.env.OHBABY_CAPTURE_DIR) {
       const image = await wc.capturePage();
       writeFileSync(

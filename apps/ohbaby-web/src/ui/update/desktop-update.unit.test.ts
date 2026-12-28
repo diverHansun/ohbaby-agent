@@ -19,6 +19,8 @@ describe("updateLabel", () => {
     [{ status: "downloading", percent: 43.8 }, "Downloading 43%"],
     [{ status: "downloading", percent: 140 }, "Downloading 100%"],
     [{ status: "ready", version: "0.1.27" }, "Restart to update"],
+    [{ status: "ready", cliStatus: "preparing" }, "Preparing CLI update"],
+    [{ status: "ready", cliStatus: "failed" }, "Restart to update"],
     [{ status: "installing", version: "0.1.27" }, "Installing update"],
   ])("%o reads %s", (fields, label) => {
     expect(updateLabel(state(fields))).toBe(label);

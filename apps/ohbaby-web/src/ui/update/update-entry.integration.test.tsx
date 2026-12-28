@@ -197,9 +197,11 @@ describe("About version", () => {
 
   it.each([null, "0.1.26", "not a version"])(
     "says nothing about a terminal version of %s",
-    async (found) => {
+    async (version) => {
       const { update } = host();
-      update.getCliVersion.mockResolvedValue(found);
+      update.getCliVersion.mockResolvedValue(
+        version === null ? null : { version, kind: "script" },
+      );
       await show(about());
       expect(container.querySelector(".ohb-about-cli")).toBeNull();
     },
@@ -212,23 +214,56 @@ describe("About version", () => {
     expect(container.querySelector(".ohb-about-cli")).toBeNull();
   });
 
-  it("points an older terminal to ohbaby update until it matches on reopening", async () => {
+  it("offers the command for an older script install until it matches on reopening", async () => {
     const { update } = host();
-    update.getCliVersion.mockResolvedValue("0.1.25");
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    update.getCliVersion.mockResolvedValue({
+      version: "0.1.25",
+      kind: "script",
+    });
     await show(about());
-    const note = container.querySelector(".ohb-about-cli")?.textContent;
-    expect(note).toContain("0.1.25");
-    expect(note).toContain("Quit the app, then run ohbaby update");
-    update.getCliVersion.mockResolvedValue("0.1.26");
+    const note = container.querySelector(".ohb-about-cli");
+    expect(note?.textContent).toContain("0.1.25");
+    expect(note?.textContent).toContain(
+      "Quit the app, then run ohbaby update 0.1.26.",
+    );
+    await act(async () => {
+      note?.querySelector("button")?.click();
+      await Promise.resolve();
+    });
+    expect(writeText).toHaveBeenCalledWith("ohbaby update 0.1.26");
+    update.getCliVersion.mockResolvedValue({
+      version: "0.1.26",
+      kind: "script",
+    });
     await show(about(false));
     await show(about());
     expect(container.querySelector(".ohb-about-cli")).toBeNull();
     expect(update.getCliVersion).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    ["npm", "update the CLI with npm"],
+    ["other", "the way you installed it"],
+  ] as const)(
+    "only gives advice about an older %s install",
+    async (kind, advice) => {
+      const { update } = host();
+      update.getCliVersion.mockResolvedValue({ version: "0.1.25", kind });
+      await show(about());
+      const note = container.querySelector(".ohb-about-cli");
+      expect(note?.textContent).toContain(advice);
+      expect(note?.querySelector("button, code")).toBeNull();
+    },
+  );
+
   it("points a newer terminal to an app update, never a downgrade", async () => {
     const { update } = host();
-    update.getCliVersion.mockResolvedValue("0.1.27");
+    update.getCliVersion.mockResolvedValue({
+      version: "0.1.27",
+      kind: "script",
+    });
     await show(about());
     const note = container.querySelector(".ohb-about-cli")?.textContent;
     expect(note).toContain("0.1.27");

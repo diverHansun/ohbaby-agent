@@ -23,7 +23,8 @@
     const CHECK = { action: "check", label: t("check") };
     const RETRY = { action: "check", label: t("retry"), primary: true };
     const QUIT = { action: "quit", label: t("quit") };
-    const { version, currentVersion, recovery, notice, hint } = state;
+    const { version, currentVersion, recovery, notice, hint, cliStatus } =
+      state;
     const message = notice ? t(notice) : state.message;
     const current = currentVersion
       ? t("version", { version: currentVersion })
@@ -34,7 +35,6 @@
     const quit = recovery || state.detached ? [QUIT] : [];
     const logs =
       state.showLogs && state.logs && t("logLocation", { path: state.logs });
-    const cliUpdated = state.cliUpdated && t("cliUpdated");
 
     if (state.confirmStop)
       return {
@@ -53,7 +53,7 @@
       return {
         title: t("waiting"),
         meta: change,
-        body: [message, logs, cliUpdated || t("appOnly")],
+        body: [message, logs, t("appOnly")],
         actions: [
           { action: "cancel", label: t("cancel"), focus: true },
           { action: "confirm", label: t("recheck"), primary: true },
@@ -69,21 +69,30 @@
           ring: "busy",
           actions: quit,
         };
-      case "available":
+      case "available": {
+        const cli = { linked: "cli", npm: "cliNpm", other: "cliUnknown" };
+        const appOnly = { action: "appOnly", label: t("appOnlyUpdate") };
+        let update = { action: "install", label: t("updateRestart") };
+        // A CLI of unknown origin takes an explicit choice. Recovery never
+        // involves the CLI, so there the usual action already means this.
+        if (cliStatus === "other") update = appOnly;
+        else if (recovery) update.label = appOnly.label;
         return {
           title: t("available"),
           meta: change,
           body: [
             message,
             !recovery && t("downloadRestart"),
-            state.cliVersion && t("cli", { version: state.cliVersion }),
+            cli[cliStatus] && t(cli[cliStatus]),
           ],
           notes: true,
           actions: [
             ...quit,
-            { action: "install", label: t("updateRestart"), primary: true },
+            ...(cliStatus === "linked" ? [appOnly] : []),
+            { ...update, primary: true },
           ],
         };
+      }
       case "downloading": {
         const known = state.percent !== undefined;
         const percent = Math.floor(
@@ -99,7 +108,9 @@
               ? t("restartWhenReady")
               : state.background
                 ? t("background")
-                : t("keepOpen"),
+                : // After a failure nothing restarts by itself any more.
+                  t(cliStatus === "failed" ? "cliNotReady" : "keepOpen"),
+            cliStatus === "skipped" && !state.background && t("cliOld"),
           ],
           notes: true,
           ring: known ? "progress" : "busy",
@@ -107,7 +118,32 @@
           actions: quit,
         };
       }
-      case "ready":
+      case "ready": {
+        // The app is downloaded, but the CLI needs time or a decision. Leaving
+        // it behind takes an explicit choice.
+        const cli = {
+          preparing: {
+            title: "cliPreparing",
+            body: t("cliWait"),
+            ring: "busy",
+          },
+          failed: { title: "cliNotReady", ring: "progress" },
+        }[cliStatus];
+        if (cli)
+          return {
+            title: t(cli.title),
+            meta: change,
+            body: [message, hint && t(hint), cli.body, t("cliOld")],
+            ring: cli.ring,
+            percent: 100,
+            actions: [
+              ...quit,
+              { action: "appOnly", label: t("appOnlyRestart") },
+              ...(cliStatus === "failed"
+                ? [{ action: "retryCli", label: t("cliRetry"), primary: true }]
+                : []),
+            ],
+          };
         return {
           title: message ? t("waiting") : t("ready"),
           meta: change,
@@ -116,7 +152,6 @@
             hint && t(hint),
             state.file && t("fileName", { file: state.file }),
             logs,
-            message && cliUpdated,
           ],
           notes: true,
           ring: "progress",
@@ -130,6 +165,7 @@
             },
           ],
         };
+      }
       case "installing":
         return {
           title: notice === "checkTasks" ? message : t("installing"),
@@ -147,7 +183,6 @@
           body: [
             state.detail && t(state.detail),
             state.errorCode,
-            cliUpdated,
             hint && t(hint),
             state.reason,
           ],
@@ -204,7 +239,10 @@
       button.textContent = item.label;
       button.dataset.action = item.action;
       button.classList.toggle("primary", item.primary === true);
-      button.addEventListener("click", () => perform(item.action));
+      button.addEventListener("click", (event) => {
+        // A double-click must not also press the button that takes its place.
+        if (event.detail <= 1) perform(item.action);
+      });
       return button;
     });
     actions.replaceChildren(...buttons);

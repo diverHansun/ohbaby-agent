@@ -6,8 +6,15 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInThisContext } from "node:vm";
 import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
-import { dictionaries, type Locale } from "../../i18n/index.js";
-import type { DesktopUpdateState } from "../../ohbaby-desktop.js";
+import {
+  dictionaries,
+  type Locale,
+  type MessageKey,
+} from "../../i18n/index.js";
+import type {
+  DesktopCliStatus,
+  DesktopUpdateState,
+} from "../../ohbaby-desktop.js";
 
 const page = (name: string): string =>
   readFileSync(
@@ -34,7 +41,6 @@ type PanelState = Partial<DesktopUpdateState> & {
   errorCode?: string;
   confirmUpdate?: boolean;
   detached?: boolean;
-  cliUpdated?: boolean;
   showLogs?: boolean;
   logs?: string;
   file?: string;
@@ -106,22 +112,137 @@ describe("update window", () => {
     expect(script).not.toMatch(/innerHTML|insertAdjacentHTML/u);
   });
 
-  it("offers the version and mentions a terminal that updates with it", async () => {
-    const { perform } = await open({
-      status: "available",
-      version: "0.1.27",
-      cliVersion: "0.1.25",
-    });
+  it("offers the version alone when the CLI has no part in it", async () => {
+    const { perform } = await open({ status: "available", version: "0.1.27" });
     expect(text("title")).toBe("Update available");
     expect(text("meta")).toBe("0.1.26 → 0.1.27");
-    expect(text("body")).toContain(
-      "try to update the terminal command (0.1.25)",
-    );
+    expect(text("body")).not.toContain("CLI");
     expect(labels()).toEqual(["Update and restart"]);
     document.getElementById("notes")?.click();
     buttons()[0].click();
     expect(perform.mock.calls).toEqual([["releaseNotes"], ["install"]]);
     expect(buttons()[0].disabled).toBe(true);
+  });
+
+  it.each<[DesktopCliStatus, MessageKey, [MessageKey, string][]]>([
+    [
+      "linked",
+      "desktop.cli",
+      [
+        ["desktop.appOnlyUpdate", "appOnly"],
+        ["desktop.updateRestart", "install"],
+      ],
+    ],
+    ["npm", "desktop.cliNpm", [["desktop.updateRestart", "install"]]],
+    ["other", "desktop.cliUnknown", [["desktop.appOnlyUpdate", "appOnly"]]],
+  ])(
+    "says what a %s CLI means for the update in every language",
+    async (cliStatus, note, actions) => {
+      const { perform, push } = await open();
+      for (const locale of Object.keys(dictionaries) as Locale[]) {
+        const messages = dictionaries[locale];
+        push({ locale, status: "available", version: "0.1.27", cliStatus });
+        expect(text("body")).toContain(messages[note]);
+        expect(labels()).toEqual(actions.map(([label]) => messages[label]));
+        expect(document.querySelectorAll(".primary")).toHaveLength(1);
+        expect(buttons().at(-1)?.className).toBe("primary");
+      }
+      for (const [index] of actions.entries()) {
+        buttons()[index].click();
+        await flush();
+      }
+      expect(perform.mock.calls).toEqual(actions.map(([, action]) => [action]));
+    },
+  );
+
+  it("warns once about an older CLI when the user leaves it out", async () => {
+    const old = "An older CLI may not be able to open data";
+    const { push } = await open({
+      status: "downloading",
+      version: "0.1.27",
+      cliStatus: "skipped",
+    });
+    expect(text("body")).toContain("Keep this window open");
+    expect(text("body")).toContain(old);
+    push({ status: "ready", version: "0.1.27", cliStatus: "skipped" });
+    expect(text("body")).not.toContain(old);
+    expect(labels()).toEqual(["Restart to update"]);
+  });
+
+  it("stops promising an automatic restart once the CLI has failed", async () => {
+    const { push } = await open({
+      status: "downloading",
+      version: "0.1.27",
+      cliStatus: "preparing",
+    });
+    expect(text("body")).toContain("restart automatically");
+    push({ status: "downloading", version: "0.1.27", cliStatus: "failed" });
+    expect(text("body")).toBe("Couldn’t prepare the CLI update.");
+    expect(labels()).toEqual([]);
+  });
+
+  it("waits for the CLI, offers a retry after a failure, then a manual restart", async () => {
+    const { perform, push } = await open();
+    const ready = (
+      locale: Locale,
+      cliStatus: DesktopCliStatus,
+    ): PanelState => ({
+      locale,
+      status: "ready",
+      version: "0.1.27",
+      cliStatus,
+    });
+    for (const locale of Object.keys(dictionaries) as Locale[]) {
+      const messages = dictionaries[locale];
+      push(ready(locale, "preparing"));
+      expect(text("title")).toBe(messages["desktop.cliPreparing"]);
+      expect(text("body")).toContain(messages["desktop.cliWait"]);
+      expect(text("body")).toContain(messages["desktop.cliOld"]);
+      expect(ring()).toBe("busy");
+      expect(labels()).toEqual([messages["desktop.appOnlyRestart"]]);
+      push(ready(locale, "failed"));
+      expect(text("title")).toBe(messages["desktop.cliNotReady"]);
+      expect(text("body")).toBe(messages["desktop.cliOld"]);
+      expect(ring()).toBe("progress");
+      expect(labels()).toEqual([
+        messages["desktop.appOnlyRestart"],
+        messages["desktop.cliRetry"],
+      ]);
+    }
+    buttons()[1].click();
+    await flush();
+    buttons()[0].click();
+    expect(perform.mock.calls).toEqual([["retryCli"], ["appOnly"]]);
+    push(ready("en", "ready"));
+    expect(text("title")).toBe("Ready to update");
+    expect(text("body")).toBe("Restart ohbaby to finish the update.");
+    expect(labels()).toEqual(["Restart to update"]);
+    expect(perform).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores the second half of a double-click", async () => {
+    const { perform } = await open({
+      status: "ready",
+      version: "0.1.27",
+      cliStatus: "failed",
+    });
+    buttons()[0].dispatchEvent(new MouseEvent("click", { detail: 2 }));
+    expect(perform).not.toHaveBeenCalled();
+    buttons()[1].dispatchEvent(new MouseEvent("click", { detail: 1 }));
+    expect(perform.mock.calls).toEqual([["retryCli"]]);
+  });
+
+  it("updates only the app from startup recovery, or quits", async () => {
+    const { perform } = await open({
+      status: "available",
+      version: "0.1.27",
+      recovery: true,
+      message: "A newer version of ohbaby has already updated your data.",
+    });
+    expect(text("body")).not.toContain("CLI");
+    expect(labels()).toEqual(["Quit", "Update app only"]);
+    buttons()[1].click();
+    expect(perform.mock.calls).toEqual([["install"]]);
   });
 
   it("draws download progress and has nothing to press meanwhile", async () => {
@@ -214,10 +335,10 @@ describe("update window", () => {
       version: "0.1.27",
       detached: true,
       notice: "recordsChanged",
-      cliUpdated: true,
+      cliStatus: "skipped",
     });
     expect(text("title")).toBe("Update on hold");
-    expect(text("body")).toContain("terminal version was updated");
+    expect(text("body")).not.toContain("CLI");
     expect(labels()).toEqual(["Quit", "Try again"]);
   });
 

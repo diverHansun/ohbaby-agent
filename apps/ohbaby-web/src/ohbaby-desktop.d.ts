@@ -39,6 +39,26 @@ export type DesktopUpdateStatus =
   | "installing"
   | "error";
 
+/**
+ * How the terminal's CLI takes part in this update. Undefined when it has
+ * nothing to do with it.
+ */
+export type DesktopCliStatus =
+  | "linked"
+  | "npm"
+  | "other"
+  | "preparing"
+  | "failed"
+  | "ready"
+  | "skipped";
+
+/** The `ohbaby` found on the user's PATH. */
+export interface DesktopCli {
+  readonly version: string;
+  /** Installed by the official script, by npm, or in some other way. */
+  readonly kind: "script" | "npm" | "other";
+}
+
 /** Owned by the desktop main process; pages only display it. */
 export interface DesktopUpdateState {
   readonly status: DesktopUpdateStatus;
@@ -49,7 +69,7 @@ export interface DesktopUpdateState {
   readonly percent?: number;
   readonly message?: string;
   readonly confirmStop?: boolean;
-  readonly cliVersion?: string;
+  readonly cliStatus?: DesktopCliStatus;
   readonly recovery?: boolean;
   readonly reason?: string;
   readonly reopen?: boolean;
@@ -63,8 +83,8 @@ export interface DesktopUpdate {
   /** Shows the update window, the only place an install can start. */
   readonly open: () => Promise<void>;
   readonly check: () => Promise<void>;
-  /** The `ohbaby` found on the user's PATH; null when absent or unreadable. */
-  readonly getCliVersion: () => Promise<string | null>;
+  /** Null when there is no CLI or its version could not be read. */
+  readonly getCliVersion: () => Promise<DesktopCli | null>;
 }
 
 declare global {

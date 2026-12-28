@@ -907,6 +907,10 @@ button.ohb-mcp-tool:hover {
   font-size: 12px;
 }
 
+.ohb-about-cli .ohb-icon-button {
+  vertical-align: middle;
+}
+
 @media (max-width: 639px) {
   .ohb-mcp-config-row {
     gap: 2px;

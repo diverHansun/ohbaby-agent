@@ -434,6 +434,8 @@ export const ko = {
   "desktop.activity": "서비스 활동 상태가 변경되었습니다. 다시 시도하세요.",
   "desktop.appOnly":
     "이번에는 데스크톱 앱만 업데이트합니다. 터미널 버전은 그대로 유지됩니다.",
+  "desktop.appOnlyRestart": "앱만 업데이트하고 다시 시작",
+  "desktop.appOnlyUpdate": "앱만 업데이트",
   "desktop.attach":
     "실행 중인 ohbaby 서비스에 연결할 수 없습니다. 열려 있는 다른 창이 있는지 확인하세요.",
   "desktop.available": "업데이트 가능",
@@ -449,11 +451,18 @@ export const ko = {
     "이전 서비스가 비정상적으로 종료되었습니다. 작업이 아직 실행 중일 수 있으며, 업데이트해도 중지되지 않습니다.",
   "desktop.cleanupUnconfirmed":
     "이전 서비스가 종료될 때 ohbaby가 정리 완료 여부를 확인하지 못했습니다. 작업이 아직 실행 중일 수 있으며, 업데이트해도 중지되지 않습니다. 먼저 작업을 확인하세요.",
-  "desktop.cli": "터미널의 ohbaby 명령({version})도 업데이트를 시도합니다.",
-  "desktop.cliFailed":
-    "터미널 버전이 업데이트되지 않았습니다. ohbaby를 종료한 뒤 ohbaby update를 실행하세요.",
-  "desktop.cliUpdated":
-    "터미널 버전은 업데이트되었지만 앱은 아직 업데이트되지 않았습니다.",
+  "desktop.cli": "터미널의 CLI도 함께 업데이트합니다.",
+  "desktop.cliNotReady": "CLI 업데이트를 준비하지 못했습니다.",
+  "desktop.cliNpm":
+    "터미널의 CLI는 npm으로 설치되어 별도로 업데이트해야 합니다.",
+  "desktop.cliOld":
+    "이전 버전의 CLI에서는 새 버전의 데이터를 열지 못할 수 있습니다.",
+  "desktop.cliPreparing": "CLI 업데이트 준비 중…",
+  "desktop.cliRetry": "CLI 다시 시도",
+  "desktop.cliUnknown":
+    "터미널의 CLI 설치 방식을 확인할 수 없어 앱만 업데이트합니다.",
+  "desktop.cliWait":
+    "앱 업데이트가 준비되었습니다. 작업을 계속하다가 CLI가 준비되면 다시 시작할 수 있습니다.",
   "desktop.compatibility": "ohbaby 서비스의 호환성을 확인할 수 없습니다.",
   "desktop.confirm": "공유 서비스를 중지할까요?",
   "desktop.connections": "서비스 연결 상태가 변경되었습니다. 다시 시도하세요.",
@@ -499,6 +508,9 @@ export const ko = {
   "desktop.newService": "새 ohbaby 서비스를 확인할 수 없습니다.",
   "desktop.noNewer": "아직 새 버전이 없습니다.",
   "desktop.notes": "릴리스 노트",
+  "desktop.olderService": "이전 버전의 ohbaby 서비스가 아직 실행 중입니다",
+  "desktop.olderServiceHelp":
+    "작업을 저장하고 ohbaby serve를 실행 중인 터미널에서 Ctrl+C를 누르거나 기존 ohbaby 앱을 종료한 뒤 “다시 시도”를 선택하세요. 웹 및 원격 TUI 연결이 끊어집니다.",
   "desktop.onlyApp":
     "업데이트 후에는 데스크톱 앱만 다시 시작됩니다. 웹 앱을 사용하거나 원격 TUI를 연결하려면 ohbaby serve를 다시 실행하세요.",
   "desktop.other":
@@ -935,6 +947,9 @@ export const ko = {
     "이 기기에 비밀번호가 필요하면 ohbaby가 다시 묻습니다.",
   "settings.clearPasswordTitle": "저장된 비밀번호를 삭제할까요?",
   "settings.cliNewer": "앱보다 최신 버전입니다. 앱 업데이트를 확인하세요.",
+  "settings.cliNpm": "앱을 종료한 다음 npm으로 CLI를 업데이트하세요.",
+  "settings.cliOther":
+    "앱을 종료한 다음 설치할 때와 같은 방식으로 CLI를 업데이트하세요.",
   "settings.close": "설정 닫기",
   "settings.connections": "연결",
   "settings.copied": "{label} 복사 완료",
@@ -1335,6 +1350,7 @@ export const ko = {
   "update.downloading": "업데이트 다운로드 중",
   "update.installing": "업데이트 설치 중",
   "update.percent": "다운로드 중 {percent}%",
+  "update.preparing": "CLI 업데이트 준비 중",
   "update.restart": "다시 시작하여 업데이트",
   "update.version": "{version} 버전으로 업데이트",
 

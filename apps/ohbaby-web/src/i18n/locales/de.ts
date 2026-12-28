@@ -454,6 +454,8 @@ export const de = {
     "Die Dienstaktivität hat sich geändert. Versuchen Sie es erneut.",
   "desktop.appOnly":
     "Es wird nur die Desktop-App aktualisiert. Die Terminal-Version bleibt unverändert.",
+  "desktop.appOnlyRestart": "Nur App aktualisieren und neu starten",
+  "desktop.appOnlyUpdate": "Nur App aktualisieren",
   "desktop.attach":
     "Verbindung zum laufenden ohbaby-Dienst nicht möglich. Prüfen Sie, ob ein weiteres Fenster geöffnet ist.",
   "desktop.available": "Update verfügbar",
@@ -470,12 +472,18 @@ export const de = {
     "Der vorherige Dienst wurde unerwartet beendet. Möglicherweise laufen noch Aufgaben. Das Update stoppt sie nicht.",
   "desktop.cleanupUnconfirmed":
     "ohbaby konnte beim letzten Beenden des Dienstes nicht bestätigen, dass die Bereinigung abgeschlossen wurde. Möglicherweise laufen noch Aufgaben. Das Update stoppt sie nicht. Prüfen Sie diese zuerst.",
-  "desktop.cli":
-    "ohbaby versucht auch, den Terminalbefehl ({version}) zu aktualisieren.",
-  "desktop.cliFailed":
-    "Die Terminal-Version wurde nicht aktualisiert. Beenden Sie ohbaby und führen Sie dann ohbaby update aus.",
-  "desktop.cliUpdated":
-    "Die Terminal-Version wurde aktualisiert, die App jedoch noch nicht.",
+  "desktop.cli": "Die CLI in Ihrem Terminal wird ebenfalls aktualisiert.",
+  "desktop.cliNotReady": "Das CLI-Update konnte nicht vorbereitet werden.",
+  "desktop.cliNpm":
+    "Die CLI in Ihrem Terminal wurde mit npm installiert und muss separat aktualisiert werden.",
+  "desktop.cliOld":
+    "Eine ältere CLI kann Daten der neuen Version möglicherweise nicht öffnen.",
+  "desktop.cliPreparing": "CLI-Update wird vorbereitet…",
+  "desktop.cliRetry": "CLI erneut versuchen",
+  "desktop.cliUnknown":
+    "Es konnte nicht bestätigt werden, wie die CLI in Ihrem Terminal installiert wurde. Daher wird nur die App aktualisiert.",
+  "desktop.cliWait":
+    "Das App-Update ist bereit. Sie können weiterarbeiten und neu starten, sobald die CLI bereit ist.",
   "desktop.compatibility":
     "Die Kompatibilität des ohbaby-Dienstes konnte nicht überprüft werden.",
   "desktop.confirm": "Freigegebenen Dienst stoppen?",
@@ -528,6 +536,9 @@ export const de = {
   "desktop.newService": "Der neue ohbaby-Dienst konnte nicht überprüft werden.",
   "desktop.noNewer": "Es ist noch keine neuere Version verfügbar.",
   "desktop.notes": "Versionshinweise",
+  "desktop.olderService": "Ein älterer ohbaby-Dienst läuft noch",
+  "desktop.olderServiceHelp":
+    "Speichern Sie Ihre Arbeit und drücken Sie Strg+C im Terminal, in dem ohbaby serve läuft, oder beenden Sie die ursprüngliche ohbaby-App. Wählen Sie dann „Erneut versuchen“. Dadurch werden die Web-App und entfernte TUI getrennt.",
   "desktop.onlyApp":
     "Nach dem Update wird nur die Desktop-App neu gestartet. Führen Sie ohbaby serve erneut aus, um die Web-App zu nutzen oder ein entferntes TUI zu verbinden.",
   "desktop.other":
@@ -996,6 +1007,9 @@ export const de = {
   "settings.clearPasswordTitle": "Gespeichertes Passwort löschen?",
   "settings.cliNewer":
     "Diese Version ist neuer als die App. Suche nach Updates für die App.",
+  "settings.cliNpm": "Beende die App und aktualisiere die CLI dann mit npm.",
+  "settings.cliOther":
+    "Beende die App und aktualisiere die CLI dann so, wie du sie installiert hast.",
   "settings.close": "Einstellungen schließen",
   "settings.connections": "Verbindungen",
   "settings.copied": "{label} kopiert",
@@ -1411,6 +1425,7 @@ export const de = {
   "update.downloading": "Update wird geladen",
   "update.installing": "Update wird installiert",
   "update.percent": "Download bei {percent} %",
+  "update.preparing": "CLI-Update wird vorbereitet",
   "update.restart": "Zum Aktualisieren neu starten",
   "update.version": "Auf {version} aktualisieren",
 

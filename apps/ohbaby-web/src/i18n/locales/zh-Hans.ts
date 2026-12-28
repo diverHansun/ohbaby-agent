@@ -413,6 +413,8 @@ export const zhHans = {
   "desktop.active": "无法检查正在进行的任务。",
   "desktop.activity": "服务活动状态已变化，请重试。",
   "desktop.appOnly": "此次只更新桌面应用，终端版本保持不变。",
+  "desktop.appOnlyRestart": "仅更新 App 并重启",
+  "desktop.appOnlyUpdate": "仅更新 App",
   "desktop.attach":
     "无法连接到正在运行的 ohbaby 服务。请检查是否已有其他打开的窗口。",
   "desktop.available": "有可用更新",
@@ -427,10 +429,14 @@ export const zhHans = {
     "上次服务异常退出，可能仍有任务在运行。更新不会停止这些任务。",
   "desktop.cleanupUnconfirmed":
     "上次服务退出时，ohbaby 未能确认清理是否完成。可能仍有任务在运行，更新不会停止这些任务。请先检查相关任务。",
-  "desktop.cli": "ohbaby 也会尝试更新终端命令（{version}）。",
-  "desktop.cliFailed":
-    "终端版本未能更新。请先退出 ohbaby，然后运行 ohbaby update。",
-  "desktop.cliUpdated": "终端版本已更新，但桌面应用尚未更新。",
+  "desktop.cli": "将同时更新终端中的 CLI。",
+  "desktop.cliNotReady": "未能准备好 CLI 更新。",
+  "desktop.cliNpm": "终端中的 CLI 通过 npm 安装，需要另行更新。",
+  "desktop.cliOld": "旧版 CLI 可能无法打开新版数据。",
+  "desktop.cliPreparing": "正在准备 CLI 更新…",
+  "desktop.cliRetry": "重试 CLI",
+  "desktop.cliUnknown": "无法确认终端中 CLI 的安装来源，此次只更新 App。",
+  "desktop.cliWait": "App 更新已就绪。你可以继续工作，等 CLI 准备好后再重启。",
   "desktop.compatibility": "无法验证 ohbaby 服务的兼容性。",
   "desktop.confirm": "停止共享服务？",
   "desktop.connections": "服务连接状态已变化，请重试。",
@@ -473,6 +479,9 @@ export const zhHans = {
   "desktop.newService": "无法验证新的 ohbaby 服务。",
   "desktop.noNewer": "暂无更新版本。",
   "desktop.notes": "发行说明",
+  "desktop.olderService": "旧版 ohbaby 服务仍在运行",
+  "desktop.olderServiceHelp":
+    "请先保存工作，在运行 ohbaby serve 的终端按 Ctrl+C，或退出原来的 ohbaby 应用，再点“重试”。这会断开 Web 和远程 TUI 连接。",
   "desktop.onlyApp":
     "更新后仅桌面应用会重启。如需使用网页应用或连接远程 TUI，请重新运行 ohbaby serve。",
   "desktop.other":
@@ -874,6 +883,8 @@ export const zhHans = {
   "settings.clearPasswordHint": "如果此设备需要密码，ohbaby 会再次询问。",
   "settings.clearPasswordTitle": "清除已保存的密码？",
   "settings.cliNewer": "终端版本较新，请检查更新并升级应用。",
+  "settings.cliNpm": "退出应用后，请用 npm 更新 CLI。",
+  "settings.cliOther": "退出应用后，请按原来的安装方式更新 CLI。",
   "settings.close": "关闭设置",
   "settings.connections": "连接",
   "settings.copied": "已复制{label}",
@@ -1246,6 +1257,7 @@ export const zhHans = {
   "update.downloading": "正在下载更新",
   "update.installing": "正在安装更新",
   "update.percent": "正在下载 {percent}%",
+  "update.preparing": "正在准备 CLI 更新",
   "update.restart": "重启并更新",
   "update.version": "更新至 {version}",
 
