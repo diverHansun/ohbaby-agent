@@ -366,8 +366,8 @@ it("only allows one real process to take over the same stale PID lock", async ()
       import { FilePidFile } from ${JSON.stringify(sourceUrl("packages/ohbaby-server/src/runtime/daemon/pid-file.ts"))};
       const [path, observed, resume, side] = process.argv.slice(2);
       let paused = false;
-      const file = new FilePidFile(path, Date.now, () => process.pid, (pid) => {
-        if (pid !== 10001) return true;
+      const file = new FilePidFile(path, { matchProcess: async ({ pid }) => {
+        if (pid !== 10001) return "same";
         if (side === "first" && !paused) {
           paused = true;
           writeFileSync(observed, "");
@@ -378,8 +378,8 @@ it("only allows one real process to take over the same stale PID lock", async ()
             Atomics.wait(cell, 0, 0, 5);
           }
         }
-        return false;
-      });
+        return "gone";
+      } });
       try {
         const lock = await file.acquire();
         process.on("message", async () => {

@@ -205,7 +205,8 @@ export function AppController(props: {
     void runtime.refreshCatalog().catch(pushError);
   }, [runtime, pushError]);
 
-  // Desktop only, and only in the window that started the new service.
+  // Desktop only, and only in the window that started the new service. The answer
+  // comes once, so a repeated effect (StrictMode) must not discard the first.
   useEffect(() => {
     void window.ohbabyDesktop
       ?.takeCleanupNotice?.()

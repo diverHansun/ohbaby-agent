@@ -1,49 +1,38 @@
 import { randomUUID } from "node:crypto";
-import { dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { mkdir, open, readFile, unlink } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
+import {
+  matchRecordedProcess,
+  readProcessStart,
+  type ProcessStart,
+} from "ohbaby-agent";
 import { DaemonAlreadyRunningError } from "./errors.js";
+import {
+  DaemonStartupError,
+  inspectDaemon,
+  parsePidRecord,
+  readStartupRecords,
+  type MatchProcess,
+  type StartupRecords,
+} from "./startup-records.js";
 import type { DaemonPidFile, DaemonPidLock, DaemonPidRecord } from "./types.js";
 
 function isNodeError(error: unknown): error is NodeJS.ErrnoException {
   return error instanceof Error && "code" in error;
 }
 
-const PID_PUBLICATION_DELAY_MS = 25;
 const PID_RECOVERY_POLL_MS = 50;
 const PID_RECOVERY_WAIT_MS = 2_000;
 
-function parsePidRecord(raw: string): DaemonPidRecord | undefined {
-  let parsed: Partial<DaemonPidRecord> | null;
-  try {
-    parsed = JSON.parse(raw) as Partial<DaemonPidRecord> | null;
-  } catch {
-    return undefined;
-  }
-  if (
-    typeof parsed?.pid !== "number" ||
-    !Number.isSafeInteger(parsed.pid) ||
-    parsed.pid <= 0 ||
-    typeof parsed.startedAt !== "number" ||
-    !Number.isFinite(parsed.startedAt) ||
-    typeof parsed.token !== "string" ||
-    !parsed.token.trim()
-  ) {
-    return undefined;
-  }
-
-  return { pid: parsed.pid, startedAt: parsed.startedAt, token: parsed.token };
-}
-
-function defaultIsProcessAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if (isNodeError(error) && error.code === "ESRCH") return false;
-    throw error;
-  }
+export interface FilePidFileOptions {
+  /** Defaults to daemon-state.json beside the lock. */
+  readonly statePath?: string;
+  readonly now?: () => number;
+  readonly getPid?: () => number;
+  readonly matchProcess?: MatchProcess;
+  readonly readStart?: (pid: number) => Promise<ProcessStart>;
 }
 
 class FilePidLock implements DaemonPidLock {
@@ -83,130 +72,131 @@ class FilePidLock implements DaemonPidLock {
 }
 
 export class FilePidFile implements DaemonPidFile {
+  private readonly statePath: string;
+
   constructor(
     private readonly path: string,
-    private readonly now: () => number = Date.now,
-    private readonly getPid: () => number = () => process.pid,
-    private readonly isProcessAlive: (
-      pid: number,
-    ) => boolean = defaultIsProcessAlive,
-  ) {}
-
-  read(): Promise<DaemonPidRecord | undefined> {
-    return this.readRecord(false);
+    private readonly options: FilePidFileOptions = {},
+  ) {
+    this.statePath =
+      options.statePath ?? join(dirname(path), "daemon-state.json");
   }
 
-  readForStartup(): Promise<DaemonPidRecord | undefined> {
-    return this.readRecord(true);
+  async read(): Promise<DaemonPidRecord | undefined> {
+    let raw: string;
+    try {
+      raw = await readFile(this.path, "utf8");
+    } catch (error) {
+      if (isNodeError(error) && error.code === "ENOENT") return undefined;
+      throw new Error(`Cannot read daemon PID lock ${this.path}`, {
+        cause: error,
+      });
+    }
+    const record = parsePidRecord(raw);
+    if (!record) throw new Error(`Invalid daemon PID lock ${this.path}.`);
+    return record;
   }
 
   async acquire(): Promise<DaemonPidLock> {
+    const pid = (this.options.getPid ?? ((): number => process.pid))();
+    // Query the system first: the lock must not stay empty in the meantime.
+    const start = await (this.options.readStart ?? readProcessStart)(pid);
+    const record: DaemonPidRecord = {
+      pid,
+      startedAt: (this.options.now ?? Date.now)(),
+      token: randomUUID(),
+      ...(start.state === "present" ? { startToken: start.startToken } : {}),
+    };
     await mkdir(dirname(this.path), { mode: 0o700, recursive: true });
     try {
-      return await this.createLock();
+      return await this.createLock(record);
     } catch (error) {
       if (!isNodeError(error) || error.code !== "EEXIST") throw error;
     }
 
-    const existing = await this.readForStartup();
-    if (!existing) return this.createAfterInspection();
-    this.requireExited(existing);
+    const stale = await this.requireExited();
 
     // A stale observation cannot authorize deleting the path outside this gate.
     const recoveryPath = `${this.path}.recovery`;
-    const recovery = await this.acquireRecoveryLock(recoveryPath);
+    const recovery = await this.acquireRecoveryLock(recoveryPath, stale);
 
     try {
-      const current = await this.readForStartup();
-      if (current) {
-        this.requireExited(current);
-        await unlink(this.path);
+      const current = await this.requireExited();
+      if (
+        JSON.stringify(await this.readRecords()) !== JSON.stringify(current)
+      ) {
+        throw new DaemonAlreadyRunningError((await this.readRecords()).lock);
       }
-      return await this.createAfterInspection();
+      if (current.lock) {
+        try {
+          await unlink(this.path);
+        } catch (error) {
+          if (!isNodeError(error) || error.code !== "ENOENT") throw error;
+        }
+      }
+      try {
+        return await this.createLock(record);
+      } catch (error) {
+        if (!isNodeError(error) || error.code !== "EEXIST") throw error;
+        throw new DaemonAlreadyRunningError((await this.readRecords()).lock);
+      }
     } finally {
       await recovery.close().catch(() => undefined);
       await unlink(recoveryPath).catch(() => undefined);
     }
   }
 
-  private async acquireRecoveryLock(path: string): Promise<FileHandle> {
+  private async acquireRecoveryLock(
+    path: string,
+    stale: StartupRecords,
+  ): Promise<FileHandle> {
+    const fileName = basename(path);
     const deadline = performance.now() + PID_RECOVERY_WAIT_MS;
     for (;;) {
       try {
         return await open(path, "wx", 0o600);
       } catch (error) {
         if (!isNodeError(error) || error.code !== "EEXIST") {
-          throw new Error(`Cannot acquire daemon PID recovery lock ${path}`, {
-            cause: error,
-          });
+          throw new DaemonStartupError(
+            "record",
+            `Cannot create the ohbaby startup file ${fileName}.`,
+            { fileName },
+          );
         }
       }
-      const current = await this.readForStartup();
-      if (current) this.requireExited(current);
+      if (JSON.stringify(await this.readRecords()) !== JSON.stringify(stale))
+        stale = await this.requireExited();
       if (performance.now() >= deadline) {
-        throw new Error(
-          `Daemon PID recovery lock still exists at ${path}. Remove it and retry only after confirming that no ohbaby serve process is running or starting.`,
+        throw new DaemonStartupError(
+          "record",
+          `Another ohbaby startup still holds ${fileName}.`,
+          { fileName },
         );
       }
       await delay(PID_RECOVERY_POLL_MS);
     }
   }
 
-  private requireExited(record: DaemonPidRecord): void {
-    let alive: boolean;
-    try {
-      alive = this.isProcessAlive(record.pid);
-    } catch (error) {
-      throw new Error(
-        `Cannot verify the process owning daemon PID lock ${this.path}`,
-        { cause: error },
-      );
-    }
-    if (alive) throw new DaemonAlreadyRunningError(record);
+  private readRecords(): Promise<StartupRecords> {
+    return readStartupRecords({
+      pidPath: this.path,
+      statePath: this.statePath,
+    });
   }
 
-  private async readRecord(
-    waitForPublication: boolean,
-  ): Promise<DaemonPidRecord | undefined> {
-    const recoveryHint = waitForPublication
-      ? " Wait for startup to finish and retry. If this persists, remove the file only after confirming that no ohbaby serve process is running or starting."
-      : "";
-    for (;;) {
-      let raw: string;
-      try {
-        raw = await readFile(this.path, "utf8");
-      } catch (error) {
-        if (isNodeError(error) && error.code === "ENOENT") return undefined;
-        throw new Error(`Cannot read daemon PID lock ${this.path}`, {
-          cause: error,
-        });
-      }
-
-      const record = parsePidRecord(raw);
-      if (record) return record;
-      if (!waitForPublication) {
-        throw new Error(`Invalid daemon PID lock ${this.path}.${recoveryHint}`);
-      }
-      waitForPublication = false;
-      await delay(PID_PUBLICATION_DELAY_MS);
-    }
+  /** Both records count: a stale lock can hide a service that lost its own. */
+  private async requireExited(): Promise<StartupRecords> {
+    const found = await inspectDaemon({
+      matchProcess: this.options.matchProcess ?? matchRecordedProcess,
+      pidPath: this.path,
+      statePath: this.statePath,
+    });
+    if (found.kind !== "vacant")
+      throw new DaemonAlreadyRunningError(found.records.lock);
+    return found.records;
   }
 
-  private async createAfterInspection(): Promise<DaemonPidLock> {
-    try {
-      return await this.createLock();
-    } catch (error) {
-      if (!isNodeError(error) || error.code !== "EEXIST") throw error;
-      throw new DaemonAlreadyRunningError(await this.readForStartup());
-    }
-  }
-
-  private async createLock(): Promise<DaemonPidLock> {
-    const record: DaemonPidRecord = {
-      pid: this.getPid(),
-      startedAt: this.now(),
-      token: randomUUID(),
-    };
+  private async createLock(record: DaemonPidRecord): Promise<DaemonPidLock> {
     const handle = await open(this.path, "wx", 0o600);
     try {
       await handle.writeFile(`${JSON.stringify(record, null, 2)}\n`, "utf8");

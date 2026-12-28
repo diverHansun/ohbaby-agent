@@ -120,8 +120,10 @@ async function run() {
     if (error) dialog.showErrorBox("ohbaby agent", error.message);
     app.quit();
   }
+  // Holds back only the cleanup notice, never the window itself.
+  const updateHandled = Promise.withResolvers();
   function open() {
-    const win = createWindow(service, profile, updates);
+    const win = createWindow(service, profile, updates, updateHandled.promise);
     window = win;
     win.on("close", (event) => {
       if (controller.blocking) {
@@ -193,6 +195,7 @@ async function run() {
     setInterval(check, 4 * 60 * 60 * 1000).unref();
   }
   const last = await previous;
+  let retry = false;
   if (last === "cli") {
     await dialog.showMessageBox({
       message: t("cliFailed"),
@@ -203,10 +206,12 @@ async function run() {
       buttons: [t("retry"), t("later")],
       cancelId: 1,
     });
-    if (result.response === 0) {
-      updates.open();
-      await controller.check();
-    }
+    retry = result.response === 0;
+  }
+  updateHandled.resolve();
+  if (retry) {
+    updates.open();
+    await controller.check();
   }
 }
 void run().catch((error) => {

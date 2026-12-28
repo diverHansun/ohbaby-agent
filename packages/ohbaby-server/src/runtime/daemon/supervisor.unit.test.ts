@@ -1,6 +1,10 @@
+import { mkdtemp, readFile, rename, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import process from "node:process";
 import { describe, expect, it, vi } from "vitest";
 import { serverStopped, Ssh, type Logger } from "ohbaby-agent";
+import { DaemonStartupError } from "./startup-records.js";
 import { Supervisor } from "./supervisor.js";
 import type {
   DaemonPidFile,
@@ -775,7 +779,7 @@ it("observes the prior state and sweeps artifacts only after acquiring the lock"
   const supervisor = new Supervisor({
     pidFile: new RecordingPidFile(calls),
     stateFile: {
-      read: (): Promise<DaemonState> => {
+      readForStartup: (): Promise<DaemonState> => {
         calls.push("state.read");
         return Promise.resolve({
           status: "stopping",
@@ -798,6 +802,7 @@ it("observes the prior state and sweeps artifacts only after acquiring the lock"
       return new RecordingRuntime(calls);
     },
     logger: { emit },
+    matchProcess: () => Promise.resolve("gone"),
     signalTarget: null,
   });
   await supervisor.start();
@@ -825,16 +830,14 @@ it("observes the prior state and sweeps artifacts only after acquiring the lock"
   await supervisor.stop();
 });
 
-it.each(["stopped", "crashed", "absent", "invalid"] as const)(
+it.each(["stopped", "crashed", "absent"] as const)(
   "starts without an unclean-run event when the previous state is %s",
   async (previous) => {
     const emit = vi.fn();
     const supervisor = new Supervisor({
       pidFile: new RecordingPidFile([]),
       stateFile: {
-        read: (): Promise<DaemonState | undefined> => {
-          if (previous === "invalid")
-            return Promise.reject(new Error("invalid state"));
+        readForStartup: (): Promise<DaemonState | undefined> => {
           if (previous === "absent") return Promise.resolve(undefined);
           return Promise.resolve({ status: previous, pid: 12, updatedAt: 4 });
         },
@@ -852,18 +855,188 @@ it.each(["stopped", "crashed", "absent", "invalid"] as const)(
 
 it("does not inspect the former state or sweep files when PID lock acquisition fails", async () => {
   const failure = new Error("a daemon already owns the lock");
-  const read = vi.fn();
+  const readForStartup = vi.fn();
   const removeStaleFiles = vi.fn();
   const write = vi.fn();
   const bootstrap = vi.fn();
   const supervisor = new Supervisor({
     pidFile: { acquire: (): Promise<DaemonPidLock> => Promise.reject(failure) },
-    stateFile: { read, removeStaleFiles, write },
+    stateFile: { readForStartup, removeStaleFiles, write },
     bootstrap,
     signalTarget: null,
   });
   await expect(supervisor.start()).rejects.toBe(failure);
-  for (const fn of [read, removeStaleFiles, write, bootstrap]) {
+  for (const fn of [readForStartup, removeStaleFiles, write, bootstrap]) {
     expect(fn).not.toHaveBeenCalled();
   }
 });
+
+it.each(["damaged", "same", "unverified"] as const)(
+  "gives back only its own lock when the previous record is %s",
+  async (previous) => {
+    const calls: string[] = [];
+    const removeStaleFiles = vi.fn();
+    const bootstrap = vi.fn();
+    const supervisor = new Supervisor({
+      pidFile: new RecordingPidFile(calls),
+      stateFile: {
+        readForStartup: () =>
+          previous === "damaged"
+            ? Promise.reject(
+                new DaemonStartupError("record", "damaged", {
+                  fileName: "daemon-state.json",
+                }),
+              )
+            : Promise.resolve({ status: "running", pid: 12, updatedAt: 4 }),
+        removeStaleFiles,
+        write: ({ status }): Promise<void> => {
+          calls.push(`state.${status}`);
+          return Promise.resolve();
+        },
+      },
+      bootstrap,
+      matchProcess: () =>
+        Promise.resolve(previous === "damaged" ? "gone" : previous),
+      signalTarget: null,
+    });
+    await expect(supervisor.start()).rejects.toMatchObject({
+      startupReason: previous === "damaged" ? "record" : "identity",
+    });
+    expect(calls).toEqual(["pid.acquire", "pid.release"]);
+    expect(removeStaleFiles).not.toHaveBeenCalled();
+    expect(bootstrap).not.toHaveBeenCalled();
+  },
+);
+
+it("repeats the lock's process marker in every state it writes", async () => {
+  const stateFile = new CapturingStateFile();
+  const supervisor = new Supervisor({
+    pidFile: {
+      acquire: (): Promise<DaemonPidLock> =>
+        Promise.resolve({
+          record: {
+            pid: process.pid,
+            startedAt: 1,
+            startToken: "linux:boot:7",
+            token: "current",
+          },
+          release: () => Promise.resolve(),
+        }),
+    },
+    stateFile,
+    bootstrap: (): DaemonRuntimeHandle => new RecordingRuntime([]),
+    signalTarget: null,
+  });
+  await supervisor.start();
+  await supervisor.stop();
+  expect(stateFile.states.map(({ startToken }) => startToken)).toEqual(
+    stateFile.states.map(() => "linux:boot:7"),
+  );
+});
+
+it.each([
+  { cleanup: "unconfirmed", status: "crashed", reminded: true },
+  { cleanup: "confirmed", status: "stopped", reminded: false },
+  { cleanup: undefined, status: "crashed", reminded: false },
+] as const)(
+  "reports a previous $cleanup cleanup before sweeping old files (reminded: $reminded)",
+  async ({ cleanup, status, reminded }) => {
+    const calls: string[] = [];
+    const emit = vi.fn(() => {
+      calls.push("diagnostic");
+    });
+    const readCleanup = vi.fn(() =>
+      Promise.resolve(
+        cleanup && { status: cleanup, errors: ["/private/path: rm failed"] },
+      ),
+    );
+    const onPreviousCleanupUnconfirmed = vi.fn();
+    const supervisor = new Supervisor({
+      pidFile: new RecordingPidFile([]),
+      stateFile: {
+        readForStartup: () =>
+          Promise.resolve({ status, pid: 12, pidToken: "old", updatedAt: 4 }),
+        readCleanup,
+        removeStaleFiles: () => {
+          calls.push("sweep");
+          return Promise.resolve();
+        },
+        write: () => Promise.resolve(),
+      },
+      bootstrap: (): DaemonRuntimeHandle => new RecordingRuntime([]),
+      logger: { emit },
+      onPreviousCleanupUnconfirmed,
+      signalTarget: null,
+    });
+    await supervisor.start();
+    expect(readCleanup).toHaveBeenCalledWith({ pid: 12, token: "old" });
+    expect(calls).toEqual(reminded ? ["diagnostic", "sweep"] : ["sweep"]);
+    expect(onPreviousCleanupUnconfirmed).toHaveBeenCalledTimes(
+      reminded ? 1 : 0,
+    );
+    if (reminded) {
+      expect(emit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: "server.previous_cleanup.unconfirmed",
+        }),
+        { previousPid: 12, errorCount: 1 },
+      );
+    }
+    await supervisor.stop();
+  },
+);
+
+it.each(["current", "older"] as const)(
+  "reminds once about a real unconfirmed report in the %s format, and never on behalf of a later run",
+  async (format) => {
+    const directory = await mkdtemp(join(tmpdir(), "ohbaby-cleanup-notice-"));
+    const stateFilePath = join(directory, "daemon-state.json");
+    const reportPath = join(directory, "daemon-shutdown.json");
+    const reminders: string[] = [];
+    const create = (
+      name: string,
+      runtime: Partial<DaemonRuntimeHandle> = {},
+    ): Supervisor =>
+      new Supervisor({
+        pidFilePath: join(directory, "daemon.pid"),
+        stateFilePath,
+        bootstrap: (): DaemonRuntimeHandle => ({
+          start: () => Promise.resolve(),
+          stop: () => Promise.resolve(),
+          ...runtime,
+        }),
+        onPreviousCleanupUnconfirmed: () => {
+          reminders.push(name);
+        },
+        signalTarget: null,
+      });
+    try {
+      const first = create("first", {
+        stop: () =>
+          Promise.resolve({
+            status: "unconfirmed" as const,
+            errors: ["terminal still open"],
+          }),
+      });
+      await first.start();
+      await expect(first.stop()).rejects.toThrow("terminal still open");
+      if (format === "older") {
+        const { pidToken } = JSON.parse(await readFile(reportPath, "utf8")) as {
+          pidToken: string;
+        };
+        await rename(reportPath, `${stateFilePath}.shutdown-${pidToken}.json`);
+      }
+      // This attempt records its own crash. The old report is not about it.
+      const failed = create("failed", {
+        start: () => Promise.reject(new Error("port unavailable")),
+      });
+      await expect(failed.start()).rejects.toThrow("port unavailable");
+      const next = create("next");
+      await next.start();
+      await next.stop();
+      expect(reminders).toEqual(["failed"]);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);

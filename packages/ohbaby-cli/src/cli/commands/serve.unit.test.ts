@@ -131,6 +131,27 @@ function expectBundledWebAssetsDir(value: string | undefined): void {
 }
 
 describe("createServeCommand", () => {
+  it.each([
+    { cleanupUnconfirmed: true, foreground: "acquired", lines: 1 },
+    { cleanupUnconfirmed: true, foreground: "duplicate", lines: 1 },
+    { cleanupUnconfirmed: false, foreground: "acquired", lines: 0 },
+  ] as const)(
+    "mentions an unconfirmed cleanup only on stderr: $cleanupUnconfirmed / $foreground",
+    async ({ cleanupUnconfirmed, foreground, lines }) => {
+      const { runtime, startDaemonServer, stderr, stdout } = createRuntime();
+      startDaemonServer.mockResolvedValue({
+        ...(await startDaemonServer({})),
+        cleanupUnconfirmed,
+        foreground,
+      });
+      await runServe(["serve"], runtime);
+      expect(
+        stderr.filter((line) => line.includes("could not confirm")),
+      ).toHaveLength(lines);
+      expect(stdout.join("")).not.toContain("could not confirm");
+    },
+  );
+
   it("resolves bundled web assets next to the built CLI bundle", () => {
     const builtBundleUrl = pathToFileURL(
       resolve(process.cwd(), "packages", "ohbaby-cli", "dist", "bin.js"),

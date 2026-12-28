@@ -6,10 +6,54 @@ const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const { mkdir, readFile, realpath } = require("node:fs/promises");
 const { homedir } = require("node:os");
-const { isAbsolute, join, resolve } = require("node:path");
+const { basename, isAbsolute, join, resolve } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 
 const HOST = "127.0.0.1";
+const STARTUP_TIMEOUT_MS = 45_000;
+const REASONS = {
+  identity: "identity",
+  record: "metadata",
+  timeout: "startTimeout",
+};
+
+// A failure the user can clear and retry. The text is only a fallback: raw
+// errors from the service never reach a dialog.
+function startupError({ startupReason, pid, fileName }) {
+  const error = new Error(t(REASONS[startupReason]));
+  error.startupReason = startupReason;
+  if (Number.isSafeInteger(pid)) error.pid = pid;
+  if (typeof fileName === "string") error.fileName = basename(fileName);
+  return error;
+}
+
+function localized(error) {
+  return Object.hasOwn(REASONS, error?.startupReason ?? "")
+    ? startupError(error)
+    : error;
+}
+
+// Share the service's own reading of its records without loading the service.
+// Like the language files, these two modules run from source in development.
+function loadRecords(packaged, cli) {
+  const [agent, server] = packaged
+    ? [
+        "ohbaby-agent/dist/process-identity.js",
+        "ohbaby-server/dist/startup-records.js",
+      ]
+    : [
+        "ohbaby-agent/src/shell/process-identity.ts",
+        "ohbaby-server/src/runtime/daemon/startup-records.ts",
+      ];
+  const root = !packaged
+    ? resolve(__dirname, "../../../packages")
+    : process.resourcesPath
+      ? join(process.resourcesPath, "runtime", "node_modules")
+      : resolve(cli, "..");
+  const { matchRecordedProcess: matchProcess } = require(join(root, agent));
+  const { readStartupRecords, waitForDaemon } = require(join(root, server));
+  return { matchProcess, readStartupRecords, waitForDaemon };
+}
 
 async function readRecord(path) {
   const text = await readFile(path, "utf8").catch((error) => {
@@ -63,34 +107,7 @@ async function hasLiveDaemon() {
   return alive(state.pid);
 }
 
-async function readIdentity(home, version, waitForStartup = false) {
-  const serverDir = join(home, "server");
-  let state = await readRecord(join(serverDir, "daemon-state.json"));
-  const lock = await readRecord(join(serverDir, "daemon.pid"));
-  if (
-    (state?.status === "running" || state?.status === "stopping") &&
-    state.pid !== lock?.pid &&
-    alive(state.pid)
-  )
-    throw new Error(t("lock"));
-  if (!alive(lock?.pid)) return undefined;
-  if (waitForStartup) {
-    for (let i = 0; i < 450 && state?.pid !== lock.pid; i++) {
-      if (!alive(lock.pid)) return undefined;
-      await delay(100);
-      state = await readRecord(join(serverDir, "daemon-state.json"));
-    }
-  }
-  if (
-    state?.status !== "running" ||
-    state.pid !== lock.pid ||
-    !lock.token ||
-    state.pidToken !== lock.token ||
-    typeof state.authToken !== "string" ||
-    !state.authToken
-  ) {
-    throw new Error(t("startStop"));
-  }
+function assertCompatible(state, version) {
   if (state.packageVersion !== version) {
     const error = new Error(
       t("incompatible", {
@@ -114,10 +131,9 @@ async function readIdentity(home, version, waitForStartup = false) {
   ) {
     throw new Error(t("host"));
   }
-  return state;
 }
 
-function launch(cliDir, home, cwd, packaged) {
+function launch(cliDir, home, cwd, packaged, signal) {
   const node =
     process.platform === "linux"
       ? packaged
@@ -164,55 +180,98 @@ function launch(cliDir, home, cwd, packaged) {
     },
   );
   let diagnostics = "";
+  let refusal;
   child.stderr.setEncoding("utf8").on("data", (chunk) => {
     diagnostics = (diagnostics + chunk).slice(-2048);
   });
   return new Promise((resolveReady, reject) => {
-    const timer = setTimeout(
-      () => finish(new Error(t("startTimeout"))),
-      45_000,
-    );
     let settled = false;
-    function finish(error) {
+    // Stop listening on every outcome. The service itself keeps running and
+    // exits on its own when nobody uses it.
+    function finish(error, ready) {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      signal.removeEventListener("abort", expire);
       child.stderr.destroy();
       if (child.connected) child.disconnect();
       child.unref();
       if (error) reject(error);
-      else resolveReady(child);
+      else resolveReady(ready);
     }
+    const expire = () => finish(signal.reason);
+    signal.addEventListener("abort", expire);
+    if (signal.aborted) expire();
     child.once("error", finish);
     child.once("close", (code) =>
       finish(
-        Object.assign(
-          new Error(diagnostics.trim() || t("exitCode", { code })),
-          { exitCode: code },
-        ),
+        refusal ??
+          Object.assign(
+            new Error(diagnostics.trim() || t("exitCode", { code })),
+            { exitCode: code },
+          ),
       ),
     );
     child.on("message", (message) => {
-      if (message?.ready) finish();
+      if (Object.hasOwn(REASONS, message?.startupReason ?? ""))
+        refusal = startupError(message);
+      if (message?.ready && !message.pidToken)
+        return finish(new Error(t("handshake")));
+      if (message?.ready)
+        finish(undefined, {
+          child,
+          // What proves this service is ours when the system cannot.
+          daemon: {
+            pid: child.pid,
+            token: message.pidToken,
+            isRunning: () =>
+              child.exitCode === null && child.signalCode === null,
+          },
+          cleanupUnconfirmed: message.cleanupUnconfirmed === true,
+        });
     });
   });
 }
 
-function request(url, options) {
-  return fetch(url, {
-    ...options,
-    redirect: "error",
-    signal: AbortSignal.timeout(8_000),
-  });
+// Requests keep their own short limit, and startup can cut it shorter still.
+function limit(signal) {
+  const own = AbortSignal.timeout(8_000);
+  return signal ? AbortSignal.any([own, signal]) : own;
 }
 
-async function startRuntime({
-  app,
-  workspace,
-  cliDir,
-  onExit,
-  frontend = "desktop",
-}) {
+function request(url, options, signal) {
+  return fetch(url, { ...options, redirect: "error", signal: limit(signal) });
+}
+
+// One deadline covers checks, launch, attach and page verification. When it
+// passes, only this attempt ends: no lock, process or shared service is touched
+// and whatever still arrives late is dropped.
+async function startRuntime({ timeoutMs = STARTUP_TIMEOUT_MS, ...options }) {
+  const attempt = new AbortController();
+  const timer = setTimeout(
+    () => attempt.abort(startupError({ startupReason: "timeout" })),
+    timeoutMs,
+  );
+  try {
+    return await Promise.race([
+      connect(options, attempt.signal),
+      // A stuck file or process query must not outlast the deadline either.
+      new Promise((_, reject) =>
+        attempt.signal.addEventListener("abort", () =>
+          reject(attempt.signal.reason),
+        ),
+      ),
+    ]);
+  } catch (error) {
+    throw localized(error);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function connect(
+  { app, workspace, cliDir, onExit, frontend = "desktop" },
+  signal,
+) {
   const home = runtimeHome();
   const directory = workspace || join(home, "workspace", "default");
   if (!workspace) await mkdir(directory, { mode: 0o700, recursive: true });
@@ -225,20 +284,40 @@ async function startRuntime({
   const version = (await readRecord(join(cli, "package.json")))?.version;
   if (!version) throw new Error(t("missingVersion"));
   const index = await readFile(join(cli, "dist", "web", "index.html"), "utf8");
-  let state = await readIdentity(home, version, true);
-  let child;
+  const records = loadRecords(app.isPackaged, cli);
+  const paths = {
+    pidPath: join(home, "server", "daemon.pid"),
+    statePath: join(home, "server", "daemon-state.json"),
+  };
+  const find = (daemon) =>
+    records.waitForDaemon({
+      ...paths,
+      matchProcess: records.matchProcess,
+      launched: daemon,
+      signal,
+    });
+  let state = await find();
+  signal.throwIfAborted();
+  let launched;
   if (!state) {
     let failure;
     try {
-      child = await launch(cli, home, cwd, app.isPackaged);
+      launched = await launch(cli, home, cwd, app.isPackaged, signal);
     } catch (error) {
+      signal.throwIfAborted();
       if (error.exitCode === 78) throw error;
       failure = error;
     }
-    state = await readIdentity(home, version, true);
+    // Another launcher may have won. Look for its service, but do not launch again.
+    state = await find(launched?.daemon);
     if (!state) throw failure ?? new Error(t("newService"));
   }
+  assertCompatible(state, version);
   if (!state.shared) throw new Error(t("inUse"));
+  const own =
+    launched?.daemon.pid === state.pid &&
+    launched.daemon.token === state.pidToken;
+  const child = own ? launched.child : undefined;
   const origin = `http://${HOST}:${state.port}`;
   const desktop = frontend === "desktop";
   const key = randomBytes(32).toString("hex");
@@ -257,8 +336,11 @@ async function startRuntime({
       headers,
       body: JSON.stringify({ pidToken: state.pidToken, ...body }),
     });
+  signal.throwIfAborted();
   const control = new AbortController();
-  const timeout = setTimeout(() => control.abort(), 8000);
+  const expire = () => control.abort(signal.reason);
+  signal.addEventListener("abort", expire);
+  const timeout = setTimeout(() => control.abort(new Error(t("attach"))), 8000);
   let stream;
   try {
     const result = await post(
@@ -277,7 +359,8 @@ async function startRuntime({
     const hello = JSON.parse(line.split("\n")[0]);
     if (!hello.ok || hello.packageVersion !== version || hello.protocol !== 1)
       throw new Error(t("compatibility"));
-    await assertTrusted();
+    await verify(signal);
+    signal.throwIfAborted();
   } catch (error) {
     control.abort();
     throw error;
@@ -286,25 +369,43 @@ async function startRuntime({
   }
   const url = `${origin}/#${new URLSearchParams({ directory: cwd })}`;
 
-  async function checkIdentity() {
-    const current = await readIdentity(home, version);
+  async function checkIdentity(signal) {
+    const current = await records
+      .readStartupRecords({ ...paths, signal })
+      .catch((error) => {
+        throw localized(error);
+      });
     if (
-      current?.pid !== state.pid ||
-      current.pidToken !== state.pidToken ||
-      current.port !== state.port ||
-      !current.shared ||
-      current.authToken !== state.authToken
-    ) {
+      current.lock?.pid !== state.pid ||
+      current.lock.token !== state.pidToken ||
+      current.lock.startToken !== state.startToken ||
+      (own
+        ? !launched.daemon.isRunning()
+        : (await records.matchProcess(state, { signal })) !== "same")
+    )
+      throw new Error(t("lock"));
+    if (
+      current.state?.status !== "running" ||
+      current.state.pid !== state.pid ||
+      current.state.pidToken !== state.pidToken ||
+      current.state.startToken !== state.startToken ||
+      current.state.port !== state.port ||
+      !current.state.shared ||
+      current.state.authToken !== state.authToken
+    )
       throw new Error(t("changed"));
-    }
   }
 
-  async function assertTrusted() {
-    await checkIdentity();
+  const assertTrusted = () => verify();
+
+  async function verify(signal) {
+    await checkIdentity(signal);
     // A successful response must contain the daemon's independent API token.
-    const response = await request(origin, {
-      headers: desktopKey ? { "x-ohbaby-desktop-key": desktopKey } : {},
-    });
+    const response = await request(
+      origin,
+      { headers: desktopKey ? { "x-ohbaby-desktop-key": desktopKey } : {} },
+      signal,
+    );
     const html = await response.text();
     const injection = /<script>window\.__OHBABY__=([^<]+);<\/script>/.exec(
       html,
@@ -455,7 +556,16 @@ async function startRuntime({
     })());
   }
 
-  return { url, origin, desktopKey, assertTrusted, stop, stopForUpdate };
+  return {
+    url,
+    origin,
+    desktopKey,
+    assertTrusted,
+    stop,
+    stopForUpdate,
+    // Only for the launcher that started this service.
+    ...(own && launched.cleanupUnconfirmed ? { cleanupUnconfirmed: true } : {}),
+  };
 }
 
 module.exports = { startRuntime, hasLiveDaemon };

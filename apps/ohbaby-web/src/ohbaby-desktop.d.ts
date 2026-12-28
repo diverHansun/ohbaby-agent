@@ -77,7 +77,10 @@ declare global {
           preference: import("./i18n/locale.js").LanguagePreference,
         ) => void;
       };
-      /** True once, when the last service exit left its cleanup unconfirmed. */
+      /**
+       * Waits until the window is visible. True once, when the last service
+       * exit left its cleanup unconfirmed.
+       */
       readonly takeCleanupNotice?: () => Promise<boolean>;
       readonly browser?: DesktopBrowser;
       readonly update?: DesktopUpdate;

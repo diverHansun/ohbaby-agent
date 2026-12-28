@@ -1,13 +1,17 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { resolveOhbabyHome } from "ohbaby-agent";
+import type { matchRecordedProcess, resolveOhbabyHome } from "ohbaby-agent";
+
+const NOTICE_TIMEOUT_MS = 500;
 
 interface DaemonPidRecord {
   readonly pid: number;
+  readonly startToken?: string;
   readonly token: string;
 }
 
 interface DaemonState {
+  readonly startToken?: string;
   readonly authToken: string;
   readonly desktop?: boolean;
   readonly host: string;
@@ -36,7 +40,8 @@ function isPidRecord(value: unknown): value is DaemonPidRecord {
     "pid" in value &&
     typeof value.pid === "number" &&
     "token" in value &&
-    typeof value.token === "string"
+    typeof value.token === "string" &&
+    (!("startToken" in value) || typeof value.startToken === "string")
   );
 }
 
@@ -62,18 +67,10 @@ function isDaemonState(value: unknown): value is DaemonState {
   );
 }
 
-function isProcessAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export async function readServeCoexistenceNotice(
   options: ReadServeCoexistenceNoticeOptions,
   resolveHome: typeof resolveOhbabyHome,
+  matchProcess: typeof matchRecordedProcess,
 ): Promise<string | undefined> {
   try {
     const serverDirectory = join(resolveHome(options), "server");
@@ -88,9 +85,14 @@ export async function readServeCoexistenceNotice(
       stateValue.status !== "running" ||
       stateValue.pid !== pidValue.pid ||
       stateValue.pidToken !== pidValue.token ||
-      stateValue.packageVersion !== options.packageVersion ||
-      !isProcessAlive(pidValue.pid)
+      stateValue.startToken !== pidValue.startToken ||
+      stateValue.packageVersion !== options.packageVersion
     ) {
+      return undefined;
+    }
+    // Never offer the token to a port whose process cannot be identified.
+    const signal = AbortSignal.timeout(NOTICE_TIMEOUT_MS);
+    if ((await matchProcess(pidValue, { signal })) !== "same") {
       return undefined;
     }
     const url = `http://${stateValue.host}:${String(stateValue.port)}`;
@@ -98,7 +100,8 @@ export async function readServeCoexistenceNotice(
       `${url}/api/health`,
       {
         headers: { authorization: `Bearer ${stateValue.authToken}` },
-        signal: AbortSignal.timeout(500),
+        redirect: "error",
+        signal,
       },
     );
     if (!response.ok) {

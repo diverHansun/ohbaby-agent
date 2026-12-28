@@ -8,6 +8,7 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
+import { parseDaemonState, readStateForStartup } from "./startup-records.js";
 import type {
   DaemonState,
   DaemonStateFile,
@@ -16,61 +17,6 @@ import type {
 
 function isNodeError(error: unknown): error is NodeJS.ErrnoException {
   return error instanceof Error && "code" in error;
-}
-
-function parseDaemonState(raw: string): DaemonState | undefined {
-  const parsed = JSON.parse(raw) as Partial<DaemonState>;
-  if (
-    parsed.status !== "running" &&
-    parsed.status !== "stopping" &&
-    parsed.status !== "stopped" &&
-    parsed.status !== "crashed"
-  ) {
-    return undefined;
-  }
-  if (typeof parsed.updatedAt !== "number") {
-    return undefined;
-  }
-  if (
-    parsed.status === "running" &&
-    (typeof parsed.pid !== "number" ||
-      typeof parsed.host !== "string" ||
-      parsed.host.length === 0 ||
-      !Number.isInteger(parsed.port) ||
-      typeof parsed.authToken !== "string" ||
-      parsed.authToken.length === 0)
-  ) {
-    return undefined;
-  }
-
-  return {
-    ...(parsed.shared === true ? { shared: true } : {}),
-    ...(parsed.desktop === true ? { desktop: true } : {}),
-    ...(typeof parsed.authToken === "string"
-      ? { authToken: parsed.authToken }
-      : {}),
-    ...(typeof parsed.error === "string" ? { error: parsed.error } : {}),
-    ...(typeof parsed.host === "string" ? { host: parsed.host } : {}),
-    ...(typeof parsed.idleSince === "number"
-      ? { idleSince: parsed.idleSince }
-      : {}),
-    ...(typeof parsed.packageVersion === "string"
-      ? { packageVersion: parsed.packageVersion }
-      : {}),
-    ...(typeof parsed.pid === "number" ? { pid: parsed.pid } : {}),
-    ...(typeof parsed.pidToken === "string"
-      ? { pidToken: parsed.pidToken }
-      : {}),
-    ...(typeof parsed.port === "number" ? { port: parsed.port } : {}),
-    ...(typeof parsed.scopeRoot === "string" && parsed.scopeRoot.length > 0
-      ? { scopeRoot: parsed.scopeRoot }
-      : {}),
-    ...(typeof parsed.startedAt === "number"
-      ? { startedAt: parsed.startedAt }
-      : {}),
-    status: parsed.status,
-    updatedAt: parsed.updatedAt,
-  };
 }
 
 export function shutdownReportPath(statePath: string): string {
@@ -84,6 +30,43 @@ export function legacyShutdownReportPath(
   return `${statePath}.shutdown-${encodeURIComponent(token)}.json`;
 }
 
+async function readShutdownCleanup(
+  path: string,
+  run: { readonly pid: number; readonly token: string },
+): Promise<DaemonShutdownReport["cleanup"] | undefined> {
+  try {
+    const report = JSON.parse(
+      await readFile(path, "utf8"),
+    ) as Partial<DaemonShutdownReport>;
+    if (
+      report.pid === run.pid &&
+      report.pidToken === run.token &&
+      (report.cleanup?.status === "confirmed" ||
+        report.cleanup?.status === "unconfirmed") &&
+      Array.isArray(report.cleanup.errors) &&
+      report.cleanup.errors.every((error) => typeof error === "string")
+    ) {
+      return report.cleanup;
+    }
+  } catch {
+    // An absent or unreadable report does not prove cleanup.
+  }
+  return undefined;
+}
+
+export async function readMatchingCleanup(
+  statePath: string,
+  run: { readonly pid: number; readonly token: string },
+): Promise<DaemonShutdownReport["cleanup"] | undefined> {
+  return (
+    (await readShutdownCleanup(shutdownReportPath(statePath), run)) ??
+    (await readShutdownCleanup(
+      legacyShutdownReportPath(statePath, run.token),
+      run,
+    ))
+  );
+}
+
 export class JsonDaemonStateFile implements DaemonStateFile {
   constructor(private readonly path: string) {}
 
@@ -95,14 +78,31 @@ export class JsonDaemonStateFile implements DaemonStateFile {
     });
   }
 
+  readForStartup(): Promise<DaemonState | undefined> {
+    return readStateForStartup(this.path);
+  }
+
+  readCleanup(run: {
+    readonly pid: number;
+    readonly token: string;
+  }): Promise<DaemonShutdownReport["cleanup"] | undefined> {
+    return readMatchingCleanup(this.path, run);
+  }
+
   async read(): Promise<DaemonState | undefined> {
+    let raw: string;
     try {
-      return parseDaemonState(await readFile(this.path, "utf8"));
+      raw = await readFile(this.path, "utf8");
     } catch (error) {
       if (isNodeError(error) && error.code === "ENOENT") {
         return undefined;
       }
       throw error;
+    }
+    try {
+      return parseDaemonState(raw);
+    } catch {
+      throw new Error(`Invalid daemon state file ${this.path}.`);
     }
   }
 

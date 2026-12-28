@@ -14,7 +14,8 @@ const STILL_IN_CONFLICT = ["startupConflictAgain", "startupConflictAgainHelp"];
 // Where the service writes its own logs.
 function logDirectory() {
   const home = process.env.OHBABY_HOME?.trim() || join(homedir(), ".ohbaby");
-  return join(process.env.OHBABY_LOG_DIR || join(home, "logs"), "serve");
+  const logs = process.env.OHBABY_LOG_DIR?.trim() || join(home, "logs");
+  return join(logs, "serve");
 }
 
 // error.message is never shown here: only fixed text and the fields below.
@@ -46,7 +47,7 @@ async function startWithRetry(start, showMessageBox) {
     try {
       return await start();
     } catch (error) {
-      const reason = error.startupReason;
+      const reason = error?.startupReason;
       if (!Object.hasOwn(COPY, reason)) throw error;
       const { response } = await showMessageBox(
         retryPrompt(error, reason === previous),
