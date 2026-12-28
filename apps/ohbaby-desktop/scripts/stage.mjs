@@ -11,6 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, join, resolve } from "node:path";
+import yaml from "js-yaml";
 import {
   unpack,
   verify,
@@ -44,11 +45,21 @@ const exec = unpack(resolve(archive), stage, "full");
 // Install from the committed lockfile. pnpm 9 deploy re-resolves ranges.
 for (const file of [
   "package.json",
-  "pnpm-lock.yaml",
   ...packages.map((name) => "packages/" + name + "/package.json"),
 ]) {
   cpSync(join(root, file), join(stage, file));
 }
+// A hoisted install links every importer in the lockfile, workspace or not.
+// Drop the apps so their frontend dependencies stay out of the backend.
+const lock = yaml.load(readFileSync(join(root, "pnpm-lock.yaml"), "utf8"));
+for (const app of ["apps/ohbaby-desktop", "apps/ohbaby-web"]) {
+  assert(lock.importers[app], app);
+  delete lock.importers[app];
+}
+writeFileSync(
+  join(stage, "pnpm-lock.yaml"),
+  yaml.dump(lock, { lineWidth: -1 }),
+);
 writeFileSync(
   join(stage, "pnpm-workspace.yaml"),
   "packages:\n  - packages/*\n",
