@@ -72,6 +72,13 @@ export default defineConfig({
         ),
       },
       {
+        find: "ohbaby-agent/home",
+        replacement: resolve(
+          __dirname,
+          "./packages/ohbaby-agent/src/paths/ohbaby-home.ts",
+        ),
+      },
+      {
         find: "ohbaby-agent",
         replacement: resolve(__dirname, "./packages/ohbaby-agent/src/index.ts"),
       },

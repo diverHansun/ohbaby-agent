@@ -6,6 +6,8 @@ export default defineConfig({
     index: "src/index.ts",
     // Loaded alone by the desktop main process.
     "process-identity": "src/shell/process-identity.ts",
+    // Loaded by the CLI before it decides whether to load the agent.
+    home: "src/paths/ohbaby-home.ts",
   },
   format: ["esm"],
   dts: false,

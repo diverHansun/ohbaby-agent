@@ -19,6 +19,10 @@
     "./process-identity": {
       "types": "./dist/shell/process-identity.d.ts",
       "import": "./dist/process-identity.js"
+    },
+    "./home": {
+      "types": "./dist/paths/ohbaby-home.d.ts",
+      "import": "./dist/home.js"
     }
   },
   "files": [

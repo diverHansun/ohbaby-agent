@@ -228,6 +228,76 @@ describe("runOhbabyCli", () => {
     }
   });
 
+  it("answers a lone --version or --install-info without loading the runtime", async () => {
+    vi.resetModules();
+    const loaded: string[] = [];
+    for (const name of ["ohbaby-agent", "ohbaby-server"])
+      vi.doMock(name, () => {
+        loaded.push(name);
+        throw new Error(`${name} was loaded`);
+      });
+    const home = join(tmpdir(), "ohbaby-install-info-missing");
+    vi.stubEnv("OHBABY_HOME", home);
+    vi.stubEnv("OHBABY_DESKTOP", "1");
+    vi.stubEnv("OHBABY_DESKTOP_KEY", "test-private-launch-key");
+    let stdout = "";
+    const output = { write: (chunk: string): string => (stdout += chunk) };
+    try {
+      const { runOhbabyCli } = await import("./bin.js");
+      const run = (...args: string[]): Promise<number> => {
+        stdout = "";
+        return runOhbabyCli(["node", "ohbaby", ...args], {
+          stdout: output,
+          stderr: output,
+        });
+      };
+      expect(await run("--version")).toBe(0);
+      expect(stdout).toBe(`${getCliPackageVersion()}\n`);
+      expect(process.env.OHBABY_DESKTOP).toBeUndefined();
+      expect(process.env.OHBABY_DESKTOP_KEY).toBeUndefined();
+      expect(await run("--install-info")).toBe(0);
+      expect(stdout.endsWith("}\n")).toBe(true);
+      expect(JSON.parse(stdout)).toEqual({
+        kind: "other",
+        version: getCliPackageVersion(),
+        arch: process.arch,
+        home,
+      });
+      expect(loaded).toEqual([]);
+      // Any other combination still goes through the full parser.
+      for (const args of [
+        ["--install-info", "--version"],
+        ["--version", "extra"],
+        ["serve", "--install-info"],
+      ])
+        await expect(run(...args)).rejects.toThrow();
+      expect(loaded).toContain("ohbaby-agent");
+      expect(stdout).toBe("");
+    } finally {
+      vi.unstubAllEnvs();
+      vi.doUnmock("ohbaby-agent");
+      vi.doUnmock("ohbaby-server");
+    }
+  });
+
+  it("rejects --install-info combined with a command", async () => {
+    const { runOhbabyCli } = await import("./bin.js");
+    let stderr = "";
+    const code = await runOhbabyCli(
+      ["node", "ohbaby", "serve", "--install-info"],
+      {
+        stdout: { write: () => undefined },
+        stderr: { write: (chunk: string): string => (stderr += chunk) },
+      },
+      {
+        createCoreHost: vi.fn(),
+        loadRuntimeEnvIntoProcessEnv: () => undefined,
+      },
+    );
+    expect(code).toBe(2);
+    expect(stderr).toContain("install-info");
+  });
+
   it("starts the default terminal through ohbaby-agent without loading ohbaby-server", async () => {
     vi.resetModules();
     const core = createCore();

@@ -1083,6 +1083,21 @@ async function runPackedCliSmoke(tempRoot: string): Promise<void> {
   expect(versionResult.stdout).toBe(`${packageJson.version}\n`);
   expect(versionResult.stderr).toBe("");
 
+  const infoResult = await runCommand({
+    command: ohbaby,
+    args: ["--install-info"],
+    cwd: cliCwd,
+    env: isolatedEnv,
+    timeoutMs: 30_000,
+  });
+  expectSuccess(infoResult, "ohbaby --install-info");
+  expect(JSON.parse(infoResult.stdout)).toEqual({
+    kind: "npm",
+    version: packageJson.version,
+    arch: process.arch,
+    home: await realpath(ohbabyHome),
+  });
+
   try {
     const updateEnv = {
       ...isolatedEnv,

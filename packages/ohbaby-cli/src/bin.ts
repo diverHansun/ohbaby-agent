@@ -29,6 +29,7 @@ import type {
   CliStartupUpdate,
   CliWritable,
 } from "./cli/commands/types.js";
+import { readInstallInfo } from "./install/install-info.js";
 import { readAutoUpdate } from "./update/settings.js";
 import {
   reviewUpgrade,
@@ -782,6 +783,18 @@ export async function runOhbabyCli(
   const stderr = io.stderr ?? process.stderr;
   const stdin = io.stdin ?? process.stdin;
   const stdout = io.stdout ?? process.stdout;
+  // The installers and the desktop app run these to inspect an installation.
+  // Answer before loading the agent, project configuration or the database.
+  // Any other combination of arguments goes through the full parser.
+  const args = hideBin([...argv]);
+  if (args.length === 1 && args[0] === "--version") {
+    stdout.write(`${VERSION}\n`);
+    return EXIT_CODES.ok;
+  }
+  if (args.length === 1 && args[0] === "--install-info") {
+    stdout.write(`${JSON.stringify(readInstallInfo())}\n`);
+    return EXIT_CODES.ok;
+  }
   const startupNotices = new StartupNoticeBuffer();
   const defaultDependencies =
     dependencies.createCoreHost && dependencies.loadRuntimeEnvIntoProcessEnv
@@ -959,7 +972,7 @@ export async function runOhbabyCli(
 
   try {
     await loadRuntimeEnvIntoProcessEnv();
-    await yargs(hideBin([...argv]))
+    await yargs(args)
       .scriptName("ohbaby")
       .option("mode", {
         choices: ["plan", "auto"] as const,
