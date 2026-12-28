@@ -1,8 +1,13 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { basename } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { ProcessMatch, RecordedProcess } from "ohbaby-agent";
-import type { DaemonPidRecord, DaemonState } from "./types.js";
+import type {
+  DaemonPidRecord,
+  DaemonShutdownReport,
+  DaemonState,
+} from "./types.js";
 
 // One reading of daemon.pid and daemon-state.json for the CLI, the service and
 // the desktop. The desktop main process loads this file on its own: directly
@@ -11,6 +16,8 @@ import type { DaemonPidRecord, DaemonState } from "./types.js";
 
 const PUBLICATION_DELAY_MS = 25;
 const POLL_MS = 50;
+const RECHECK_MS = 1_000;
+const EXIT_WAIT_LIMIT_MS = 12_000;
 
 export type DaemonStartupReason = "identity" | "record" | "timeout";
 
@@ -38,6 +45,14 @@ export function identityConflict(pid: number): DaemonStartupError {
     "identity",
     `Cannot verify whether the previous ohbaby service has exited (process ${String(pid)}).`,
     { pid },
+  );
+}
+
+function damagedRecord(fileName: string): DaemonStartupError {
+  return new DaemonStartupError(
+    "record",
+    `The ohbaby startup record ${fileName} is unreadable, damaged or incomplete.`,
+    { fileName },
   );
 }
 
@@ -203,6 +218,41 @@ export function parseDaemonState(raw: string): DaemonState | undefined {
   };
 }
 
+export function parseShutdownReport(
+  raw: string,
+): DaemonShutdownReport | undefined {
+  const { pid, pidToken, recordedAt, cleanup } =
+    parseObject<DaemonShutdownReport>(raw);
+  if (
+    !isPid(pid) ||
+    !isText(pidToken) ||
+    typeof recordedAt !== "number" ||
+    !Number.isFinite(recordedAt) ||
+    (cleanup?.status !== "confirmed" && cleanup?.status !== "unconfirmed") ||
+    !Array.isArray(cleanup.errors) ||
+    !cleanup.errors.every((error) => typeof error === "string")
+  ) {
+    return undefined;
+  }
+  return {
+    pid,
+    pidToken,
+    recordedAt,
+    cleanup: { status: cleanup.status, errors: cleanup.errors },
+  };
+}
+
+export function shutdownReportPath(statePath: string): string {
+  return join(dirname(statePath), "daemon-shutdown.json");
+}
+
+export function legacyShutdownReportPath(
+  statePath: string,
+  token: string,
+): string {
+  return `${statePath}.shutdown-${encodeURIComponent(token)}.json`;
+}
+
 function hasFinished(state: DaemonState): boolean {
   return state.status === "stopped" || state.status === "crashed";
 }
@@ -223,6 +273,14 @@ async function pause(ms: number, signal?: AbortSignal): Promise<void> {
   signal?.throwIfAborted();
 }
 
+function recordLabel(path: string): string {
+  const name = basename(path);
+  // Older releases used the private instance token in the report filename.
+  return name.startsWith("daemon-state.json.shutdown-")
+    ? "daemon-state.json.shutdown-*.json"
+    : name;
+}
+
 async function readRecord<T>(
   path: string,
   parse: (raw: string) => T | undefined,
@@ -239,12 +297,11 @@ async function readRecord<T>(
       denied = code === "EACCES" || code === "EPERM";
     }
     if (retried) {
-      const fileName = basename(path);
+      const fileName = recordLabel(path);
+      if (!denied) throw damagedRecord(fileName);
       throw new DaemonStartupError(
         "record",
-        denied
-          ? `Permission denied while reading the ohbaby startup record ${fileName}.`
-          : `The ohbaby startup record ${fileName} is unreadable, damaged or incomplete.`,
+        `Permission denied while reading the ohbaby startup record ${fileName}.`,
         { fileName },
       );
     }
@@ -423,10 +480,274 @@ export async function waitForDaemon(
       if (found.kind === "ready") return found.state;
       waiting = {
         pid: found.pid,
-        recheckAt: performance.now() + 1000,
+        recheckAt: performance.now() + RECHECK_MS,
         seen: JSON.stringify(found.records),
       };
     }
     await pause(POLL_MS, options.signal);
   }
+}
+
+export interface InstallationCheck {
+  /**
+   * - `clear`: no record stands in the way.
+   * - `notice`: the last service exited without a cleanup report.
+   * - `risk`: an earlier exit is unresolved, so a person has to agree first.
+   * - `blocked`: a service may still run, or a record cannot be trusted.
+   */
+  readonly kind: "clear" | "notice" | "risk" | "blocked";
+  /** Only for comparing two checks. A hash, so it reveals no record contents. */
+  readonly fingerprint: string;
+  /** For people. Carries no record contents either. */
+  readonly reason?: string;
+}
+
+/** The same check for callers that may go on to stop a verified service. */
+export interface InstallationRecords extends Omit<InstallationCheck, "kind"> {
+  readonly kind: InstallationCheck["kind"] | "running";
+  readonly records: StartupRecords;
+}
+
+export interface InspectInstallationRecordsOptions extends Pick<
+  InspectDaemonOptions,
+  "pidPath" | "statePath" | "matchProcess"
+> {
+  /** Longest wait for a service that is already exiting. At most 12 seconds. */
+  readonly waitMs?: number;
+  readonly onWaiting?: () => void;
+}
+
+interface RecordedRun extends RecordedProcess {
+  readonly token: string;
+}
+
+function recordedRuns({ lock, state }: StartupRecords): RecordedRun[] {
+  if (!state) return lock ? [lock] : [];
+  const { pid, pidToken, startToken } = state;
+  // The oldest records could omit the PID after a finished stop, never more.
+  if (pid === undefined && !lock) return [];
+  if (pid === undefined || !pidToken) throw damagedRecord("daemon-state.json");
+  const run = { pid, startToken, token: pidToken };
+  if (!lock) return [run];
+  if (lock.token !== pidToken) return [lock, run];
+  if (
+    lock.pid !== pid ||
+    (lock.startToken && startToken && lock.startToken !== startToken)
+  )
+    throw identityConflict(lock.pid);
+  return [{ ...run, startToken: lock.startToken ?? startToken }];
+}
+
+/** "exited" requires proof for every recorded run, not just for one of them. */
+async function judgeRuns(
+  { lock, state }: StartupRecords,
+  runs: readonly RecordedRun[],
+  matchProcess: MatchProcess,
+  signal?: AbortSignal,
+): Promise<"exited" | "running" | "finishing"> {
+  for (const run of runs) {
+    const match = await matchProcess(run, { signal });
+    if (match === "gone") continue;
+    if (state && runs.length === 1) {
+      if (match === "same" && state.status !== "running") return "finishing";
+      if (match === "same" && lock) return "running";
+      // An older service that finished may still be exiting under this PID.
+      if (state.status === "stopped" && !lock && !run.startToken)
+        return "finishing";
+    } else if (match === "same" && run === lock) throw stillBusy(run.pid);
+    throw identityConflict(run.pid);
+  }
+  return "exited";
+}
+
+function stillBusy(pid: number): DaemonStartupError {
+  return new DaemonStartupError(
+    "timeout",
+    `The ohbaby service is still starting or shutting down (process ${String(pid)}).`,
+    { pid },
+  );
+}
+
+/** A finishing service publishes its next status and releases its own lock. */
+function isSameRun(before: StartupRecords, after: StartupRecords): boolean {
+  return (
+    before.state !== undefined &&
+    before.state.pid === after.state?.pid &&
+    before.state.pidToken === after.state?.pidToken &&
+    before.state.startToken === after.state?.startToken &&
+    (!after.lock || JSON.stringify(after.lock) === JSON.stringify(before.lock))
+  );
+}
+
+async function readReports(
+  statePath: string,
+  runs: readonly RecordedRun[],
+): Promise<readonly (DaemonShutdownReport | undefined)[]> {
+  const read = async (
+    path: string,
+    token?: string,
+  ): Promise<DaemonShutdownReport | undefined> => {
+    const report = await readRecord(path, parseShutdownReport);
+    if (
+      report &&
+      ((token && report.pidToken !== token) ||
+        runs.some(
+          (run) => run.token === report.pidToken && run.pid !== report.pid,
+        ))
+    )
+      throw damagedRecord(recordLabel(path));
+    return report;
+  };
+  const reports = [await read(shutdownReportPath(statePath))];
+  for (const { token } of runs)
+    reports.push(await read(legacyShutdownReportPath(statePath, token), token));
+  return reports;
+}
+
+/** Every recorded run has exited. What is known about its cleanup? */
+function judgeCleanup(
+  { lock, state }: StartupRecords,
+  runs: readonly RecordedRun[],
+  reports: readonly (DaemonShutdownReport | undefined)[],
+): Pick<InstallationCheck, "kind" | "reason"> {
+  const run = state && runs.length === 1 ? runs[0] : undefined;
+  const own = run && reports.find((report) => report?.pidToken === run.token);
+  if (own?.cleanup.status === "confirmed") return { kind: "clear" };
+  const recorded = lock !== undefined || state !== undefined;
+  if (own || (!recorded && reports[0]?.cleanup.status === "unconfirmed"))
+    return {
+      kind: "risk",
+      reason:
+        "When ohbaby last exited, it could not confirm that cleanup finished.",
+    };
+  if (!recorded) return { kind: "clear" };
+  if (reports.some((report) => report?.cleanup.status === "unconfirmed"))
+    return {
+      kind: "risk",
+      reason:
+        "The last ohbaby service exited without a cleanup report. An earlier one could not confirm that its cleanup finished.",
+    };
+  if (
+    !state ||
+    runs.length > 1 ||
+    state.status === "crashed" ||
+    state.status === "stopping"
+  )
+    return {
+      kind: "risk",
+      reason:
+        "The last ohbaby service ended abnormally, so its cleanup could not be confirmed.",
+    };
+  return {
+    kind: "notice",
+    reason: "The last ohbaby service exited without a cleanup report.",
+  };
+}
+
+export const QUIT_FIRST =
+  "Save your work and quit the original ohbaby app, or press Ctrl+C in the terminal running ohbaby serve. Then try again.";
+
+const BLOCKED_GUIDANCE: Record<DaemonStartupReason, string> = {
+  identity: QUIT_FIRST,
+  record:
+    "Try again in a moment. If it keeps failing, keep the file for diagnosis. Do not delete or share it.",
+  timeout: "Try again in a moment.",
+};
+
+/**
+ * Reads the records of one directory for an install decision. It never contacts
+ * a service, opens the database or changes a file.
+ */
+export async function inspectInstallationRecords({
+  matchProcess,
+  onWaiting,
+  pidPath,
+  statePath,
+  waitMs = 0,
+}: InspectInstallationRecordsOptions): Promise<InstallationRecords> {
+  const deadline = performance.now() + Math.min(waitMs, EXIT_WAIT_LIMIT_MS);
+  const paths = { pidPath, statePath };
+  let records: StartupRecords = {};
+  const conclude = (
+    result: Pick<InstallationRecords, "kind" | "reason">,
+    reports: readonly unknown[] = [],
+  ): InstallationRecords => ({
+    ...result,
+    records,
+    fingerprint: createHash("sha256")
+      .update(JSON.stringify([records.lock, records.state, ...reports]))
+      .digest("hex"),
+  });
+  try {
+    records = await readStartupRecords(paths);
+    for (let waiting = false; ; ) {
+      const runs = recordedRuns(records);
+      const phase = await judgeRuns(
+        records,
+        runs,
+        matchProcess,
+        waiting
+          ? AbortSignal.timeout(
+              Math.max(1, Math.ceil(deadline - performance.now())),
+            )
+          : undefined,
+      );
+      if (phase === "finishing") {
+        const { pid, startToken } = runs[0];
+        if (performance.now() >= deadline)
+          throw startToken ? stillBusy(pid) : identityConflict(pid);
+        if (!waiting) onWaiting?.();
+        waiting = true;
+        const recheckAt = Math.min(deadline, performance.now() + RECHECK_MS);
+        do await pause(POLL_MS);
+        while (performance.now() < recheckAt && isProcessPresent(pid));
+      }
+      // Only what is on disk after the exit counts as the final word.
+      const current = await readStartupRecords(paths);
+      const unchanged = JSON.stringify(current) === JSON.stringify(records);
+      if (!unchanged && !isSameRun(records, current))
+        throw new DaemonStartupError(
+          "timeout",
+          "The ohbaby service changed during the check.",
+        );
+      records = current;
+      if (!unchanged || phase === "finishing") continue;
+      if (phase === "running") return conclude({ kind: "running" });
+      const reports = await readReports(statePath, runs);
+      return conclude(judgeCleanup(records, runs, reports), reports);
+    }
+  } catch (error) {
+    return conclude({
+      kind: "blocked",
+      reason:
+        error instanceof DaemonStartupError
+          ? `${error.message} ${BLOCKED_GUIDANCE[error.startupReason]}`
+          : "Could not check whether ohbaby is still running. Try again in a moment.",
+    });
+  }
+}
+
+/** Whether the records under `home` allow replacing the installed files. */
+export async function inspectInstallation({
+  home,
+  matchProcess,
+  waitMs,
+}: {
+  readonly home: string;
+  readonly matchProcess: MatchProcess;
+  readonly waitMs?: number;
+}): Promise<InstallationCheck> {
+  const { fingerprint, kind, reason } = await inspectInstallationRecords({
+    matchProcess,
+    pidPath: join(home, "server", "daemon.pid"),
+    statePath: join(home, "server", "daemon-state.json"),
+    waitMs,
+  });
+  if (kind === "running")
+    return {
+      kind: "blocked",
+      fingerprint,
+      reason: `The ohbaby service is still running. ${QUIT_FIRST}`,
+    };
+  return { kind, fingerprint, ...(reason ? { reason } : {}) };
 }

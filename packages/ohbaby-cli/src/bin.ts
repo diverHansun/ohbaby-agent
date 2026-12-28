@@ -32,6 +32,8 @@ import type {
 } from "./cli/commands/types.js";
 import { readAutoUpdate } from "./update/settings.js";
 import {
+  reviewUpgrade,
+  runUninstallPreflight,
   runUpgradePreflight,
   type UpgradePreflightRuntime,
 } from "./update/preflight.js";
@@ -201,7 +203,9 @@ export interface RunOhbabyCliDependencies {
   /** Enables startup update checks; injected tests opt in explicitly. */
   readonly resolveOhbabyHome?: () => string;
   readonly resolveOhbabyDataPaths?: CliCommandRuntime["resolveOhbabyDataPaths"];
+  readonly reviewUpgrade?: CliCommandRuntime["reviewUpgrade"];
   readonly runUpgradePreflight?: CliCommandRuntime["runUpgradePreflight"];
+  readonly runUninstallPreflight?: CliCommandRuntime["runUninstallPreflight"];
   readonly readDaemonStatus?: CliCommandRuntime["readDaemonStatus"];
   readonly startDaemonServer?: (
     options: Parameters<CliCommandRuntime["startDaemonServer"]>[0] & {
@@ -263,6 +267,7 @@ function emitWithoutAffectingProduct<Input>(
 interface ServerRuntimeModule {
   readonly createRemoteCoreApiHost?: unknown;
   readonly inspectDaemonForMaintenance?: unknown;
+  readonly inspectDaemonForUpgrade?: unknown;
   readonly listDaemonConnections?: unknown;
   readonly readDaemonStatus?: unknown;
   readonly startDaemonServer?: unknown;
@@ -496,6 +501,24 @@ async function loadDefaultDependencies(
     "resolveOhbabyHome",
   ) as typeof resolveOhbabyHome | undefined;
 
+  const loadPreflightRuntime = async (): Promise<UpgradePreflightRuntime> => {
+    if (!resolveHomeExport) {
+      throw new Error("Missing resolveOhbabyHome export from ohbaby-agent");
+    }
+    return {
+      resolveOhbabyHome: resolveHomeExport,
+      inspectDaemonForMaintenance: (await requireServerFunction(
+        "inspectDaemonForMaintenance",
+      )) as UpgradePreflightRuntime["inspectDaemonForMaintenance"],
+      inspectDaemonForUpgrade: (await requireServerFunction(
+        "inspectDaemonForUpgrade",
+      )) as UpgradePreflightRuntime["inspectDaemonForUpgrade"],
+      stopDaemonFromState: (await requireServerFunction(
+        "stopDaemonFromState",
+      )) as UpgradePreflightRuntime["stopDaemonFromState"],
+    };
+  };
+
   return {
     ...(resolveHomeExport === undefined
       ? {}
@@ -520,21 +543,14 @@ async function loadDefaultDependencies(
             : resolve(configuredDatabase),
       };
     },
+    async reviewUpgrade(options) {
+      return reviewUpgrade(options, await loadPreflightRuntime());
+    },
     async runUpgradePreflight(options) {
-      if (!resolveHomeExport) {
-        throw new Error("Missing resolveOhbabyHome export from ohbaby-agent");
-      }
-      const inspectDaemonForMaintenance = (await requireServerFunction(
-        "inspectDaemonForMaintenance",
-      )) as UpgradePreflightRuntime["inspectDaemonForMaintenance"];
-      const stopDaemonFromState = (await requireServerFunction(
-        "stopDaemonFromState",
-      )) as UpgradePreflightRuntime["stopDaemonFromState"];
-      return runUpgradePreflight(options, {
-        resolveOhbabyHome: resolveHomeExport,
-        inspectDaemonForMaintenance,
-        stopDaemonFromState,
-      });
+      return runUpgradePreflight(options, await loadPreflightRuntime());
+    },
+    async runUninstallPreflight(options) {
+      return runUninstallPreflight(options, await loadPreflightRuntime());
     },
     readServeCoexistenceNotice(): Promise<string | undefined> {
       const resolveHome = runtimeModule.resolveOhbabyHome;
@@ -830,9 +846,14 @@ export async function runOhbabyCli(
     resolveOhbabyDataPaths:
       dependencies.resolveOhbabyDataPaths ??
       defaultDependencies?.resolveOhbabyDataPaths,
+    reviewUpgrade:
+      dependencies.reviewUpgrade ?? defaultDependencies?.reviewUpgrade,
     runUpgradePreflight:
       dependencies.runUpgradePreflight ??
       defaultDependencies?.runUpgradePreflight,
+    runUninstallPreflight:
+      dependencies.runUninstallPreflight ??
+      defaultDependencies?.runUninstallPreflight,
     ...(resolveHome === undefined ? {} : { resolveOhbabyHome: resolveHome }),
     ...(resolveHome === undefined
       ? {}

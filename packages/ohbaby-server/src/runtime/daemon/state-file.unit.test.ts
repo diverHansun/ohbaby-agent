@@ -51,6 +51,26 @@ describe("JsonDaemonStateFile", () => {
     }
   });
 
+  it("keeps the previous report whole when publishing a new one fails", async () => {
+    const file = new JsonDaemonStateFile(statePath);
+    const report = {
+      pid: 123,
+      pidToken: "first",
+      recordedAt: 1,
+      cleanup: { status: "confirmed", errors: [] },
+    } as const;
+    await file.writeShutdownReport(report);
+    const failure = new Error("publication failed");
+    vi.mocked(rename).mockRejectedValueOnce(failure);
+    await expect(
+      file.writeShutdownReport({ ...report, pidToken: "second" }),
+    ).rejects.toBe(failure);
+    expect(await readdir(dir)).toEqual(["daemon-shutdown.json"]);
+    expect(
+      JSON.parse(await readFile(join(dir, "daemon-shutdown.json"), "utf8")),
+    ).toEqual(report);
+  });
+
   it("removes its temporary file if renaming fails", async () => {
     await mkdir(statePath);
     await expect(

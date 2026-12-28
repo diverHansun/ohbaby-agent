@@ -1,6 +1,9 @@
 import type {
+  InstallPreflightOptions,
   UpgradePreflight,
   UpgradePreflightOptions,
+  UpgradeReview,
+  UpgradeReviewOptions,
 } from "../../update/preflight.js";
 import type {
   CoreAPI,
@@ -119,8 +122,15 @@ export interface CliCommandRuntime {
     readonly dataRoot: string;
     readonly databasePath: string;
   };
+  /** Reads what an update would run into, before asking the user. */
+  readonly reviewUpgrade?: (
+    options: UpgradeReviewOptions,
+  ) => Promise<UpgradeReview>;
   readonly runUpgradePreflight?: (
     options: UpgradePreflightOptions,
+  ) => Promise<UpgradePreflight>;
+  readonly runUninstallPreflight?: (
+    options: InstallPreflightOptions,
   ) => Promise<UpgradePreflight>;
   readonly startupUpdate?: CliStartupUpdate;
   readonly createCoreHost: (options: CliGlobalOptions) => CliCoreHostResult;

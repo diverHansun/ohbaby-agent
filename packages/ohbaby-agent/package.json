@@ -15,6 +15,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./process-identity": {
+      "types": "./dist/shell/process-identity.d.ts",
+      "import": "./dist/process-identity.js"
     }
   },
   "files": [

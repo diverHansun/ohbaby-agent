@@ -17,6 +17,7 @@ import {
 } from "../../install/install-method.js";
 import { readSingleLine } from "../../install/text-file.js";
 import { getCliPackageVersion } from "../../package-version.js";
+import type { UpgradeReview } from "../../update/preflight.js";
 import { setAutoUpdate } from "../../update/settings.js";
 import {
   fetchLatestVersion,
@@ -37,6 +38,11 @@ interface UpdateRequest {
   readonly targetVersion: string;
   readonly runtime: CliCommandRuntime;
 }
+
+type ApprovedReview = Extract<UpgradeReview, { readonly ok: true }>;
+
+// The limit for a service that is already exiting. It covers the whole wait.
+const EXIT_WAIT_MS = 12_000;
 
 type InstallResult =
   | { readonly ok: true }
@@ -172,10 +178,48 @@ async function installWithNpm(
   }
 }
 
+/** Only a person at the terminal may wait for an exit or accept a warning. */
+async function reviewUpdate(
+  { ohbabyHome, runtime }: Pick<UpdateRequest, "ohbabyHome" | "runtime">,
+  interactive: boolean,
+): Promise<UpgradeReview> {
+  if (!runtime.reviewUpgrade)
+    return {
+      ok: false,
+      reasons: ["The install safety check is unavailable."],
+    };
+  let review: UpgradeReview;
+  try {
+    review = await runtime.reviewUpgrade({
+      env: { ...process.env, OHBABY_HOME: ohbabyHome },
+      waitMs: interactive ? EXIT_WAIT_MS : 0,
+      onWaiting: () => {
+        runtime.stderr.write(
+          "Waiting for the previous ohbaby service to exit...\n",
+        );
+      },
+    });
+  } catch (error) {
+    return {
+      ok: false,
+      reasons: [`Could not check the installation: ${errorMessage(error)}`],
+    };
+  }
+  if (!review.ok || interactive || !review.warnings.length) return review;
+  return {
+    ok: false,
+    reasons: [
+      ...review.warnings,
+      "Nothing was installed. To review this and continue, run ohbaby update in a terminal without -y.",
+    ],
+  };
+}
+
 async function performUpdate(
   { ohbabyHome, currentVersion, targetVersion, runtime }: UpdateRequest,
   method: ManagedInstallMethod,
   automatic: boolean,
+  { daemon }: ApprovedReview,
 ): Promise<InstallResult> {
   let temp: string | undefined;
   let install: () => Promise<InstallResult>;
@@ -225,6 +269,7 @@ async function performUpdate(
     >;
     try {
       preflight = await runtime.runUpgradePreflight({
+        approved: daemon,
         installMethod: method,
         env: { ...process.env, OHBABY_HOME: ohbabyHome },
       });
@@ -233,12 +278,15 @@ async function performUpdate(
         `Could not check the installation: ${errorMessage(error)}`,
       );
     }
-    if (!preflight.ok) return installFailure(preflight.reasons.join("\n"));
-    const result = await install();
+    const result = preflight.ok
+      ? await install()
+      : installFailure(preflight.reasons.join("\n"));
 
     if (preflight.stoppedDaemon) {
       runtime.stderr.write(
-        "The daemon stopped. Run ohbaby serve when you are ready to start it again.\n",
+        daemon.kind === "running" && daemon.service.foreground
+          ? "The service stopped. To start it again, run ohbaby serve in its original terminal and directory with the same options.\n"
+          : "The daemon stopped. Run ohbaby serve when you are ready to start it again.\n",
       );
     }
     if (result.ok) {
@@ -272,7 +320,10 @@ export async function runAutomaticUpdate(
   runtime.stderr.write(
     `Checking if ohbaby can automatically update to ${targetVersion}.\n`,
   );
-  const result = await performUpdate(request, method, true);
+  const review = await reviewUpdate(request, false);
+  const result = review.ok
+    ? await performUpdate(request, method, true, review)
+    : installFailure(review.reasons.join("\n"));
   if (result.ok) {
     runtime.setExitCode(0);
     return "exit";
@@ -353,25 +404,27 @@ export function createUpdateCommand(
           );
           return;
         }
+        const interactive = !args.yes;
+        if (interactive && !runtime.isStdinTTY())
+          throw new Error("Pass -y to update in a non-interactive terminal.");
+        const request = { ohbabyHome, currentVersion, targetVersion, runtime };
+        const review = await reviewUpdate(request, interactive);
+        if (!review.ok) throw new Error(review.reasons.join("\n"));
+        for (const line of review.warnings) runtime.stderr.write(`${line}\n`);
         runtime.stdout.write(
           `Update ohbaby from ${currentVersion} to ${targetVersion} (${method.kind})?\n`,
         );
-        if (!args.yes) {
-          if (!runtime.isStdinTTY())
-            throw new Error("Pass -y to update in a non-interactive terminal.");
+        if (interactive) {
           runtime.stderr.write(
-            "Press Enter to continue, or type n to cancel: ",
+            review.needsYes
+              ? "Continue? [y/N] "
+              : "Press Enter to continue, or type n to cancel: ",
           );
-          if (
-            !["", "y", "yes"].includes((await readConfirmation(stdin)) ?? "n")
-          )
+          const accepted = review.needsYes ? ["y", "yes"] : ["", "y", "yes"];
+          if (!accepted.includes((await readConfirmation(stdin)) ?? "n"))
             return;
         }
-        const result = await performUpdate(
-          { ohbabyHome, currentVersion, targetVersion, runtime },
-          method,
-          false,
-        );
+        const result = await performUpdate(request, method, false, review);
         if (!result.ok) throw new Error(result.message);
       } catch (error) {
         runtime.stderr.write(`${errorMessage(error)}\n`);

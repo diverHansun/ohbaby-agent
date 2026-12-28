@@ -15,6 +15,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./startup-records": {
+      "types": "./dist/runtime/daemon/startup-records.d.ts",
+      "import": "./dist/startup-records.js"
     }
   },
   "files": [

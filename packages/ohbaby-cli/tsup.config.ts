@@ -1,7 +1,13 @@
 import { defineConfig } from "tsup";
 
 export default defineConfig({
-  entry: ["src/index.ts", "src/bin.ts", "src/react-production.ts"],
+  entry: [
+    "src/index.ts",
+    "src/bin.ts",
+    "src/react-production.ts",
+    // Run alone by the install scripts.
+    "src/daemon-check.ts",
+  ],
   format: ["esm"],
   dts: false,
   splitting: false,
