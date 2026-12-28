@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   chmod,
   mkdir,
@@ -712,6 +713,27 @@ describe("inspectInstallation", () => {
     await writeFile(file("daemon-state.json"), stateOf("a", "running"));
     seen.push(await check(exited));
     expect(new Set(seen.map(({ fingerprint }) => fingerprint)).size).toBe(5);
+  });
+
+  // The new App compares its own result with the one the old App saved. If this
+  // text has to change, the first update across that change skips the CLI.
+  it("keeps the fingerprint of a clean stop the same across versions", async () => {
+    // Every field that a service leaves behind, in the order it writes them.
+    await writeFile(
+      file("daemon-state.json"),
+      '{"status":"stopped","pid":9001,"pidToken":"a","startToken":"linux:boot:a","startedAt":1,"updatedAt":2}',
+    );
+    await writeReport(
+      '{"pid":9001,"pidToken":"a","recordedAt":3,"cleanup":{"status":"confirmed","errors":[]}}',
+    );
+    // Lock, state, shutdown report and the older report of this run.
+    const hashed =
+      '[null,{"pid":9001,"pidToken":"a","startToken":"linux:boot:a","startedAt":1,"status":"stopped","updatedAt":2},' +
+      '{"pid":9001,"pidToken":"a","recordedAt":3,"cleanup":{"status":"confirmed","errors":[]}},null]';
+    expect(await check(exited)).toEqual({
+      kind: "clear",
+      fingerprint: createHash("sha256").update(hashed).digest("hex"),
+    });
   });
 
   it("waits for a finishing service and then believes its last records", async () => {

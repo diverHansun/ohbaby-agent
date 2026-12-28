@@ -33,6 +33,7 @@ function stage(t, files = {}) {
       "if (process.argv[2] === '--version') console.log('0.1.28');\n" +
       "else if (process.argv[2] === '--install-info') console.log(JSON.stringify({version:'0.1.28',arch:process.arch}));\n" +
       "else { await import('agent'); console.log('ohbaby serve'); }\n",
+    "ohbaby-cli/dist/web/index.html": "",
     "agent/package.json": '{"type":"module","exports":"./index.js"}',
     "agent/index.js": "",
     ...files,
@@ -92,5 +93,14 @@ test("rejects a wrong version and missing modules", options, (t) => {
   assert.throws(
     () => checkCliArchive(packCli(modules, out, version), version),
     /ERR_MODULE_NOT_FOUND/,
+  );
+});
+
+test("rejects an archive without the Web UI", options, (t) => {
+  const { modules, out } = stage(t);
+  rmSync(join(modules, "ohbaby-cli/dist/web/index.html"));
+  assert.throws(
+    () => checkCliArchive(packCli(modules, out, version), version),
+    /no dist\/web\/index\.html/,
   );
 });

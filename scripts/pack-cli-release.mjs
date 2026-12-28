@@ -1,7 +1,14 @@
 // Pack the staged production dependencies as the standalone CLI download.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -61,16 +68,18 @@ export function checkCliArchive(archive, version = product.version) {
   try {
     execFileSync(tar, ["-xf", archive, "-C", temp], { stdio: "inherit" });
     assert.deepEqual(readdirSync(temp), ["node_modules"]);
+    const dist = join(temp, "node_modules/ohbaby-cli/dist");
+    // None of the commands below notices a build without the Web UI.
+    assert(
+      existsSync(join(dist, "web/index.html")),
+      "The CLI archive has no dist/web/index.html",
+    );
     const run = (flag) =>
-      execFileSync(
-        process.execPath,
-        [join(temp, "node_modules/ohbaby-cli/dist/bin.js"), flag],
-        {
-          cwd: temp,
-          env: { ...process.env, OHBABY_HOME: join(temp, "home") },
-          encoding: "utf8",
-        },
-      );
+      execFileSync(process.execPath, [join(dist, "bin.js"), flag], {
+        cwd: temp,
+        env: { ...process.env, OHBABY_HOME: join(temp, "home") },
+        encoding: "utf8",
+      });
     assert.equal(run("--version").trim(), version);
     const info = JSON.parse(run("--install-info"));
     assert.equal(info.version, version);

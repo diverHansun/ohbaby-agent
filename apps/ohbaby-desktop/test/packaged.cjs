@@ -5,12 +5,18 @@ const { spawnSync } = require("node:child_process");
 const { createRequire } = require("node:module");
 const { once } = require("node:events");
 const { stripVTControlCharacters } = require("node:util");
-const { mkdtempSync, readFileSync, rmSync } = require("node:fs");
+const { existsSync, mkdtempSync, readFileSync, rmSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { resolve, dirname, join, sep } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { pathToFileURL } = require("node:url");
-const { startRuntime } = require("../src/runtime.cjs");
+const {
+  checkInstallation,
+  lockInstallation,
+  startRuntime,
+} = require("../src/runtime.cjs");
+
+const app = { isPackaged: true };
 
 // Exercises the helper program and workers that node-pty starts by itself.
 async function checkTerminal(runtime, { WebSocket }, sdk) {
@@ -66,6 +72,30 @@ async function checkTerminal(runtime, { WebSocket }, sdk) {
   }
 }
 
+// What the next App needs from its own bundle to switch the CLI: a clear answer
+// about the service that just stopped, and the lock of the install scripts.
+// Without either, the CLI would silently stay at its old version. The switch
+// itself is covered by pending.test.cjs.
+async function checkHandOver(installDir) {
+  const stopped = await checkInstallation({ app });
+  assert.equal(stopped.kind, "clear", stopped.reason);
+  const release = await lockInstallation({ app, installDir });
+  try {
+    assert.equal(
+      readFileSync(join(`${installDir}.lock`, "pid"), "utf8"),
+      `${process.pid}\n`,
+    );
+    await assert.rejects(
+      lockInstallation({ app, installDir }),
+      /Another installation/,
+    );
+    assert.deepEqual(await checkInstallation({ app }), stopped);
+  } finally {
+    await release();
+  }
+  assert.equal(existsSync(`${installDir}.lock`), false);
+}
+
 async function test() {
   if (process.platform !== "linux")
     assert(
@@ -82,18 +112,14 @@ async function test() {
   );
   if (process.platform === "linux")
     assert.equal(process.execPath, join(resources, "runtime", "node"));
+  // Electron sets this. The Linux backend is plain Node, but the App is not.
+  process.resourcesPath ??= resources;
   const modules = join(
     resources,
     process.platform === "linux" ? "runtime" : "runtime.asar",
     "node_modules",
   );
   const cliDir = join(modules, "ohbaby-cli");
-  // Without this module the first launch after an update would silently leave
-  // the CLI at its old version.
-  const { acquireInstallLock } = require(
-    join(cliDir, "dist/install/install-lock.js"),
-  );
-  assert.equal(typeof acquireInstallLock, "function");
   const fromAgent = createRequire(join(modules, "ohbaby-agent/package.json"));
   const fromServer = createRequire(join(modules, "ohbaby-server/package.json"));
   for (const name of [
@@ -126,7 +152,7 @@ async function test() {
     // Electron redirects execFile out of archives. The app uses spawn, so do that.
     const rg = spawnSync(agent.resolveBundledRipgrepPath(), ["--version"]);
     assert.equal(rg.status, 0, String(rg.error ?? rg.stderr));
-    const runtime = await startRuntime({ app: { isPackaged: true }, cliDir });
+    const runtime = await startRuntime({ app, cliDir });
     try {
       await runtime.assertTrusted();
       assert.equal((await fetch(runtime.origin)).status, 403);
@@ -135,9 +161,13 @@ async function test() {
         fromServer("ws"),
         await load("ohbaby-sdk/dist/index.js"),
       );
+      // Without any records the answer is "clear" too. This shows that the
+      // check below reads the records of this very service.
+      assert.equal((await checkInstallation({ app })).kind, "blocked");
     } finally {
       assert.equal((await runtime.stopForUpdate()).status, "stopped");
     }
+    await checkHandOver(join(temp, "install"));
   } finally {
     // On Windows the service log can remain open briefly after it exits.
     rmSync(temp, {
