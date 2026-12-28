@@ -445,6 +445,7 @@ export const zhHant = {
   "desktop.exit": "ohbaby 服務已結束。",
   "desktop.exitCode": "ohbaby 已結束，結束代碼為 {code}。",
   "desktop.failed": "操作失敗，請重試。",
+  "desktop.fileName": "檔案：{file}",
   "desktop.finish": "重新啟動 ohbaby 以完成更新。",
   "desktop.handshake": "與 ohbaby 服務的交握無效。",
   "desktop.home": "OHBABY_HOME 必須是絕對路徑。",
@@ -463,6 +464,7 @@ export const zhHant = {
     "保持此視窗開啟即可自動重新啟動。若關閉視窗，下載仍會繼續，您可稍後再重新啟動。",
   "desktop.later": "稍後",
   "desktop.lock": "無法驗證執行中 ohbaby 服務的程序鎖。",
+  "desktop.logLocation": "記錄檔位置：{path}",
   "desktop.metadata": "ohbaby 執行階段中繼資料無效。",
   "desktop.missingVersion": "缺少內建 ohbaby CLI 的版本資訊。",
   "desktop.move": "更新前請先將 ohbaby 移至「應用程式」資料夾。",
@@ -477,6 +479,7 @@ export const zhHant = {
   "desktop.password": "系統可能會要求您輸入密碼。",
   "desktop.prepareError": "無法準備安裝。請檢查可用磁碟空間和寫入權限。",
   "desktop.process": "無法驗證 ohbaby 服務程序。",
+  "desktop.processId": "程序 ID：{pid}",
   "desktop.quit": "結束",
   "desktop.ready": "已準備好更新",
   "desktop.release": "無法釋放 ohbaby 服務連線。",
@@ -490,6 +493,18 @@ export const zhHant = {
   "desktop.startTimeout": "啟動 ohbaby 服務逾時。",
   "desktop.starting": "正在啟動…",
   "desktop.startup": "ohbaby 無法啟動。請檢查更新或嘗試重新開啟應用程式。",
+  "desktop.startupConflict": "無法確認上次的 ohbaby 服務是否已結束",
+  "desktop.startupConflictAgain": "仍然無法確認服務狀態",
+  "desktop.startupConflictAgainHelp":
+    "如果找不到原本的應用程式或終端機，可以儲存工作後重新啟動電腦再試。若仍無法啟動，請記下程序 ID 和記錄檔位置，以便排查。",
+  "desktop.startupConflictHelp":
+    "請先儲存工作，等任務完成後結束原本的 ohbaby 應用程式，再點選「重試」。\n\n如果你在終端機執行了 ohbaby serve，請在原終端機按 Ctrl+C。這會中斷 Web 和遠端 TUI 的連線。",
+  "desktop.startupRecord": "無法讀取 ohbaby 的啟動記錄",
+  "desktop.startupRecordHelp":
+    "請稍後重試。如果仍然失敗，請記下檔案名稱和記錄檔位置，以便排查。請勿直接刪除或分享這個檔案。",
+  "desktop.startupTimeout": "啟動 ohbaby 逾時",
+  "desktop.startupTimeoutHelp":
+    "等待 45 秒後，仍無法連線到本機服務。服務可能還在啟動。你可以重試，也可以先結束，稍後再開啟。",
   "desktop.stop": "停止服務並更新",
   "desktop.timeout": "ohbaby 服務未在時間內結束。",
   "desktop.tryAgain": "請重試。",
@@ -1052,6 +1067,8 @@ export const zhHant = {
   "shared.scrollMermaid": "可捲動的 Mermaid 圖表",
   "shared.sync": "與你的服務失去同步。如果未自動恢復，請重新載入頁面。",
 
+  "shell.cleanupUnconfirmed":
+    "上次結束時，ohbaby 未能確認清理是否完成。重新執行任務前，請先檢查任務狀態。",
   "shell.closeTerminal": "關閉終端機？",
   "shell.connecting": "正在連線…",
   "shell.disconnected": "已中斷連線",

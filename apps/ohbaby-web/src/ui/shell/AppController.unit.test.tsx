@@ -358,6 +358,25 @@ describe("AppController new-chat draft", () => {
   });
 });
 
+describe("AppController cleanup notice", () => {
+  it.each([true, false])(
+    "follows the desktop's answer after a start: %s",
+    async (pending) => {
+      const takeCleanupNotice = vi.fn(() => Promise.resolve(pending));
+      vi.stubGlobal("ohbabyDesktop", { takeCleanupNotice });
+      const container = mount(createMockRuntime("typical"));
+      await settle();
+
+      expect(takeCleanupNotice).toHaveBeenCalledOnce();
+      const notice = container.querySelector(
+        ".ohb-notice-stack [role='status']",
+      );
+      if (pending) expect(notice?.textContent).toContain("Check task status");
+      else expect(notice).toBeNull();
+    },
+  );
+});
+
 describe("AppController on a narrow window", () => {
   it("closes the sidebar drawer after a session is chosen", async () => {
     vi.stubGlobal(

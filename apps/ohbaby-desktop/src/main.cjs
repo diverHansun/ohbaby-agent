@@ -3,6 +3,7 @@ const { t } = require("./language.cjs");
 const { app, dialog, Menu } = require("electron");
 const { createWindow } = require("./window.cjs");
 const { startRuntime, hasLiveDaemon } = require("./runtime.cjs");
+const { startWithRetry } = require("./startup.cjs");
 const { browserSession } = require("./browser.cjs");
 const { desktopUpdates } = require("./update-window.cjs");
 const { previousUpdate } = require("./update.cjs");
@@ -152,7 +153,13 @@ async function run() {
     app.getVersion(),
   ).catch(() => undefined);
   try {
-    service = await startRuntime({ app, onExit });
+    // Shown without waiting for the previous update's result, which stays
+    // pending across retries and is handled once the service is up.
+    service = await startWithRetry(
+      () => startRuntime({ app, onExit }),
+      (options) => dialog.showMessageBox(options),
+    );
+    if (!service) return app.quit();
     profile = browserSession(new URL(service.url));
     open();
   } catch (error) {

@@ -108,6 +108,15 @@ function createWindow(runtime, profile, updates) {
     language.save(value);
     updates?.refreshLanguage();
   });
+  // The page asks once it can show notices. Clearing the flag on the runtime
+  // keeps reloads and later windows from repeating it.
+  wc.ipc.handle("cleanup-notice:take", (event) => {
+    if (event.senderFrame !== wc.mainFrame || !isHome(wc.getURL()))
+      return false;
+    const pending = runtime.cleanupUnconfirmed === true;
+    runtime.cleanupUnconfirmed = false;
+    return pending;
+  });
   wc.ipc.on("browser:request", (event, ...args) => {
     if (event.senderFrame !== wc.mainFrame || !isHome(wc.getURL())) return;
     host.handle(...args);

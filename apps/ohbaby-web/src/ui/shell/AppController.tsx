@@ -153,19 +153,27 @@ export function AppController(props: {
     () => runtime.draft.getSnapshot(),
   );
 
-  const pushError = useCallback((error: unknown): void => {
-    const text = readableError(actionErrorText(error));
-    const notice: NoticeItem = {
-      id: globalThis.crypto.randomUUID(),
-      kind: "error",
-      message: text,
-    };
-    setNotices((current) =>
-      current.some((item) => item.kind === notice.kind && item.message === text)
-        ? current
-        : [...current.slice(1 - MAX_NOTICES), notice],
-    );
-  }, []);
+  const pushNotice = useCallback(
+    (kind: NoticeItem["kind"], message: string): void => {
+      const notice: NoticeItem = {
+        id: globalThis.crypto.randomUUID(),
+        kind,
+        message,
+      };
+      setNotices((current) =>
+        current.some((item) => item.kind === kind && item.message === message)
+          ? current
+          : [...current.slice(1 - MAX_NOTICES), notice],
+      );
+    },
+    [],
+  );
+  const pushError = useCallback(
+    (error: unknown): void => {
+      pushNotice("error", readableError(actionErrorText(error)));
+    },
+    [pushNotice],
+  );
   const dismissNotice = useCallback((id: string): void => {
     setNotices((current) => current.filter((notice) => notice.id !== id));
   }, []);
@@ -196,6 +204,16 @@ export function AppController(props: {
   useEffect(() => {
     void runtime.refreshCatalog().catch(pushError);
   }, [runtime, pushError]);
+
+  // Desktop only, and only in the window that started the new service.
+  useEffect(() => {
+    void window.ohbabyDesktop
+      ?.takeCleanupNotice?.()
+      .then((pending) => {
+        if (pending) pushNotice("info", t("shell.cleanupUnconfirmed"));
+      })
+      .catch(() => undefined);
+  }, [pushNotice]);
 
   const exportSession = useCallback(
     (session: SidebarSessionItem, format: SessionExportFormat): void => {

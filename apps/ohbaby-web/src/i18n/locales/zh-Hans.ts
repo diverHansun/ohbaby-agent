@@ -442,6 +442,7 @@ export const zhHans = {
   "desktop.exit": "ohbaby 服务已退出。",
   "desktop.exitCode": "ohbaby 已退出，退出码为 {code}。",
   "desktop.failed": "操作失败，请重试。",
+  "desktop.fileName": "文件：{file}",
   "desktop.finish": "重启 ohbaby 以完成更新。",
   "desktop.handshake": "与 ohbaby 服务的握手无效。",
   "desktop.home": "OHBABY_HOME 必须是绝对路径。",
@@ -460,6 +461,7 @@ export const zhHans = {
     "保持此窗口打开即可自动重启。如果关闭窗口，下载会继续进行，您可以稍后手动重启。",
   "desktop.later": "稍后",
   "desktop.lock": "无法验证正在运行的 ohbaby 服务的进程锁。",
+  "desktop.logLocation": "日志位置：{path}",
   "desktop.metadata": "ohbaby 运行时元数据无效。",
   "desktop.missingVersion": "缺少内置 ohbaby CLI 的版本信息。",
   "desktop.move": "更新前请先将 ohbaby 移至“应用程序”文件夹。",
@@ -473,6 +475,7 @@ export const zhHans = {
   "desktop.password": "系统可能会提示您输入密码。",
   "desktop.prepareError": "无法准备安装。请检查可用磁盘空间和写入权限。",
   "desktop.process": "无法验证 ohbaby 服务进程。",
+  "desktop.processId": "进程号：{pid}",
   "desktop.quit": "退出",
   "desktop.ready": "准备就绪，可以更新",
   "desktop.release": "无法释放 ohbaby 服务连接。",
@@ -486,6 +489,18 @@ export const zhHans = {
   "desktop.startTimeout": "启动 ohbaby 服务超时。",
   "desktop.starting": "正在启动…",
   "desktop.startup": "ohbaby 无法启动。请检查更新或尝试重新打开应用。",
+  "desktop.startupConflict": "无法确认上次的 ohbaby 服务是否已退出",
+  "desktop.startupConflictAgain": "仍然无法确认服务状态",
+  "desktop.startupConflictAgainHelp":
+    "如果找不到原来的应用或终端，可以保存工作后重启电脑再试。若仍无法启动，请记下进程号和日志位置，便于排查。",
+  "desktop.startupConflictHelp":
+    "请先保存工作，等任务完成后退出原来的 ohbaby 应用，再点“重试”。\n\n如果你在终端运行了 ohbaby serve，请在原终端按 Ctrl+C。这会断开 Web 和远程 TUI 连接。",
+  "desktop.startupRecord": "无法读取 ohbaby 的启动记录",
+  "desktop.startupRecordHelp":
+    "请稍后重试。如果仍然失败，请记下文件名和日志位置，便于排查。请勿直接删除或分享这个文件。",
+  "desktop.startupTimeout": "启动 ohbaby 超时",
+  "desktop.startupTimeoutHelp":
+    "等待 45 秒后，仍未能连接到本地服务。服务可能还在启动。你可以重试，也可以先退出，稍后再打开。",
   "desktop.stop": "停止服务并更新",
   "desktop.timeout": "ohbaby 服务未能及时退出。",
   "desktop.tryAgain": "请重试。",
@@ -1043,6 +1058,8 @@ export const zhHans = {
   "shared.scrollMermaid": "可滚动的 Mermaid 图表",
   "shared.sync": "与你的服务失去同步。如果未自动恢复，请重新加载页面。",
 
+  "shell.cleanupUnconfirmed":
+    "上次退出时，ohbaby 未能确认清理是否完成。重新运行任务前，请先检查任务状态。",
   "shell.closeTerminal": "关闭终端？",
   "shell.connecting": "正在连接…",
   "shell.disconnected": "已断开连接",
