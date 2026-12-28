@@ -12,7 +12,10 @@ import type { PermissionStateStore, Level } from "./types.js";
 import { permissionForCall } from "./state.js";
 import { localPaths } from "../utils/path-canonicalize.js";
 import { normalizeGitArgs } from "../shell/git-args.js";
-import { systemQueryName } from "../shell/path-args.js";
+import {
+  matchesSystemQueryTarget,
+  systemQueryName,
+} from "../shell/path-args.js";
 import { isDefaultApprovalCommand } from "./default-approval.js";
 
 import {
@@ -302,7 +305,7 @@ function commandPolicy(
         (o) =>
           o.original === tokens[0] &&
           o.type === "file" &&
-          systemQueryName(o.realpath) === system,
+          matchesSystemQueryTarget(system, o.realpath),
       )
     )
       return ask("Unverified system program", { rememberable: false });
