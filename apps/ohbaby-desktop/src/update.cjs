@@ -219,6 +219,10 @@ function createUpdates({
     }
     const { kind, fingerprint } = found;
     const ask = unclean || kind !== "clear";
+    if (!ask && approved?.fingerprint && approved.fingerprint !== fingerprint) {
+      ready({ notice: "recordsChanged" });
+      return;
+    }
     if (ask && approved?.fingerprint !== fingerprint) {
       approval = { fingerprint };
       ready({
@@ -296,11 +300,6 @@ function createUpdates({
       const result = synced ?? "app-only";
       const cli = typeof result === "string" ? result : result.status;
       const pid = cli === "timeout" ? result.pid : undefined;
-      await writeFile(
-        pendingFile(dir),
-        JSON.stringify({ target: downloaded, cli, pid }),
-        { mode: 0o600 },
-      );
       // Syncing can take minutes. Look once more right before the hand-off.
       const last = await examine(0);
       if (last.kind === "blocked") {
@@ -311,6 +310,11 @@ function createUpdates({
         ready({ notice: "recordsChanged" });
         return;
       }
+      await writeFile(
+        pendingFile(dir),
+        JSON.stringify({ target: downloaded, cli, pid }),
+        { mode: 0o600 },
+      );
       // Squirrel still needs this process to serve the ZIP and verify it.
       installTimer = setTimeout(
         () => failedInstall("installerTimeout"),

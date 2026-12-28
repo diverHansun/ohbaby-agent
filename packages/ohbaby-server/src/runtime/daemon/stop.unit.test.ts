@@ -189,14 +189,23 @@ describe.each(["stopped", "crashed"])(
       const f = await reusedPidFixture();
       const kill = vi.fn();
       await expect(
-        stopDaemonFromState({ ...f, kill, observeProcess: () => "alive" }),
+        stopDaemonFromState({
+          ...f,
+          kill,
+          matchProcess: () => Promise.resolve("gone"),
+          observeProcess: () => "alive",
+        }),
       ).resolves.toMatchObject({ processExit: "not-running" });
       expect(kill).not.toHaveBeenCalled();
     });
 
     it("passes the maintenance check with its matching cleanup report", async () => {
       const f = await reusedPidFixture();
-      const withoutReport = await inspectDaemonForMaintenance(f);
+      const reused = {
+        ...f,
+        matchProcess: () => Promise.resolve("gone" as const),
+      };
+      const withoutReport = await inspectDaemonForMaintenance(reused);
       expect(withoutReport.kind).toBe("blocked");
       expect(withoutReport.kind === "blocked" && withoutReport.reason).toMatch(
         /^Cleanup/,
@@ -211,6 +220,9 @@ describe.each(["stopped", "crashed"])(
         }),
       );
       await expect(inspectDaemonForMaintenance(f)).resolves.toMatchObject({
+        kind: "blocked",
+      });
+      await expect(inspectDaemonForMaintenance(reused)).resolves.toMatchObject({
         kind: "stopped",
         target: { pid: process.pid, token: "original" },
       });
@@ -284,4 +296,32 @@ it("falls back to the project's records only when the global ones are absent", a
   await expect(inspect()).resolves.toMatchObject({ kind: "risk" });
   await writeFile(globalReport, "{");
   await expect(inspect()).resolves.toMatchObject({ kind: "blocked" });
+});
+
+it("stops observing a PID once another process takes it during shutdown", async () => {
+  const f = await fixture();
+  await writeFile(
+    f.pidFilePath,
+    JSON.stringify({
+      pid: 123,
+      token: "original",
+      startedAt: 1,
+      startToken: "fixture",
+    }),
+  );
+  let accepted = false;
+  const result = await stopDaemonFromState({
+    ...f,
+    timeoutMs: 500,
+    observeProcess: () => (accepted ? "unknown" : "alive"),
+    matchProcess: () => Promise.resolve(accepted ? "gone" : "same"),
+    requestShutdown: () => {
+      accepted = true;
+      return Promise.resolve();
+    },
+  });
+  expect(result).toMatchObject({
+    processExit: "confirmed",
+    cleanup: "unknown",
+  });
 });

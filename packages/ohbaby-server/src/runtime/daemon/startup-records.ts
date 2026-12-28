@@ -547,6 +547,8 @@ async function judgeRuns(
 ): Promise<"exited" | "running" | "finishing"> {
   for (const run of runs) {
     const match = await matchProcess(run, { signal });
+    if (signal?.aborted)
+      throw run.startToken ? stillBusy(run.pid) : identityConflict(run.pid);
     if (match === "gone") continue;
     if (state && runs.length === 1) {
       if (match === "same" && state.status !== "running") return "finishing";

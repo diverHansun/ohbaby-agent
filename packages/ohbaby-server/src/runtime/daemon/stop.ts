@@ -132,17 +132,6 @@ function matchesIdentity(
   return record?.pid === target.pid && record.token === target.token;
 }
 
-/**
- * The daemon writes its final state before releasing the PID lock. Once the
- * lock is gone, its historical PID may belong to another process.
- */
-function exitedWithoutLock(
-  state: DaemonState,
-  lock: DaemonPidRecord | undefined,
-): boolean {
-  return !lock && (state.status === "stopped" || state.status === "crashed");
-}
-
 /** A PID lock alone does not identify the process listening on the old port. */
 async function matchOwner(
   state: DaemonState,
@@ -403,24 +392,17 @@ export async function inspectDaemonForMaintenance(
     const target = { pid: state.pid, token: state.pidToken };
     if (lock && !matchesIdentity(lock, target))
       return blocked("The daemon state and process lock do not match.");
-    const liveness = exitedWithoutLock(state, lock)
-      ? "dead"
-      : observeProcess(target.pid);
-    if (liveness === "unknown")
-      return blocked(`Could not verify daemon process ${String(target.pid)}.`);
-    if (liveness === "alive") {
+    const owner = await matchOwner(
+      state,
+      lock,
+      options.matchProcess ?? matchRecordedProcess,
+    );
+    if (owner !== "gone") {
       if (!lock || state.status !== "running")
         return blocked(
           "The daemon is starting, stopping, or has an unverifiable process lock. Try again after it settles.",
         );
-      if (
-        (await matchOwner(
-          state,
-          lock,
-          options.matchProcess ?? matchRecordedProcess,
-        )) !== "same"
-      )
-        return blocked(QUIT_FIRST);
+      if (owner !== "same") return blocked(QUIT_FIRST);
       const desktop = state.shared
         ? (await readServiceStatus(state, target)).desktop
         : state.desktop === true;
@@ -594,9 +576,7 @@ async function observeDaemonStop(
         ...(reason ? { reason } : {}),
       };
     };
-    const initial = exitedWithoutLock(state, lock)
-      ? "dead"
-      : observe(target.pid);
+    const initial = observe(target.pid);
     if (initial === "unknown")
       return failure("Process liveness could not be verified", target);
     if (initial === "dead") {
@@ -666,12 +646,25 @@ async function observeDaemonStop(
       }
       requestError = error instanceof Error ? error.message : String(error);
     }
+    let nextCheck = 0;
     while (Date.now() < deadlineAt) {
       const liveness = observe(target.pid);
       if (liveness === "dead")
         return await confirmed(requestError === undefined);
-      if (liveness === "unknown")
-        return failure("Process liveness could not be verified", target);
+      if (
+        liveness === "unknown" ||
+        (state.startToken && Date.now() >= nextCheck)
+      ) {
+        const current = await matchOwner(
+          state,
+          lock,
+          options.matchProcess ?? matchRecordedProcess,
+        );
+        if (current === "gone")
+          return await confirmed(requestError === undefined);
+        if (current !== "same") return failure(QUIT_FIRST, target);
+        nextCheck = Date.now() + 1000;
+      }
       const currentLock = await pidFile.read();
       if (
         currentLock &&
@@ -709,7 +702,7 @@ export async function stopDaemonFromState(
       !options.idleTarget &&
       state?.pid &&
       state.pidToken &&
-      (state.startToken || lock?.startToken || (state.shared && lock)) &&
+      (state.startToken || lock?.startToken || state.shared || !lock) &&
       (!lock ||
         matchesIdentity(lock, { pid: state.pid, token: state.pidToken }))
     ) {

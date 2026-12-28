@@ -228,10 +228,11 @@ test("an earlier unclean exit asks once, and changed records need a new answer",
   await updates.install(true);
   assert.equal(updates.getState().notice, "cleanupUnconfirmed");
   assert.deepEqual(calls, ["check", "download"]);
-  // A later run ended cleanly. The button still promised only the App.
+  // A later run ended cleanly. The earlier answer no longer applies.
   found = { kind: "clear", fingerprint: "c" };
   await updates.install(true);
-  assert.deepEqual(calls, ["check", "download", installed]);
+  assert.equal(updates.getState().notice, "recordsChanged");
+  assert.deepEqual(calls, ["check", "download"]);
 });
 
 test("a live, unverified or unreadable service cannot be confirmed away", async (t) => {
@@ -294,6 +295,7 @@ test("a change while the CLI syncs stops the hand-off without syncing twice", as
     assert.equal(state.status, "ready");
     assert.equal(state.notice, notice);
     assert.equal(state.cliUpdated, true);
+    assert.equal(existsSync(join(dir, "update-pending.json")), false);
     assert.equal(updates.blocking, false);
     found = { kind: "clear", fingerprint: "c" };
     await updates.install();
