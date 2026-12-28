@@ -32,7 +32,12 @@ describe("readServeCoexistenceNotice", () => {
       await mkdir(serverDirectory, { recursive: true });
       await writeFile(
         join(serverDirectory, "daemon.pid"),
-        JSON.stringify({ pid: process.pid, startedAt: 1, token: "pid-token" }),
+        JSON.stringify({
+          pid: process.pid,
+          startedAt: 1,
+          startToken: "linux:boot:1",
+          token: "pid-token",
+        }),
         "utf8",
       );
       await writeFile(
@@ -44,6 +49,7 @@ describe("readServeCoexistenceNotice", () => {
           packageVersion: "0.1.7",
           pid: process.pid,
           pidToken: "pid-token",
+          startToken: "linux:boot:1",
           port: 4567,
           status: "running",
           updatedAt: 2,
@@ -54,18 +60,37 @@ describe("readServeCoexistenceNotice", () => {
         Promise.resolve(Response.json({ ok: true, packageVersion: "0.1.7" })),
       );
 
+      // A PID that cannot be tied to the service must not receive the token.
+      const options: Parameters<typeof readServeCoexistenceNotice>[0] = {
+        fetch: fetchImpl,
+        ...(useEnvironment
+          ? { environment: { OHBABY_HOME: homeDirectory } }
+          : {
+              homeDirectory,
+              environment: { OHBABY_HOME: join(homeDirectory, "ignored") },
+            }),
+        packageVersion: "0.1.7",
+      };
+      for (const match of ["gone", "unverified"] as const) {
+        await expect(
+          readServeCoexistenceNotice(options, resolveOhbabyHome, () =>
+            Promise.resolve(match),
+          ),
+        ).resolves.toBeUndefined();
+      }
+      expect(fetchImpl).not.toHaveBeenCalled();
+      const matchProcess = vi.fn(() => Promise.resolve("same" as const));
       const notice = await readServeCoexistenceNotice(
-        {
-          fetch: fetchImpl,
-          ...(useEnvironment
-            ? { environment: { OHBABY_HOME: homeDirectory } }
-            : {
-                homeDirectory,
-                environment: { OHBABY_HOME: join(homeDirectory, "ignored") },
-              }),
-          packageVersion: "0.1.7",
-        },
+        options,
         resolveOhbabyHome,
+        matchProcess,
+      );
+      expect(matchProcess).toHaveBeenCalledWith(
+        expect.objectContaining({
+          pid: process.pid,
+          startToken: "linux:boot:1",
+        }),
+        expect.anything(),
       );
       if (desktop) {
         expect(notice).toContain("ohbaby desktop app");
@@ -115,6 +140,7 @@ describe("readServeCoexistenceNotice", () => {
           packageVersion: "0.1.7",
         },
         resolveOhbabyHome,
+        () => Promise.resolve("same"),
       ),
     ).resolves.toBeUndefined();
   });

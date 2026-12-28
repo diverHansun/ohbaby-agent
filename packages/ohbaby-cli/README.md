@@ -35,7 +35,7 @@ Use your own model API and connect MCP servers or skills.
 
 **Upgrading from v0.1.24?** Back up your data before opening v0.1.25. The older version cannot read the upgraded database. See the [upgrade notes and desktop downloads](https://github.com/diverHansun/ohbaby-agent/releases/tag/v0.1.25).
 
-Each method below installs the terminal and web interfaces. If the desktop app is running, quit it before starting `ohbaby serve`. Run `ohbaby serve stop` to switch back to the app.
+Each method below installs the terminal and web interfaces. Compatible versions of the desktop app and `ohbaby serve` share one local service.
 
 **macOS and Linux**
 
@@ -106,7 +106,9 @@ Run this from your project root:
 ohbaby serve
 ```
 
-It starts a local daemon and opens the URL it prints, usually `http://127.0.0.1:4096`.
+It starts or reuses the local service and opens the URL it prints, usually `http://127.0.0.1:4096`. If startup times out after 45 seconds, run the command again. The service may still be starting.
+
+If ohbaby can't verify the previous service, save your work and quit the original app or press Ctrl+C in the terminal running `ohbaby serve`. This disconnects web and remote TUI clients. Then retry. If you can't find the original process, save your work and restart your computer. If the problem persists, note the process ID and log location. Keep the startup files private and leave them in place.
 
 ```bash
 ohbaby serve status  # show the daemon status and URL

@@ -1,11 +1,18 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const { mkdir, mkdtemp, rm, writeFile } = require("node:fs/promises");
+const { mkdir, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
+const { stripTypeScriptTypes } = require("node:module");
 const { tmpdir } = require("node:os");
-const { join } = require("node:path");
+const { dirname, join } = require("node:path");
 const { test } = require("node:test");
+const { setTimeout: delay } = require("node:timers/promises");
 const { startRuntime, hasLiveDaemon } = require("../src/runtime.cjs");
+
+const packages = join(__dirname, "../../../packages");
+const { readProcessStart } = require(
+  join(packages, "ohbaby-agent/src/shell/process-identity.ts"),
+);
 
 const index =
   '<html><head><script type="module" src="/assets/index-desktop.js"></script></head><body>ohbaby</body></html>';
@@ -29,19 +36,26 @@ async function fixture(t) {
   return {
     home,
     cliDir,
-    start: (onExit) =>
+    server: join(home, "server"),
+    start: (onExit, options) =>
       startRuntime({
         app: { isPackaged: false, getPath: () => root },
         cliDir,
         onExit,
+        ...options,
       }),
   };
 }
 
+// This test process stands in for a verified service.
 async function runningDaemon(t) {
   const { home, start } = await fixture(t);
+  const { startToken } = await readProcessStart(process.pid);
+  assert.ok(startToken);
   const state = {
     status: "running",
+    updatedAt: 1,
+    startToken,
     host: "127.0.0.1",
     port: 4096,
     pid: process.pid,
@@ -53,7 +67,12 @@ async function runningDaemon(t) {
   await mkdir(server, { recursive: true });
   await writeFile(
     join(server, "daemon.pid"),
-    JSON.stringify({ pid: state.pid, token: state.pidToken }),
+    JSON.stringify({
+      pid: state.pid,
+      startedAt: 1,
+      startToken,
+      token: state.pidToken,
+    }),
   );
   const save = () =>
     writeFile(join(server, "daemon-state.json"), JSON.stringify(state));
@@ -64,7 +83,10 @@ async function runningDaemon(t) {
 test("does not launch a second daemon when a live service lost its lock", async (t) => {
   const { start, server } = await runningDaemon(t);
   await rm(join(server, "daemon.pid"));
-  await assert.rejects(start(), /process lock/);
+  await assert.rejects(start(), {
+    startupReason: "identity",
+    pid: process.pid,
+  });
 });
 
 test("a legacy daemon without the shared service protocol cannot be reused", async (t) => {
@@ -73,9 +95,6 @@ test("a legacy daemon without the shared service protocol cannot be reused", asy
   state.desktop = true;
   await save();
   await assert.rejects(start(), /cannot be shared/);
-  state.pidToken = "unrelated";
-  await save();
-  await assert.rejects(start(), /starting or stopping/);
 });
 
 test("rejects remote or mismatched services without contacting them", async (t) => {
@@ -154,12 +173,12 @@ async function childDaemon(
     });
     listener.listen(0, "127.0.0.1", () => {
       fs.mkdirSync(server, {recursive:true});
-      fs.writeFileSync(server+"/daemon.pid", JSON.stringify({pid:process.pid,token:"owner"}));
+      fs.writeFileSync(server+"/daemon.pid", JSON.stringify({pid:process.pid,token:"owner",startedAt:1}));
       fs.writeFileSync(server+"/daemon-state.json", JSON.stringify({
-        status:"running", pid:process.pid, pidToken:"owner", authToken:"fixture-api-secret",
+        status:"running", updatedAt:1, pid:process.pid, pidToken:"owner", authToken:"fixture-api-secret",
         port:listener.address().port, host:"127.0.0.1", packageVersion:"1.0.0", shared:true,
       }));
-      process.send({ready:true});
+      process.send({ready:true,pidToken:"owner"});
     });
     setTimeout(() => process.exit(1), 15000);
   `,
@@ -187,11 +206,11 @@ test("does not expose credentials in URLs, retries idle shutdown and detects an 
   assert.ok(!runtime.url.includes("fixture-api-secret"));
   assert.ok(!runtime.url.includes(runtime.desktopKey));
   const lock = join(home, "server", "daemon.pid");
-  const saved = await require("node:fs/promises").readFile(lock, "utf8");
+  const saved = await readFile(lock, "utf8");
   try {
     await writeFile(
       lock,
-      JSON.stringify({ pid: process.pid, token: "another" }),
+      JSON.stringify({ pid: process.pid, token: "another", startedAt: 1 }),
     );
     await assert.rejects(runtime.stop(), /process lock/);
   } finally {
@@ -298,4 +317,386 @@ test("losing the shutdown response waits for daemon exit without exiting the App
   assert.equal((await runtime.stopForUpdate(confirmation)).status, "stopped");
   assert.equal(await hasLiveDaemon(), false);
   assert.deepEqual(exits, []);
+});
+
+// The cases below replace fetch, so they need no listening port. The child is
+// real: it publishes its records and reports ready over IPC.
+async function launchedDaemon(
+  t,
+  { before = "", ready = { pidToken: "owner" }, after = "" } = {},
+) {
+  const context = await fixture(t);
+  const { cliDir, server } = context;
+  const pidFile = join(cliDir, "child.pid");
+  await writeFile(
+    join(cliDir, "dist", "bin.js"),
+    `
+    const fs = require("node:fs");
+    const server = ${JSON.stringify(server)};
+    fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+    const keep = setTimeout(() => process.exit(1), 10000);
+    const publish = () => {
+      fs.mkdirSync(server, { recursive: true });
+      const run = { pid: process.pid };
+      fs.writeFileSync(server + "/daemon.pid", JSON.stringify({ ...run, token: "owner", startedAt: 1 }));
+      fs.writeFileSync(server + "/daemon-state.json", JSON.stringify({
+        ...run, status: "running", updatedAt: 1, pidToken: "owner", authToken: "fixture-api-secret",
+        host: "127.0.0.1", port: 4096, packageVersion: "1.0.0", shared: true,
+      }));
+      if (process.connected) process.send(${JSON.stringify({ ready: true, ...ready })});
+    };
+    ${before || "publish();"}
+    ${after}
+  `,
+  );
+  const childPid = async () => Number(await readFile(pidFile, "utf8"));
+  t.after(async () => {
+    try {
+      process.kill(await childPid(), "SIGKILL");
+    } catch {
+      // It was never launched or has already exited.
+    }
+  });
+  return { ...context, childPid };
+}
+
+function fakeNetwork(t, { attach, service } = {}) {
+  const seen = { urls: [], signals: [] };
+  t.mock.method(globalThis, "fetch", async (url, options = {}) => {
+    const { pathname } = new URL(url);
+    seen.urls.push(pathname);
+    if (pathname === "/api/service/attach") {
+      seen.signals.push(options.signal);
+      if (attach) return attach(options);
+      const body = new ReadableStream({
+        start(controller) {
+          controller.enqueue(
+            new TextEncoder().encode(
+              '{"ok":true,"packageVersion":"1.0.0","protocol":1}\n',
+            ),
+          );
+          options.signal.addEventListener("abort", () =>
+            controller.error(options.signal.reason),
+          );
+        },
+      });
+      return new Response(body);
+    }
+    if (pathname.startsWith("/api/service/") && service)
+      return service(pathname.slice(13), JSON.parse(options.body));
+    if (pathname === "/api/service/release") return Response.json({ ok: true });
+    const bootstrap = JSON.stringify({
+      baseUrl: "",
+      token: "fixture-api-secret",
+    });
+    return new Response(
+      index.replace(
+        "</head>",
+        `<script>window.__OHBABY__=${bootstrap};</script></head>`,
+      ),
+    );
+  });
+  return seen;
+}
+
+test("an unverified or damaged record is reported without a launch, a request or a change", async (t) => {
+  const { start, server, cliDir } = await fixture(t);
+  const network = fakeNetwork(t);
+  await writeFile(
+    join(cliDir, "dist", "bin.js"),
+    `require("node:fs").writeFileSync(${JSON.stringify(join(cliDir, "launched"))}, "")`,
+  );
+  await mkdir(server, { recursive: true });
+  const lock = { pid: process.pid, startedAt: 1, token: "owner" };
+  const state = {
+    status: "running",
+    updatedAt: 1,
+    pid: process.pid,
+    pidToken: "owner",
+    authToken: "fixture-api-secret",
+    host: "127.0.0.1",
+    port: 4096,
+    packageVersion: "2.0.0",
+    shared: true,
+  };
+  for (const [records, expected] of [
+    // A newer recorded version proves nothing, so there is no update hint.
+    [
+      { "daemon.pid": lock, "daemon-state.json": state },
+      { startupReason: "identity", pid: process.pid },
+    ],
+    [
+      { "daemon.pid": "", "daemon-state.json": state },
+      { startupReason: "record", fileName: "daemon.pid" },
+    ],
+    [
+      { "daemon.pid": lock, "daemon-state.json": '{"authToken":"fixture-api' },
+      { startupReason: "record", fileName: "daemon-state.json" },
+    ],
+    [
+      { "daemon-state.json": {} },
+      { startupReason: "record", fileName: "daemon-state.json" },
+    ],
+  ]) {
+    await rm(join(server, "daemon.pid"), { force: true });
+    const files = Object.entries(records).map(([name, value]) => [
+      join(server, name),
+      typeof value === "string" ? value : JSON.stringify(value),
+    ]);
+    for (const [path, text] of files) await writeFile(path, text);
+    await assert.rejects(start(), (error) => {
+      for (const [key, value] of Object.entries(expected))
+        assert.equal(error[key], value);
+      assert.ok(!error.updateAvailable);
+      assert.doesNotMatch(error.message, /fixture-api|daemon|\{/);
+      return true;
+    });
+    for (const [path, text] of files)
+      assert.equal(await readFile(path, "utf8"), text);
+  }
+  await assert.rejects(readFile(join(cliDir, "launched")), { code: "ENOENT" });
+  assert.deepEqual(network.urls, []);
+});
+
+test("a reused PID leads to one new service and never to the recorded port", async (t) => {
+  const { start, server, childPid } = await launchedDaemon(t);
+  const network = fakeNetwork(t);
+  const { startToken } = await readProcessStart(process.pid);
+  await mkdir(server, { recursive: true });
+  const old = {
+    pid: process.pid,
+    // Same source, another creation time.
+    startToken: startToken.replace(/\d$/, (digit) => (Number(digit) + 1) % 10),
+  };
+  await writeFile(
+    join(server, "daemon.pid"),
+    JSON.stringify({ ...old, startedAt: 1, token: "old" }),
+  );
+  await writeFile(
+    join(server, "daemon-state.json"),
+    JSON.stringify({
+      ...old,
+      status: "running",
+      updatedAt: 1,
+      pidToken: "old",
+      authToken: "old-secret",
+      host: "127.0.0.1",
+      port: 5555,
+      packageVersion: "0.9.0",
+    }),
+  );
+  const runtime = await start();
+  assert.equal(new URL(runtime.origin).port, "4096");
+  assert.notEqual(await childPid(), process.pid);
+  assert.deepEqual(network.urls, ["/api/service/attach", "/"]);
+  assert.equal(await runtime.stop(), true);
+});
+
+test("the launcher trusts its own child without a system marker and alone gets the cleanup notice", async (t) => {
+  const { start } = await launchedDaemon(t, {
+    ready: { pidToken: "owner", cleanupUnconfirmed: true },
+  });
+  fakeNetwork(t);
+  const first = await start();
+  assert.equal(first.cleanupUnconfirmed, true);
+  // A second entry has no such proof, even though every record matches.
+  await assert.rejects(start(), { startupReason: "identity" });
+  await first.stop();
+});
+
+test("a verified service is reused without a cleanup notice, even if its lock was still empty", async (t) => {
+  const { start, state, save, server } = await runningDaemon(t);
+  fakeNetwork(t);
+  state.shared = true;
+  await save();
+  const lock = await readFile(join(server, "daemon.pid"), "utf8");
+  await writeFile(join(server, "daemon.pid"), "");
+  const starting = start();
+  await delay(10);
+  await writeFile(join(server, "daemon.pid"), lock);
+  const runtime = await starting;
+  assert.ok(!("cleanupUnconfirmed" in runtime));
+  await runtime.stop();
+});
+
+test("a child that reports ready and exits is not mistaken for a running service", async (t) => {
+  const { start } = await launchedDaemon(t, {
+    after: "setTimeout(() => process.exit(0), 5);",
+  });
+  const network = fakeNetwork(t, {
+    attach: () => Promise.reject(new Error("connection refused")),
+  });
+  await assert.rejects(start(), (error) => !error.startupReason);
+  assert.ok(!network.urls.includes("/"));
+});
+
+test("stopping for an update checks the owner first and waits for our own child", async (t) => {
+  const { start, server, childPid } = await launchedDaemon(t);
+  const actions = [];
+  fakeNetwork(t, {
+    async service(action, body) {
+      assert.equal(body.pidToken, "owner");
+      actions.push(action);
+      if (action === "status")
+        return Response.json({
+          desktop: true,
+          reasons: [],
+          confirmation: "now",
+        });
+      const pid = await childPid();
+      await writeFile(
+        join(server, "daemon-shutdown.json"),
+        JSON.stringify({
+          pid,
+          pidToken: "owner",
+          cleanup: { status: "confirmed" },
+        }),
+      );
+      process.kill(pid, "SIGKILL");
+      return Response.json({ ok: true });
+    },
+  });
+  const runtime = await start();
+  const lock = join(server, "daemon.pid");
+  const saved = await readFile(lock, "utf8");
+  await writeFile(lock, saved.replace("owner", "another"));
+  assert.equal((await runtime.stopForUpdate()).status, "busy");
+  await assert.rejects(runtime.stop(), /process lock/);
+  assert.deepEqual(actions, [], "a changed owner must not get a request");
+  await writeFile(lock, saved);
+  // Its report says confirmed, but our own child did not exit normally.
+  assert.deepEqual(await runtime.stopForUpdate(), {
+    status: "unclean",
+    exited: true,
+  });
+  assert.deepEqual(actions, ["status", "stop"]);
+});
+
+test("the child can report a refusal the user may retry", async (t) => {
+  const { start } = await launchedDaemon(t, {
+    before: `
+      console.error("raw startup detail");
+      process.send({ startupReason: "record", fileName: "/private/daemon.pid.recovery" });
+      clearTimeout(keep);
+    `,
+  });
+  await assert.rejects(start(), (error) => {
+    assert.equal(error.startupReason, "record");
+    assert.equal(error.fileName, "daemon.pid.recovery");
+    assert.doesNotMatch(error.message, /raw|private/);
+    return true;
+  });
+});
+
+test("the deadline ends only this attempt, and a retry reuses the late service", async (t) => {
+  const { start, childPid, cliDir, server } = await launchedDaemon(t, {
+    before: `
+      const wait = setInterval(() => {
+        if (!fs.existsSync(server + "/go")) return;
+        clearInterval(wait);
+        publish();
+      }, 20);
+    `,
+  });
+  const network = fakeNetwork(t);
+  await mkdir(server, { recursive: true });
+  const started = performance.now();
+  await assert.rejects(start(undefined, { timeoutMs: 700 }), {
+    startupReason: "timeout",
+  });
+  assert.ok(performance.now() - started < 2_000);
+  const pid = await childPid();
+  process.kill(pid, 0);
+  // The late service becomes ready with nobody attached to it.
+  await writeFile(join(server, "go"), "");
+  await delay(150);
+  assert.deepEqual(network.urls, []);
+  const { startToken } = await readProcessStart(pid);
+  for (const name of ["daemon.pid", "daemon-state.json"]) {
+    const path = join(server, name);
+    const record = JSON.parse(await readFile(path, "utf8"));
+    await writeFile(path, JSON.stringify({ ...record, startToken }));
+  }
+  const runtime = await start();
+  assert.equal(await childPid(), pid, "must not launch " + cliDir + " again");
+  await runtime.stop();
+});
+
+test("the deadline cancels a pending attach but not an established connection", async (t) => {
+  await t.test("pending attach", async (t) => {
+    const { start, state, save } = await runningDaemon(t);
+    state.shared = true;
+    await save();
+    const network = fakeNetwork(t, {
+      attach: ({ signal }) =>
+        new Promise((_, reject) =>
+          signal.addEventListener("abort", () => reject(signal.reason)),
+        ),
+    });
+    await assert.rejects(start(undefined, { timeoutMs: 400 }), {
+      startupReason: "timeout",
+    });
+    assert.equal(network.signals[0].aborted, true);
+    assert.deepEqual(network.urls, ["/api/service/attach"]);
+  });
+  await t.test("established connection", async (t) => {
+    const { start, state, save } = await runningDaemon(t);
+    state.shared = true;
+    await save();
+    const network = fakeNetwork(t);
+    const exits = [];
+    const runtime = await start((error) => exits.push(error), {
+      timeoutMs: 600,
+    });
+    await delay(800);
+    assert.equal(network.signals[0].aborted, false);
+    assert.deepEqual(exits, []);
+    await runtime.assertTrusted();
+    await runtime.stop();
+  });
+});
+
+test("a packaged app loads the same checks from its bundled runtime", async (t) => {
+  const { start, server, cliDir } = await fixture(t);
+  const resources = join(cliDir, "resources");
+  const previous = process.resourcesPath;
+  process.resourcesPath = resources;
+  t.after(() => (process.resourcesPath = previous));
+  for (const [source, target] of [
+    [
+      "ohbaby-agent/src/shell/process-identity.ts",
+      "ohbaby-agent/dist/process-identity.js",
+    ],
+    [
+      "ohbaby-server/src/runtime/daemon/startup-records.ts",
+      "ohbaby-server/dist/startup-records.js",
+    ],
+  ]) {
+    const path = join(resources, "runtime", "node_modules", target);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(join(dirname(path), "package.json"), '{"type":"module"}');
+    await writeFile(
+      path,
+      stripTypeScriptTypes(await readFile(join(packages, source), "utf8")),
+    );
+  }
+  await mkdir(server, { recursive: true });
+  await writeFile(join(server, "daemon-state.json"), "{");
+  await assert.rejects(start(undefined, { app: { isPackaged: true } }), {
+    startupReason: "record",
+    fileName: "daemon-state.json",
+  });
+  // The Linux package smoke test runs under Node, outside Electron.
+  delete process.resourcesPath;
+  const packagedCli = join(resources, "runtime", "node_modules", "ohbaby-cli");
+  await require("node:fs/promises").cp(
+    join(cliDir, "dist"),
+    join(packagedCli, "dist"),
+    { recursive: true },
+  );
+  await writeFile(join(packagedCli, "package.json"), '{"version":"1.0.0"}');
+  await assert.rejects(
+    start(undefined, { app: { isPackaged: true }, cliDir: packagedCli }),
+    { startupReason: "record" },
+  );
 });

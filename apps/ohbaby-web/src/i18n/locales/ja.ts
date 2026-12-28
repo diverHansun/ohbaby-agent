@@ -472,6 +472,7 @@ export const ja = {
   "desktop.exit": "ohbaby サービスが終了しました。",
   "desktop.exitCode": "ohbaby が終了コード {code} で終了しました。",
   "desktop.failed": "失敗しました。もう一度お試しください。",
+  "desktop.fileName": "ファイル：{file}",
   "desktop.finish": "アップデートを完了するには ohbaby を再起動してください。",
   "desktop.handshake": "ohbaby サービスとのハンドシェイクが無効です。",
   "desktop.home": "OHBABY_HOME には絶対パスを指定してください。",
@@ -491,6 +492,7 @@ export const ja = {
     "自動的に再起動するには、このウィンドウを開いたままにしてください。閉じてもダウンロードは継続され、後で再起動できます。",
   "desktop.later": "後で",
   "desktop.lock": "実行中の ohbaby サービスのプロセスロックを確認できません。",
+  "desktop.logLocation": "ログの場所：{path}",
   "desktop.metadata": "ohbaby のランタイムメタデータが無効です。",
   "desktop.missingVersion": "同梱の ohbaby CLI のバージョン情報がありません。",
   "desktop.move":
@@ -507,6 +509,7 @@ export const ja = {
   "desktop.prepareError":
     "インストールの準備ができませんでした。空き容量と書き込み権限を確認してください。",
   "desktop.process": "ohbaby サービスのプロセスを確認できません。",
+  "desktop.processId": "プロセス ID：{pid}",
   "desktop.quit": "終了",
   "desktop.ready": "アップデートの準備完了",
   "desktop.release": "ohbaby サービス接続を解放できません。",
@@ -523,6 +526,18 @@ export const ja = {
   "desktop.starting": "開始中…",
   "desktop.startup":
     "ohbaby を起動できませんでした。アップデートを確認するか、アプリをもう一度開いてみてください。",
+  "desktop.startupConflict": "前回の ohbaby サービスが終了したか確認できません",
+  "desktop.startupConflictAgain": "サービスの状態をまだ確認できません",
+  "desktop.startupConflictAgainHelp":
+    "元のアプリやターミナルが見つからない場合は、作業を保存し、コンピューターを再起動してからもう一度お試しください。それでも起動できない場合は、調査のためにプロセス ID とログの場所を控えてください。",
+  "desktop.startupConflictHelp":
+    "作業を保存し、タスクの完了を待ってから元の ohbaby アプリを終了し、「再試行」を選択してください。\n\nターミナルで ohbaby serve を実行した場合は、そのターミナルで Ctrl+C を押してください。Web とリモート TUI の接続は切断されます。",
+  "desktop.startupRecord": "ohbaby の起動記録を読み取れません",
+  "desktop.startupRecordHelp":
+    "しばらくしてから再試行してください。それでも失敗する場合は、調査のためにファイル名とログの場所を控えてください。このファイルを直接削除したり、共有したりしないでください。",
+  "desktop.startupTimeout": "ohbaby の起動がタイムアウトしました",
+  "desktop.startupTimeoutHelp":
+    "45 秒待ちましたが、ローカルサービスに接続できませんでした。サービスはまだ起動中の可能性があります。再試行するか、いったん終了して後でもう一度開いてください。",
   "desktop.stop": "サービスを停止してアップデート",
   "desktop.timeout": "ohbaby サービスが時間内に終了しませんでした。",
   "desktop.tryAgain": "もう一度お試しください。",
@@ -1143,6 +1158,8 @@ export const ja = {
   "shared.sync":
     "サービスとの同期が失われました。解消しない場合はページを再読み込みしてください。",
 
+  "shell.cleanupUnconfirmed":
+    "前回の終了時に、ohbaby はクリーンアップの完了を確認できませんでした。タスクを再実行する前に、タスクの状態を確認してください。",
   "shell.closeTerminal": "ターミナルを閉じますか？",
   "shell.connecting": "接続中…",
   "shell.disconnected": "切断済み",

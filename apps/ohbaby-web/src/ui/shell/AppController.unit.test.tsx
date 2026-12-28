@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { UiBackendClient } from "ohbaby-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -355,6 +355,47 @@ describe("AppController new-chat draft", () => {
     const container = mount(runtime);
 
     expect(container.querySelector(".ohb-connection-state")).toBeNull();
+  });
+});
+
+describe("AppController cleanup notice", () => {
+  it.each([true, false])(
+    "follows the desktop's answer after a start: %s",
+    async (pending) => {
+      const takeCleanupNotice = vi.fn(() => Promise.resolve(pending));
+      vi.stubGlobal("ohbabyDesktop", { takeCleanupNotice });
+      const container = mount(createMockRuntime("typical"));
+      await settle();
+
+      expect(takeCleanupNotice).toHaveBeenCalledOnce();
+      const notice = container.querySelector(
+        ".ohb-notice-stack [role='status']",
+      );
+      if (pending) expect(notice?.textContent).toContain("Check task status");
+      else expect(notice).toBeNull();
+    },
+  );
+
+  it("keeps the only positive answer when StrictMode repeats the effect", async () => {
+    const takeCleanupNotice = vi
+      .fn(() => Promise.resolve(false))
+      .mockResolvedValueOnce(true);
+    vi.stubGlobal("ohbabyDesktop", { takeCleanupNotice });
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.push(root);
+    act(() => {
+      root.render(
+        <StrictMode>
+          <OhbabyWebApp runtime={createMockRuntime("typical")} />
+        </StrictMode>,
+      );
+    });
+    await settle();
+
+    expect(takeCleanupNotice).toHaveBeenCalledTimes(2);
+    expect(container.querySelectorAll(".ohb-notice")).toHaveLength(1);
   });
 });
 

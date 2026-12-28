@@ -488,6 +488,7 @@ export const de = {
   "desktop.exit": "Der ohbaby-Dienst wurde beendet.",
   "desktop.exitCode": "ohbaby wurde mit dem Code {code} beendet.",
   "desktop.failed": "Das hat nicht geklappt. Versuchen Sie es erneut.",
+  "desktop.fileName": "Datei: {file}",
   "desktop.finish": "Starten Sie ohbaby neu, um das Update abzuschließen.",
   "desktop.handshake": "Der Handshake mit dem ohbaby-Dienst ist ungültig.",
   "desktop.home": "OHBABY_HOME muss ein absoluter Pfad sein.",
@@ -511,6 +512,7 @@ export const de = {
   "desktop.later": "Später",
   "desktop.lock":
     "Die Prozesssperre des laufenden ohbaby-Dienstes konnte nicht überprüft werden.",
+  "desktop.logLocation": "Protokollspeicherort: {path}",
   "desktop.metadata": "Die Laufzeitmetadaten von ohbaby sind ungültig.",
   "desktop.missingVersion":
     "Die Versionsangabe für die mitgelieferte ohbaby CLI fehlt.",
@@ -529,6 +531,7 @@ export const de = {
     "Die Installation konnte nicht vorbereitet werden. Prüfen Sie Speicherplatz und Schreibrechte.",
   "desktop.process":
     "Der Prozess des ohbaby-Dienstes konnte nicht überprüft werden.",
+  "desktop.processId": "Prozess-ID: {pid}",
   "desktop.quit": "Beenden",
   "desktop.ready": "Bereit für das Update",
   "desktop.release":
@@ -548,6 +551,21 @@ export const de = {
   "desktop.starting": "Wird gestartet…",
   "desktop.startup":
     "ohbaby konnte nicht gestartet werden. Suchen Sie nach einem Update oder öffnen Sie die App erneut.",
+  "desktop.startupConflict":
+    "Es konnte nicht bestätigt werden, dass der vorherige ohbaby-Dienst beendet wurde",
+  "desktop.startupConflictAgain":
+    "Der Dienststatus konnte weiterhin nicht bestätigt werden",
+  "desktop.startupConflictAgainHelp":
+    "Wenn Sie die ursprüngliche App oder das Terminal nicht finden, speichern Sie Ihre Arbeit, starten Sie den Computer neu und versuchen Sie es erneut. Startet ohbaby weiterhin nicht, notieren Sie die Prozess-ID und den Protokollspeicherort für die Fehlersuche.",
+  "desktop.startupConflictHelp":
+    "Speichern Sie Ihre Arbeit, warten Sie, bis alle Aufgaben abgeschlossen sind, und beenden Sie die andere ohbaby-App. Wählen Sie dann „Erneut versuchen“.\n\nWenn Sie ohbaby serve in einem Terminal gestartet haben, drücken Sie dort Strg+C. Dadurch werden die Web-App und entfernte TUI getrennt.",
+  "desktop.startupRecord":
+    "Der Startdatensatz von ohbaby konnte nicht gelesen werden",
+  "desktop.startupRecordHelp":
+    "Versuchen Sie es in Kürze erneut. Schlägt es weiterhin fehl, notieren Sie den Dateinamen und den Protokollspeicherort für die Fehlersuche. Löschen Sie diese Datei nicht und geben Sie sie nicht weiter.",
+  "desktop.startupTimeout": "Zeitüberschreitung beim Starten von ohbaby",
+  "desktop.startupTimeoutHelp":
+    "Nach 45 Sekunden konnte keine Verbindung zum lokalen Dienst hergestellt werden. Möglicherweise wird der Dienst noch gestartet. Versuchen Sie es erneut oder beenden Sie ohbaby und öffnen Sie es später noch einmal.",
   "desktop.stop": "Dienst stoppen und aktualisieren",
   "desktop.timeout": "Der ohbaby-Dienst wurde nicht rechtzeitig beendet.",
   "desktop.tryAgain": "Versuchen Sie es erneut.",
@@ -1183,6 +1201,8 @@ export const de = {
   "shared.sync":
     "Synchronisierung mit deinen Diensten verloren. Lade die Seite neu, falls dies bestehen bleibt.",
 
+  "shell.cleanupUnconfirmed":
+    "Beim letzten Beenden konnte ohbaby nicht bestätigen, dass die Bereinigung abgeschlossen wurde. Prüfen Sie den Aufgabenstatus, bevor Sie Aufgaben erneut ausführen.",
   "shell.closeTerminal": "Terminal schließen?",
   "shell.connecting": "Verbinden…",
   "shell.disconnected": "Getrennt",

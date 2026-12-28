@@ -5,7 +5,7 @@ const language = require("./language.cjs");
 const { createBrowserHost } = require("./browser.cjs");
 const { allowedUrl } = require("./browser-policy.cjs");
 
-function createWindow(runtime, profile, updates) {
+function createWindow(runtime, profile, updates, updateHandled) {
   const root = new URL(runtime.url);
   const win = new BrowserWindow({
     width: 1440,
@@ -107,6 +107,27 @@ function createWindow(runtime, profile, updates) {
     if (event.senderFrame !== wc.mainFrame || !isHome(wc.getURL())) return;
     language.save(value);
     updates?.refreshLanguage();
+  });
+  // The page asks as soon as it mounts, while the window is still hidden, and
+  // the notice fades after a few seconds. Answer once the user can see it.
+  const shown = new Promise((resolve) => {
+    win.once("show", resolve);
+    win.once("closed", resolve);
+  });
+  wc.ipc.handle("cleanup-notice:take", async (event) => {
+    await shown;
+    await updateHandled;
+    // A window or page that went away while waiting leaves the notice for the
+    // next one. Clearing the flag keeps reloads and new windows from repeating it.
+    if (
+      win.isDestroyed() ||
+      event.senderFrame !== wc.mainFrame ||
+      !isHome(wc.getURL())
+    )
+      return false;
+    const pending = runtime.cleanupUnconfirmed === true;
+    runtime.cleanupUnconfirmed = false;
+    return pending;
   });
   wc.ipc.on("browser:request", (event, ...args) => {
     if (event.senderFrame !== wc.mainFrame || !isHome(wc.getURL())) return;

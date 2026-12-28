@@ -1,6 +1,11 @@
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { promisify } from "node:util";
+
+// The desktop main process loads this file on its own: directly from source in
+// development, from dist when packaged. Keep it free of relative imports and of
+// TypeScript syntax that Node cannot strip.
 
 export type ProcessIdentity =
   | {
@@ -16,8 +21,29 @@ export interface ProcessIdentityOptions {
   readonly platform?: NodeJS.Platform;
   readonly readFile?: (path: string) => Promise<string>;
   readonly readMacos?: (pid: number) => Promise<string>;
+  readonly readWindows?: (pid: number) => string;
   readonly probePid?: (pid: number) => void;
+  /** Ends a system query that would outlast the caller. */
+  readonly signal?: AbortSignal;
 }
+
+export type ProcessStart =
+  | { readonly state: "present"; readonly startToken: string }
+  | { readonly state: "absent" }
+  | { readonly state: "unknown"; readonly reason: string };
+
+/** What a file remembers about the process that wrote it. */
+export interface RecordedProcess {
+  readonly pid: number;
+  readonly startToken?: string;
+}
+
+/**
+ * - `same`: the recorded process is still running.
+ * - `gone`: it has exited, even if its PID now belongs to another process.
+ * - `unverified`: the PID is in use and nothing proves by whom.
+ */
+export type ProcessMatch = "same" | "gone" | "unverified";
 
 // sys/proc_info.h: proc_bsdinfo on supported Darwin x86_64/arm64.
 const BSD_INFO = {
@@ -52,7 +78,7 @@ function validPid(pid: number): boolean {
   return Number.isSafeInteger(pid) && pid > 0 && pid <= 2147483647;
 }
 
-async function readMacos(pid: number): Promise<string> {
+async function readMacos(pid: number, signal?: AbortSignal): Promise<string> {
   const { stdout } = await exec(
     "/usr/bin/osascript",
     ["-l", "JavaScript", "-e", MACOS_SCRIPT, String(pid)],
@@ -60,6 +86,7 @@ async function readMacos(pid: number): Promise<string> {
       encoding: "utf8",
       timeout: 3000,
       maxBuffer: 4096,
+      signal,
     },
   );
   return stdout;
@@ -136,7 +163,9 @@ async function readLinux(
     !/^[0-9]+$/.test(ticks)
   )
     return unknown("Incomplete proc stat");
-  const bootId = (await read("/proc/sys/kernel/random/boot_id")).trim();
+  const bootId = (await read("/proc/sys/kernel/random/boot_id"))
+    .trim()
+    .toLowerCase();
   if (
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
       bootId,
@@ -160,7 +189,10 @@ export async function readProcessIdentity(
   try {
     switch (options.platform ?? process.platform) {
       case "darwin":
-        return parseMacos(await (options.readMacos ?? readMacos)(pid), pid);
+        return parseMacos(
+          await (options.readMacos?.(pid) ?? readMacos(pid, options.signal)),
+          pid,
+        );
       case "linux":
         return await readLinux(
           pid,
@@ -192,4 +224,109 @@ export async function readProcessIdentity(
         : "Process identity inspection failed",
     );
   }
+}
+
+type Koffi = typeof import("koffi");
+const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+let windowsStart: ((pid: number) => string) | undefined;
+
+function bindWindowsStart(koffi: Koffi): (pid: number) => string {
+  const kernel32 = koffi.load("kernel32.dll");
+  // A FILETIME is one 64-bit count. Named types would clash on a second load.
+  const time = koffi.out(koffi.pointer("uint64"));
+  const open = kernel32.func("__stdcall", "OpenProcess", "void *", [
+    "uint32",
+    "int",
+    "uint32",
+  ]);
+  const times = kernel32.func("__stdcall", "GetProcessTimes", "int", [
+    "void *",
+    time,
+    time,
+    time,
+    time,
+  ]);
+  const close = kernel32.func("__stdcall", "CloseHandle", "int", ["void *"]);
+  return (pid) => {
+    const handle: unknown = open(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+    if (!handle) throw new Error("Windows denied access to the process");
+    try {
+      const created: unknown[] = [0];
+      if (!times(handle, created, [0], [0], [0]))
+        throw new Error("Windows process times unavailable");
+      return String(created[0]);
+    } finally {
+      close(handle);
+    }
+  };
+}
+
+function readWindows(pid: number): string {
+  windowsStart ??= bindWindowsStart(
+    createRequire(import.meta.url)("koffi") as Koffi,
+  );
+  return windowsStart(pid);
+}
+
+/**
+ * The system's creation marker for one process, on every supported platform.
+ * readProcessIdentity still reports Windows as unknown because its callers also
+ * need a process group.
+ */
+export async function readProcessStart(
+  pid: number,
+  options: ProcessIdentityOptions = {},
+): Promise<ProcessStart> {
+  const identity = await readProcessIdentity(pid, options);
+  if (
+    (options.platform ?? process.platform) !== "win32" ||
+    identity.state === "absent" ||
+    !validPid(pid)
+  )
+    return identity;
+  try {
+    const created = (options.readWindows ?? readWindows)(pid);
+    if (!/^[1-9][0-9]*$/.test(created))
+      return unknown("Invalid Windows process creation time");
+    return { state: "present", startToken: `win32:${created}` };
+  } catch (error) {
+    return unknown(
+      error instanceof Error ? error.message : "Windows process query failed",
+    );
+  }
+}
+
+/** Never infers an exit from a missing marker, a denied query or a clock. */
+export async function matchRecordedProcess(
+  { pid, startToken }: RecordedProcess,
+  options: ProcessIdentityOptions = {},
+): Promise<ProcessMatch> {
+  if (!validPid(pid)) return "unverified";
+  try {
+    if (options.probePid) options.probePid(pid);
+    else process.kill(pid, 0);
+  } catch (error) {
+    // EPERM still means that some process owns the number.
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") return "gone";
+  }
+  // A damaged marker is not proof of PID reuse, even with a familiar prefix.
+  if (!startToken || !isProcessStartToken(startToken)) return "unverified";
+  const current = await readProcessStart(pid, options);
+  if (current.state === "absent") return "gone";
+  if (current.state === "unknown") return "unverified";
+  if (current.startToken === startToken) return "same";
+  const source = (token: string): string => token.split(":", 1)[0];
+  return source(current.startToken) === source(startToken)
+    ? "gone"
+    : "unverified";
+}
+
+function isProcessStartToken(value: string): boolean {
+  return (
+    /^darwin:[1-9]\d{0,19}:(?:0|[1-9]\d{0,5})$/.test(value) ||
+    /^linux:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}:(?:0|[1-9]\d{0,19})$/.test(
+      value,
+    ) ||
+    /^win32:[1-9]\d{0,19}$/.test(value)
+  );
 }

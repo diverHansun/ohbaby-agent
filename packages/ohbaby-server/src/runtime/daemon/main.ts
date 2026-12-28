@@ -15,6 +15,7 @@ import {
   sessionFilesCleanupFailed,
   getGlobalSession,
   isDefaultDirectory,
+  matchRecordedProcess,
   listGlobalSessions,
   listRemoteGroups,
   listKnownSessionWorkingDirectories,
@@ -41,7 +42,13 @@ import {
   createDaemonHttpServer,
   type DaemonHttpServerHandle,
 } from "./server.js";
-import { FilePidFile } from "./pid-file.js";
+import {
+  DaemonStartupError,
+  inspectDaemon,
+  waitForDaemon,
+  type InspectDaemonOptions,
+  type LaunchedDaemon,
+} from "./startup-records.js";
 import { JsonDaemonStateFile } from "./state-file.js";
 import { Supervisor } from "./supervisor.js";
 import { fetchDaemonHealth, type DaemonHealthCheck } from "./health.js";
@@ -53,7 +60,6 @@ import { WorkspaceScopeError } from "../workspace-scope.js";
 const DEFAULT_HOST = "127.0.0.1";
 const DEFAULT_PORT = 4096;
 const STARTUP_READINESS_TIMEOUT_MS = 2_000;
-const STARTUP_READINESS_POLL_MS = 25;
 let activeLocalDaemonDatabases = 0;
 
 function retainLocalDaemonDatabase(): () => void {
@@ -129,6 +135,10 @@ export interface RunningDaemonServer {
   readonly port: number;
   readonly reused: boolean;
   readonly scopeRoot: string;
+  /** Names this run to the launcher that started it. Never sent to a page. */
+  readonly pidToken?: string;
+  /** The previous run ended without confirming its cleanup. */
+  readonly cleanupUnconfirmed?: boolean;
   stop(): Promise<void>;
 }
 
@@ -156,10 +166,6 @@ export {
 
 function isNodeError(error: unknown): error is NodeJS.ErrnoException {
   return error instanceof Error && "code" in error;
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolveDelay) => setTimeout(resolveDelay, ms));
 }
 
 function createServerRuntime(input: {
@@ -417,32 +423,21 @@ async function assertNoLiveLegacyDaemon(input: {
   );
 }
 
-async function tryReuseRunningDaemon(input: {
+async function reuseRunningDaemon(input: {
   readonly desktop: boolean;
   readonly explicitHost: boolean;
   readonly explicitPort: boolean;
   readonly healthCheck: DaemonHealthCheck;
   readonly packageVersion: string;
-  readonly pidRecord: Awaited<ReturnType<FilePidFile["read"]>>;
   readonly requestedHost: string;
   readonly requestedPort: number;
   readonly scopeRoot: string;
-  readonly stateFile: JsonDaemonStateFile;
-}): Promise<RunningDaemonServer | undefined> {
-  if (!input.pidRecord || !isProcessAlive(input.pidRecord.pid))
-    return undefined;
-  const state = await input.stateFile.read();
-  if (
-    state?.status !== "running" ||
-    state.pid !== input.pidRecord.pid ||
-    state.pidToken !== input.pidRecord.token
-  ) {
-    return undefined;
-  }
-
+  readonly state: DaemonState;
+}): Promise<RunningDaemonServer> {
+  const { state } = input;
   const url = urlFromState(state);
   if (!url || !state.host || !state.port) {
-    return undefined;
+    throw new Error("Global ohbaby server state is incomplete");
   }
 
   // The PID lock also serializes simultaneous desktop and Web startups.
@@ -518,21 +513,30 @@ async function restoreWorkspaceInRunningDaemon(input: {
   }
 }
 
+/** Files are judged by process identity before anything contacts their address. */
+function startupRecords(scope: {
+  readonly pidFilePath: string;
+  readonly stateFilePath: string;
+}): InspectDaemonOptions {
+  return {
+    matchProcess: matchRecordedProcess,
+    pidPath: scope.pidFilePath,
+    statePath: scope.stateFilePath,
+  };
+}
+
 async function waitForRunningDaemon(
-  input: Parameters<typeof tryReuseRunningDaemon>[0],
-): Promise<RunningDaemonServer> {
-  const deadline = Date.now() + STARTUP_READINESS_TIMEOUT_MS;
-  for (;;) {
-    const reusable = await tryReuseRunningDaemon(input);
-    if (reusable) {
-      return reusable;
-    }
-    if (Date.now() >= deadline) {
-      throw new Error(
-        "ohbaby server owns the global pid file but did not become ready in time. It was not stopped automatically; inspect it with ohbaby serve status and restart it explicitly if needed.",
-      );
-    }
-    await delay(STARTUP_READINESS_POLL_MS);
+  records: InspectDaemonOptions,
+): Promise<DaemonState | undefined> {
+  const signal = AbortSignal.timeout(STARTUP_READINESS_TIMEOUT_MS);
+  try {
+    return await waitForDaemon({ ...records, signal });
+  } catch (error) {
+    if (!signal.aborted) throw error;
+    throw new Error(
+      "ohbaby server owns the global pid file but did not become ready in time. It was not stopped automatically; inspect it with ohbaby serve status and restart it explicitly if needed.",
+      { cause: error },
+    );
   }
 }
 
@@ -545,8 +549,10 @@ async function startFreshDaemon(input: {
   readonly scopeRoot: string;
   readonly stateFilePath: string;
   readonly diagnosticsHandle?: ProcessLoggerHandle;
+  readonly onPreviousCleanupUnconfirmed: () => void;
 }): Promise<RunningDaemonServer> {
   let server: DaemonHttpServerHandle | undefined;
+  let pidToken: string | undefined;
   let backendCleanupComplete = false;
   const cleanupBackend = async (): Promise<void> => {
     if (backendCleanupComplete) return;
@@ -556,6 +562,7 @@ async function startFreshDaemon(input: {
   const logger = input.diagnosticsHandle?.logger ?? NOOP_LOGGER;
   const supervisor = new Supervisor({
     async bootstrap(identity): Promise<DaemonRuntimeHandle> {
+      pidToken = identity?.token;
       await input.options.beforeBackendStart?.();
       const modelMetadataRefreshController =
         input.options.llmClient === undefined
@@ -663,6 +670,7 @@ async function startFreshDaemon(input: {
     },
     pidFilePath: input.pidFilePath,
     stateFilePath: input.stateFilePath,
+    onPreviousCleanupUnconfirmed: input.onPreviousCleanupUnconfirmed,
     ...(input.diagnosticsHandle === undefined
       ? {}
       : {
@@ -701,6 +709,7 @@ async function startFreshDaemon(input: {
       return startedServer.port;
     },
     reused: false,
+    pidToken,
     ...(input.diagnosticsHandle?.logFilePath === undefined
       ? {}
       : { diagnosticsFilePath: input.diagnosticsHandle.logFilePath }),
@@ -714,70 +723,38 @@ async function startFreshDaemon(input: {
   };
 }
 
-/** Inspect without creating a backend or touching the database. Another launcher
- * may own the startup lock before publishing its ready record. */
+/** Inspect without creating a backend or touching the database. Waits while
+ * another launcher owns the startup lock or the last service is still exiting. */
 export async function inspectServeTarget(
   options: StartDaemonServerOptions = {},
+  attempt: {
+    readonly signal?: AbortSignal;
+    readonly launched?: LaunchedDaemon;
+  } = {},
 ): Promise<DaemonState | undefined> {
   const scope = await resolveStartScope(options);
   await assertNoLiveLegacyDaemon({
     legacyStateFilePath: scope.legacyStateFilePath,
     scopeRoot: scope.scopeRoot,
   });
-  const pidFile = new FilePidFile(scope.pidFilePath);
-  const file = new JsonDaemonStateFile(scope.stateFilePath);
-  const deadline = Date.now() + 45_000;
-  for (;;) {
-    const state = await file.read();
-    const lock = await pidFile.readForStartup();
-    if (
-      (state?.status === "running" || state?.status === "stopping") &&
-      state.pid !== lock?.pid &&
-      isProcessAlive(state.pid)
-    )
-      throw new Error(
-        "Cannot verify the live ohbaby service's process lock. Check ohbaby serve status.",
-      );
-    if (!lock || !isProcessAlive(lock.pid)) return undefined;
-    if (
-      state?.status === "running" &&
-      state.pid === lock.pid &&
-      state.pidToken === lock.token
-    ) {
-      const url = urlFromState(state);
-      if (!url || !state.authToken)
-        throw new Error("Global ohbaby server state is incomplete");
-      assertRequestedEndpointMatchesState({
-        explicitHost: options.host !== undefined,
-        explicitPort: !!options.port,
-        requestedHost: options.host ?? DEFAULT_HOST,
-        requestedPort: options.port ?? DEFAULT_PORT,
-        state,
-        url,
-      });
-      if (
-        options.authToken !== undefined &&
-        state.authToken !== options.authToken
-      )
-        throw new Error(
-          "The running daemon uses a different authentication token.",
-        );
-      return state;
-    }
-    if (
-      state?.status === "running" &&
-      state.pid === lock.pid &&
-      state.pidToken !== lock.token
-    )
-      throw new Error(
-        "The running daemon identity does not match its process lock.",
-      );
-    if (Date.now() >= deadline)
-      throw new Error(
-        "The ohbaby daemon did not become ready. Check ohbaby serve status.",
-      );
-    await delay(50);
-  }
+  const state = await waitForDaemon({ ...startupRecords(scope), ...attempt });
+  if (!state) return undefined;
+  const url = urlFromState(state);
+  if (!url || !state.authToken)
+    throw new Error("Global ohbaby server state is incomplete");
+  assertRequestedEndpointMatchesState({
+    explicitHost: options.host !== undefined,
+    explicitPort: !!options.port,
+    requestedHost: options.host ?? DEFAULT_HOST,
+    requestedPort: options.port ?? DEFAULT_PORT,
+    state,
+    url,
+  });
+  if (options.authToken !== undefined && state.authToken !== options.authToken)
+    throw new Error(
+      "The running daemon uses a different authentication token.",
+    );
+  return state;
 }
 
 export async function startDaemonServer(
@@ -788,7 +765,7 @@ export async function startDaemonServer(
   const scope = await resolveStartScope(options);
   const healthCheck = options.healthCheck ?? fetchDaemonHealth;
   const stateFile = new JsonDaemonStateFile(scope.stateFilePath);
-  const pidRecord = await new FilePidFile(scope.pidFilePath).readForStartup();
+  const records = startupRecords(scope);
   const explicitHost = options.host !== undefined;
   const explicitPort = options.port !== undefined;
   const requestedHost = options.host ?? DEFAULT_HOST;
@@ -797,21 +774,24 @@ export async function startDaemonServer(
     legacyStateFilePath: scope.legacyStateFilePath,
     scopeRoot: scope.scopeRoot,
   });
-  if (options.sharedHost && pidRecord && isProcessAlive(pidRecord.pid))
+  let running: DaemonState | undefined;
+  if (!options.sharedHost) {
+    running = await waitForRunningDaemon(records);
+  } else if ((await inspectDaemon(records)).kind !== "vacant") {
     throw new Error("A daemon already holds the process lock.");
-  const reusable = await tryReuseRunningDaemon({
-    desktop: options.desktopKey !== undefined,
-    explicitHost,
-    explicitPort,
-    healthCheck,
-    packageVersion,
-    pidRecord,
-    requestedHost,
-    requestedPort,
-    scopeRoot: scope.scopeRoot,
-    stateFile,
-  });
-  if (reusable) {
+  }
+  if (running) {
+    const reusable = await reuseRunningDaemon({
+      desktop: options.desktopKey !== undefined,
+      explicitHost,
+      explicitPort,
+      healthCheck,
+      packageVersion,
+      requestedHost,
+      requestedPort,
+      scopeRoot: scope.scopeRoot,
+      state: running,
+    });
     if (options.healthCheck === undefined) {
       await restoreWorkspaceInRunningDaemon({
         scopeRoot: scope.scopeRoot,
@@ -820,33 +800,30 @@ export async function startDaemonServer(
     }
     return reusable;
   }
-  if (pidRecord !== undefined && isProcessAlive(pidRecord.pid)) {
-    const running = await waitForRunningDaemon({
-      desktop: options.desktopKey !== undefined,
-      explicitHost,
-      explicitPort,
-      healthCheck,
-      packageVersion,
-      pidRecord,
-      requestedHost,
-      requestedPort,
-      scopeRoot: scope.scopeRoot,
-      stateFile,
-    });
-    if (options.healthCheck === undefined) {
-      await restoreWorkspaceInRunningDaemon({
-        scopeRoot: scope.scopeRoot,
-        stateFile,
-      });
-    }
-    return running;
-  }
 
   const diagnosticsHandle = await options.diagnosticsFactory?.({
     ohbabyHome: resolveOhbabyHome({ homeDirectory: options.homeDirectory }),
     workspaceRoot: scope.scopeRoot,
   });
   const logger: Logger = diagnosticsHandle?.logger ?? NOOP_LOGGER;
+  // Kept across the port fallback: the first attempt replaces the old state.
+  let cleanupUnconfirmed = false;
+  const start = async (port: number): Promise<RunningDaemonServer> => {
+    const server = await startFreshDaemon({
+      authToken,
+      diagnosticsHandle,
+      onPreviousCleanupUnconfirmed: () => {
+        cleanupUnconfirmed = true;
+      },
+      options,
+      packageVersion,
+      pidFilePath: scope.pidFilePath,
+      port,
+      scopeRoot: scope.scopeRoot,
+      stateFilePath: scope.stateFilePath,
+    });
+    return cleanupUnconfirmed ? { ...server, cleanupUnconfirmed } : server;
+  };
 
   try {
     const firstPort =
@@ -855,16 +832,7 @@ export async function startDaemonServer(
         : 0;
 
     try {
-      return await startFreshDaemon({
-        authToken,
-        diagnosticsHandle,
-        options,
-        packageVersion,
-        pidFilePath: scope.pidFilePath,
-        port: firstPort,
-        scopeRoot: scope.scopeRoot,
-        stateFilePath: scope.stateFilePath,
-      });
+      return await start(firstPort);
     } catch (error) {
       if (!isAddressInUseError(error)) {
         throw error;
@@ -875,16 +843,7 @@ export async function startDaemonServer(
           { cause: error },
         );
       }
-      return await startFreshDaemon({
-        authToken,
-        diagnosticsHandle,
-        options,
-        packageVersion,
-        pidFilePath: scope.pidFilePath,
-        port: 0,
-        scopeRoot: scope.scopeRoot,
-        stateFilePath: scope.stateFilePath,
-      });
+      return await start(0);
     }
   } catch (error) {
     if (diagnosticsHandle !== undefined) {
@@ -933,10 +892,20 @@ export async function listDaemonConnections(
     homeDirectory: options.homeDirectory,
     workdir: options.workdir,
   });
-  const state = await new JsonDaemonStateFile(scope.stateFilePath).read();
-  if (state?.status !== "running") {
+  const found = await inspectDaemon(startupRecords(scope)).catch(
+    (error: unknown) => {
+      if (!(error instanceof DaemonStartupError)) throw error;
+      throw new DaemonStartupError(
+        error.startupReason,
+        `Cannot list daemon connections. ${error.message}`,
+        error,
+      );
+    },
+  );
+  if (found.kind !== "ready") {
     return [];
   }
+  const { state } = found;
   const url = urlFromState(state);
   if (!url || !state.authToken) {
     throw new Error("Global ohbaby server state is incomplete");

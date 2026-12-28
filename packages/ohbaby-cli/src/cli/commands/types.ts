@@ -43,6 +43,9 @@ export interface CliRunningDaemonServer {
   readonly foreground?: "acquired" | "duplicate" | "host";
   readonly waitUntilClosed?: () => Promise<void>;
   readonly diagnosticsFilePath?: string;
+  /** Only for the launcher that started this service. */
+  readonly pidToken?: string;
+  readonly cleanupUnconfirmed?: boolean;
   readonly url: string;
   readonly host: string;
   readonly port: number;

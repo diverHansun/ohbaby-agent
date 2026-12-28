@@ -203,6 +203,30 @@ describe("JsonDaemonStateFile", () => {
     });
   });
 
+  it.each([
+    { pid: "123" },
+    { pid: 2 ** 32 + 1 },
+    { pid: 123, pidToken: null },
+    { pid: 123, startToken: "" },
+  ])("preserves malformed identity fields on disk: %j", async (fields) => {
+    const raw = JSON.stringify({ status: "stopped", updatedAt: 1, ...fields });
+    await writeFile(statePath, raw);
+    await expect(
+      new JsonDaemonStateFile(statePath).readForStartup(),
+    ).rejects.toMatchObject({
+      startupReason: "record",
+      fileName: "daemon-state.json",
+    });
+    expect(await readFile(statePath, "utf8")).toBe(raw);
+  });
+
+  it("names an unparsable file without quoting it", async () => {
+    await writeFile(statePath, '{"authToken":"fixture-secret');
+    await expect(new JsonDaemonStateFile(statePath).read()).rejects.toThrow(
+      `Invalid daemon state file ${statePath}.`,
+    );
+  });
+
   it("writes daemon state with owner-only file permissions on POSIX", async () => {
     if (process.platform === "win32") {
       return;

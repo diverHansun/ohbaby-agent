@@ -2,22 +2,19 @@ import { lookup } from "node:dns/promises";
 import { Agent as HttpAgent, request as httpRequest } from "node:http";
 import { BlockList } from "node:net";
 import { networkInterfaces } from "node:os";
-import { createShutdownOptions, withinShutdown } from "ohbaby-agent";
-import { readFile, lstat } from "node:fs/promises";
+import {
+  createShutdownOptions,
+  matchRecordedProcess,
+  withinShutdown,
+} from "ohbaby-agent";
+import { lstat } from "node:fs/promises";
 import { FilePidFile } from "./pid-file.js";
 import type { SharedServiceStatus } from "./shared-service.js";
-import {
-  JsonDaemonStateFile,
-  legacyShutdownReportPath,
-  shutdownReportPath,
-} from "./state-file.js";
+import type { MatchProcess } from "./startup-records.js";
+import { JsonDaemonStateFile, readMatchingCleanup } from "./state-file.js";
 import { resolveDaemonScope, type ResolveDaemonScopeOptions } from "./scope.js";
 import { daemonAuthHeader } from "../../auth/token.js";
-import type {
-  DaemonPidRecord,
-  DaemonShutdownReport,
-  DaemonState,
-} from "./types.js";
+import type { DaemonPidRecord, DaemonState } from "./types.js";
 
 interface DaemonIdentity {
   readonly pid: number;
@@ -46,6 +43,7 @@ export interface StopDaemonFromStateOptions extends ResolveDaemonScopeOptions {
   readonly pollMs?: number;
   readonly kill?: (pid: number, signal: NodeJS.Signals) => unknown;
   readonly observeProcess?: (pid: number) => "alive" | "dead" | "unknown";
+  readonly matchProcess?: MatchProcess;
   readonly requestShutdown?: (
     state: DaemonState,
     signal: AbortSignal,
@@ -132,6 +130,18 @@ function exitedWithoutLock(
   lock: DaemonPidRecord | undefined,
 ): boolean {
   return !lock && (state.status === "stopped" || state.status === "crashed");
+}
+
+/** The recorded service has exited and its PID, if in use, is someone else's. */
+async function hasExited(
+  { pid, startToken }: DaemonState,
+  matchProcess: MatchProcess,
+): Promise<boolean> {
+  return (
+    pid !== undefined &&
+    startToken !== undefined &&
+    (await matchProcess({ pid, startToken })) === "gone"
+  );
 }
 
 class ShutdownRefusedError extends Error {
@@ -336,43 +346,6 @@ async function requestShutdown(
     throw new Error(
       `Daemon shutdown request failed: HTTP ${String(response.status)}`,
     );
-}
-
-async function readShutdownCleanup(
-  path: string,
-  target: NonNullable<StopDaemonResult["target"]>,
-): Promise<DaemonShutdownReport["cleanup"] | undefined> {
-  try {
-    const report = JSON.parse(
-      await readFile(path, "utf8"),
-    ) as Partial<DaemonShutdownReport>;
-    if (
-      report.pid === target.pid &&
-      report.pidToken === target.token &&
-      (report.cleanup?.status === "confirmed" ||
-        report.cleanup?.status === "unconfirmed") &&
-      Array.isArray(report.cleanup.errors) &&
-      report.cleanup.errors.every((error) => typeof error === "string")
-    ) {
-      return report.cleanup;
-    }
-  } catch {
-    // An absent or unreadable report does not prove cleanup.
-  }
-  return undefined;
-}
-
-async function readMatchingCleanup(
-  statePath: string,
-  target: DaemonIdentity,
-): Promise<DaemonShutdownReport["cleanup"] | undefined> {
-  return (
-    (await readShutdownCleanup(shutdownReportPath(statePath), target)) ??
-    (await readShutdownCleanup(
-      legacyShutdownReportPath(statePath, target.token),
-      target,
-    ))
-  );
 }
 
 export type DaemonMaintenanceStatus =
@@ -587,6 +560,21 @@ export async function stopDaemonFromState(
   try {
     const files = await readDaemonIdentity(options);
     const { state, lock } = files;
+    // Settle this before any request: another program may own the PID and the
+    // port by now. Upgrade checks keep their own rules.
+    if (
+      !options.idleTarget &&
+      state?.pid &&
+      state.pidToken &&
+      (!lock ||
+        matchesIdentity(lock, { pid: state.pid, token: state.pidToken })) &&
+      (await hasExited(state, options.matchProcess ?? matchRecordedProcess))
+    )
+      return {
+        processExit: "not-running",
+        cleanup: "unknown",
+        target: { pid: state.pid, token: state.pidToken },
+      };
     let confirmation: string | undefined;
     if (
       !options.idleTarget &&

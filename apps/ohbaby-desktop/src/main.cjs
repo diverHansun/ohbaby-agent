@@ -3,6 +3,7 @@ const { t } = require("./language.cjs");
 const { app, dialog, Menu } = require("electron");
 const { createWindow } = require("./window.cjs");
 const { startRuntime, hasLiveDaemon } = require("./runtime.cjs");
+const { startWithRetry } = require("./startup.cjs");
 const { browserSession } = require("./browser.cjs");
 const { desktopUpdates } = require("./update-window.cjs");
 const { previousUpdate } = require("./update.cjs");
@@ -119,8 +120,10 @@ async function run() {
     if (error) dialog.showErrorBox("ohbaby agent", error.message);
     app.quit();
   }
+  // Holds back only the cleanup notice, never the window itself.
+  const updateHandled = Promise.withResolvers();
   function open() {
-    const win = createWindow(service, profile, updates);
+    const win = createWindow(service, profile, updates, updateHandled.promise);
     window = win;
     win.on("close", (event) => {
       if (controller.blocking) {
@@ -152,7 +155,13 @@ async function run() {
     app.getVersion(),
   ).catch(() => undefined);
   try {
-    service = await startRuntime({ app, onExit });
+    // Shown without waiting for the previous update's result, which stays
+    // pending across retries and is handled once the service is up.
+    service = await startWithRetry(
+      () => startRuntime({ app, onExit }),
+      (options) => dialog.showMessageBox(options),
+    );
+    if (!service) return app.quit();
     profile = browserSession(new URL(service.url));
     open();
   } catch (error) {
@@ -186,6 +195,7 @@ async function run() {
     setInterval(check, 4 * 60 * 60 * 1000).unref();
   }
   const last = await previous;
+  let retry = false;
   if (last === "cli") {
     await dialog.showMessageBox({
       message: t("cliFailed"),
@@ -196,10 +206,12 @@ async function run() {
       buttons: [t("retry"), t("later")],
       cancelId: 1,
     });
-    if (result.response === 0) {
-      updates.open();
-      await controller.check();
-    }
+    retry = result.response === 0;
+  }
+  updateHandled.resolve();
+  if (retry) {
+    updates.open();
+    await controller.check();
   }
 }
 void run().catch((error) => {

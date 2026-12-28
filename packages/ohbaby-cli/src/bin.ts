@@ -41,6 +41,10 @@ import {
 } from "./update/version-check.js";
 import { EXIT_CODES } from "./cli/exit-codes.js";
 import { readStdin } from "./cli/stdin.js";
+import {
+  explainStartupFailure,
+  readStartupFailure,
+} from "./cli/startup-failure.js";
 import { createStdoutRenderer } from "./cli/stdout-renderer.js";
 import { getCliPackageVersion } from "./package-version.js";
 import { readServeCoexistenceNotice } from "./serve-awareness.js";
@@ -55,6 +59,7 @@ import type {
   ShutdownOptions,
   collectCleanup,
   createShutdownOptions,
+  matchRecordedProcess,
   resolveOhbabyHome,
 } from "ohbaby-agent";
 import { StartupNoticeBuffer } from "./cli/startup-notice-buffer.js";
@@ -218,6 +223,7 @@ interface AgentRuntimeModule {
   readonly durationClockAnomaly?: unknown;
   readonly loadRuntimeEnvIntoProcessEnv?: unknown;
   readonly resolveOhbabyHome?: typeof resolveOhbabyHome;
+  readonly matchRecordedProcess?: typeof matchRecordedProcess;
 }
 
 type AgentCoreFactoryOptions = CliGlobalOptions & {
@@ -532,8 +538,13 @@ async function loadDefaultDependencies(
     },
     readServeCoexistenceNotice(): Promise<string | undefined> {
       const resolveHome = runtimeModule.resolveOhbabyHome;
-      return resolveHome
-        ? readServeCoexistenceNotice({ packageVersion: VERSION }, resolveHome)
+      const matchProcess = runtimeModule.matchRecordedProcess;
+      return resolveHome && matchProcess
+        ? readServeCoexistenceNotice(
+            { packageVersion: VERSION },
+            resolveHome,
+            matchProcess,
+          )
         : Promise.resolve(undefined);
     },
     installSystemProxy: requireFunction(
@@ -670,7 +681,17 @@ async function loadDefaultDependencies(
         const inspect = (await requireServerFunction(
           "inspectServeTarget",
         )) as InspectServeTarget;
-        return startServeForeground(options, VERSION, inspect);
+        try {
+          return await startServeForeground(options, VERSION, inspect);
+        } catch (error) {
+          const configured = process.env.OHBABY_LOG_DIR?.trim();
+          const logRoot = configured
+            ? configured
+            : resolveHomeExport && join(resolveHomeExport(), "logs");
+          throw logRoot && error instanceof Error
+            ? explainStartupFailure(error, logRoot)
+            : error;
+        }
       }
       const sharedHost = process.env.OHBABY_SHARED_DAEMON === "1";
       delete process.env.OHBABY_SHARED_DAEMON;
@@ -684,7 +705,7 @@ async function loadDefaultDependencies(
       const startDaemonServer = (await requireServerFunction(
         "startDaemonServer",
       )) as DefaultStartDaemonServer;
-      const started = await startDaemonServer({
+      const starting = startDaemonServer({
         ...options,
         sharedHost,
         diagnosticsFactory: async (context: {
@@ -705,7 +726,15 @@ async function loadDefaultDependencies(
           return handle;
         },
       });
-      return sharedHost ? { ...started, foreground: "host" } : started;
+      if (!sharedHost) return starting;
+      try {
+        return { ...(await starting), foreground: "host" };
+      } catch (error) {
+        // Text on stderr cannot tell the launcher whether a retry makes sense.
+        const failure = readStartupFailure(error);
+        if (failure && process.connected) process.send?.(failure);
+        throw error;
+      }
     },
     async stopDaemonFromState(
       options,

@@ -483,6 +483,7 @@ export const es = {
   "desktop.exit": "El servicio de ohbaby finalizó.",
   "desktop.exitCode": "ohbaby se cerró con el código {code}.",
   "desktop.failed": "No funcionó. Inténtalo de nuevo.",
+  "desktop.fileName": "Archivo: {file}",
   "desktop.finish": "Reinicia ohbaby para finalizar la actualización.",
   "desktop.handshake":
     "El protocolo de enlace con el servicio de ohbaby no es válido.",
@@ -506,6 +507,7 @@ export const es = {
   "desktop.later": "Más tarde",
   "desktop.lock":
     "No se puede verificar el bloqueo del proceso del servicio de ohbaby en ejecución.",
+  "desktop.logLocation": "Ubicación de los registros: {path}",
   "desktop.metadata": "Los metadatos de ejecución de ohbaby no son válidos.",
   "desktop.missingVersion": "Falta la versión de la CLI de ohbaby incluida.",
   "desktop.move": "Mueve ohbaby a Aplicaciones antes de actualizar.",
@@ -521,6 +523,7 @@ export const es = {
   "desktop.prepareError":
     "No se pudo preparar la instalación. Comprueba el espacio libre y los permisos de escritura.",
   "desktop.process": "No se puede verificar el proceso del servicio de ohbaby.",
+  "desktop.processId": "ID del proceso: {pid}",
   "desktop.quit": "Salir",
   "desktop.ready": "Listo para actualizar",
   "desktop.release":
@@ -539,6 +542,20 @@ export const es = {
   "desktop.starting": "Iniciando…",
   "desktop.startup":
     "ohbaby no pudo iniciarse. Busca una actualización o intenta abrir la aplicación de nuevo.",
+  "desktop.startupConflict":
+    "No se pudo confirmar que el servicio anterior de ohbaby haya finalizado",
+  "desktop.startupConflictAgain":
+    "Sigue sin poder confirmarse el estado del servicio",
+  "desktop.startupConflictAgainHelp":
+    "Si no encuentras la aplicación o el terminal originales, guarda tu trabajo, reinicia el equipo e inténtalo de nuevo. Si ohbaby sigue sin iniciarse, anota el ID del proceso y la ubicación de los registros para diagnosticar el problema.",
+  "desktop.startupConflictHelp":
+    "Guarda tu trabajo, espera a que terminen las tareas y sal de la otra aplicación de ohbaby. Luego elige «Reintentar».\n\nSi ejecutaste ohbaby serve en un terminal, pulsa Ctrl+C allí. Esto desconectará la aplicación web y los TUI remotos.",
+  "desktop.startupRecord": "No se pudo leer el registro de inicio de ohbaby",
+  "desktop.startupRecordHelp":
+    "Vuelve a intentarlo en un momento. Si sigue fallando, anota el nombre del archivo y la ubicación de los registros para diagnosticar el problema. No elimines ni compartas este archivo.",
+  "desktop.startupTimeout": "ohbaby tardó demasiado en iniciarse",
+  "desktop.startupTimeoutHelp":
+    "No se pudo conectar con el servicio local después de 45 segundos. Es posible que el servicio aún se esté iniciando. Puedes reintentarlo o salir y abrir ohbaby más tarde.",
   "desktop.stop": "Detener servicio y actualizar",
   "desktop.timeout": "El servicio de ohbaby no finalizó a tiempo.",
   "desktop.tryAgain": "Inténtalo de nuevo.",
@@ -1165,6 +1182,8 @@ export const es = {
   "shared.sync":
     "Se perdió la sincronización con tus servicios. Recarga la página si no se soluciona.",
 
+  "shell.cleanupUnconfirmed":
+    "La última vez que se cerró, ohbaby no pudo confirmar que la limpieza hubiera terminado. Comprueba el estado de las tareas antes de volver a ejecutarlas.",
   "shell.closeTerminal": "¿Cerrar el terminal?",
   "shell.connecting": "Conectando…",
   "shell.disconnected": "Desconectado",

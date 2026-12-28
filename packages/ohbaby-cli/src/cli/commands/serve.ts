@@ -220,6 +220,11 @@ export function createServeCommand(
         host,
         ...(port === undefined ? {} : { port }),
       });
+      if (server.foreground !== "host" && server.cleanupUnconfirmed) {
+        runtime.stderr.write(
+          "ohbaby could not confirm that cleanup finished when it last exited. Check the status of your tasks before running them again.\n",
+        );
+      }
       if (server.foreground === "duplicate") {
         runtime.stdout.write(
           `ohbaby serve is already running at ${server.url}\n`,
@@ -230,6 +235,8 @@ export function createServeCommand(
         if (process.connected)
           process.send?.({
             ready: true,
+            pidToken: server.pidToken,
+            cleanupUnconfirmed: server.cleanupUnconfirmed,
             diagnosticsFilePath: server.diagnosticsFilePath,
           });
         return;

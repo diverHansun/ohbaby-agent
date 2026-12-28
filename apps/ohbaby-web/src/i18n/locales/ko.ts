@@ -464,6 +464,7 @@ export const ko = {
   "desktop.exit": "ohbaby 서비스가 종료되었습니다.",
   "desktop.exitCode": "ohbaby가 코드 {code}(으)로 종료되었습니다.",
   "desktop.failed": "작업을 완료하지 못했습니다. 다시 시도하세요.",
+  "desktop.fileName": "파일: {file}",
   "desktop.finish": "업데이트를 완료하려면 ohbaby를 다시 시작하세요.",
   "desktop.handshake": "ohbaby 서비스와의 핸드셰이크가 올바르지 않습니다.",
   "desktop.home": "OHBABY_HOME은 절대 경로여야 합니다.",
@@ -484,6 +485,7 @@ export const ko = {
   "desktop.later": "나중에",
   "desktop.lock":
     "실행 중인 ohbaby 서비스의 프로세스 잠금을 확인할 수 없습니다.",
+  "desktop.logLocation": "로그 위치: {path}",
   "desktop.metadata": "ohbaby 런타임 메타데이터가 올바르지 않습니다.",
   "desktop.missingVersion": "내장 ohbaby CLI 버전 정보가 없습니다.",
   "desktop.move": "업데이트하기 전에 ohbaby를 응용 프로그램 폴더로 이동하세요.",
@@ -499,6 +501,7 @@ export const ko = {
   "desktop.prepareError":
     "설치를 준비하지 못했습니다. 디스크 여유 공간과 쓰기 권한을 확인하세요.",
   "desktop.process": "ohbaby 서비스 프로세스를 확인할 수 없습니다.",
+  "desktop.processId": "프로세스 ID: {pid}",
   "desktop.quit": "종료",
   "desktop.ready": "업데이트 준비 완료",
   "desktop.release": "ohbaby 서비스 연결을 해제할 수 없습니다.",
@@ -514,6 +517,19 @@ export const ko = {
   "desktop.starting": "시작 중…",
   "desktop.startup":
     "ohbaby를 시작할 수 없습니다. 업데이트를 확인하거나 앱을 다시 열어 보세요.",
+  "desktop.startupConflict":
+    "이전 ohbaby 서비스가 종료되었는지 확인할 수 없습니다",
+  "desktop.startupConflictAgain": "서비스 상태를 아직 확인할 수 없습니다",
+  "desktop.startupConflictAgainHelp":
+    "기존 앱이나 터미널을 찾을 수 없다면 작업을 저장하고 컴퓨터를 다시 시작한 후 다시 시도하세요. 그래도 시작되지 않으면 문제 확인을 위해 프로세스 ID와 로그 위치를 기록해 두세요.",
+  "desktop.startupConflictHelp":
+    "변경 사항을 저장하고 작업이 끝날 때까지 기다린 뒤, 기존 ohbaby 앱을 종료하고 “다시 시도”를 선택하세요.\n\n터미널에서 ohbaby serve를 실행했다면 해당 터미널에서 Ctrl+C를 누르세요. 웹 및 원격 TUI 연결이 끊어집니다.",
+  "desktop.startupRecord": "ohbaby 시작 기록을 읽을 수 없습니다",
+  "desktop.startupRecordHelp":
+    "잠시 후 다시 시도하세요. 계속 실패하면 문제 확인을 위해 파일 이름과 로그 위치를 기록해 두세요. 이 파일을 직접 삭제하거나 공유하지 마세요.",
+  "desktop.startupTimeout": "ohbaby 시작 시간이 초과되었습니다",
+  "desktop.startupTimeoutHelp":
+    "45초 동안 기다렸지만 로컬 서비스에 연결할 수 없었습니다. 서비스가 아직 시작 중일 수 있습니다. 다시 시도하거나, 종료한 후 나중에 다시 여세요.",
   "desktop.stop": "서비스 중지 및 업데이트",
   "desktop.timeout": "ohbaby 서비스가 제한 시간 내에 종료되지 않았습니다.",
   "desktop.tryAgain": "다시 시도하세요.",
@@ -1114,6 +1130,8 @@ export const ko = {
   "shared.sync":
     "서비스와의 동기화가 끊어졌습니다. 문제가 해결되지 않으면 페이지를 새로고침하세요.",
 
+  "shell.cleanupUnconfirmed":
+    "지난번 종료 시 ohbaby가 정리 완료 여부를 확인하지 못했습니다. 작업을 다시 실행하기 전에 작업 상태를 확인하세요.",
   "shell.closeTerminal": "터미널을 닫으시겠습니까?",
   "shell.connecting": "연결 중…",
   "shell.disconnected": "연결 끊김",

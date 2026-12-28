@@ -11,6 +11,8 @@ export interface DaemonState {
   readonly shared?: boolean;
   readonly pid?: number;
   readonly pidToken?: string;
+  /** System creation marker of `pid`. Older or restricted records omit it. */
+  readonly startToken?: string;
   readonly startedAt?: number;
   readonly updatedAt: number;
   readonly error?: string;
@@ -32,7 +34,12 @@ export interface DaemonShutdownReport {
 export interface DaemonStateFile {
   removeStaleFiles?(): Promise<void>;
   writeShutdownReport?(report: DaemonShutdownReport): Promise<void>;
-  read?(): Promise<DaemonState | undefined>;
+  /** Throws instead of reporting a damaged or unreadable record as absent. */
+  readForStartup?(): Promise<DaemonState | undefined>;
+  readCleanup?(run: {
+    readonly pid: number;
+    readonly token: string;
+  }): Promise<CleanupResult | undefined>;
   write(state: DaemonState): Promise<void>;
 }
 
@@ -40,6 +47,8 @@ export interface DaemonPidRecord {
   readonly pid: number;
   readonly startedAt: number;
   readonly token: string;
+  /** System creation marker of `pid`. Unlike `token`, it survives PID reuse. */
+  readonly startToken?: string;
 }
 
 export interface DaemonPidLock {
