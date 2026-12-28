@@ -345,15 +345,22 @@ async function launchedDaemon(
   t,
   { before = "", ready = { pidToken: "owner" }, after = "" } = {},
 ) {
+  // Signal this fixture before the temporary cwd is removed. Never kill a
+  // numeric PID read from disk at teardown, when it might have been reused.
+  let pidFile;
+  t.after(() => pidFile && rm(pidFile, { force: true }));
   const context = await fixture(t);
   const { cliDir, server } = context;
-  const pidFile = join(cliDir, "child.pid");
+  pidFile = join(cliDir, "child.pid");
   await writeFile(
     join(cliDir, "dist", "bin.js"),
     `
     const fs = require("node:fs");
     const server = ${JSON.stringify(server)};
     fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+    setInterval(() => {
+      if (!fs.existsSync(${JSON.stringify(pidFile)})) process.exit(0);
+    }, 25).unref();
     const keep = setTimeout(() => process.exit(1), 10000);
     const publish = () => {
       fs.mkdirSync(server, { recursive: true });
@@ -370,13 +377,6 @@ async function launchedDaemon(
   `,
   );
   const childPid = async () => Number(await readFile(pidFile, "utf8"));
-  t.after(async () => {
-    try {
-      process.kill(await childPid(), "SIGKILL");
-    } catch {
-      // It was never launched or has already exited.
-    }
-  });
   return { ...context, childPid };
 }
 
@@ -1150,4 +1150,21 @@ test("an update check never exposes a raw system error", async (t) => {
     notice: "verify",
   });
   runtime.detach();
+});
+
+test("a lost service during an update check still gets an exit assessment", async (t) => {
+  const { start, childPid } = await launchedDaemon(t);
+  const network = fakeNetwork(t, {
+    async service(action) {
+      assert.equal(action, "status");
+      network.end(false);
+      process.kill(await childPid(), "SIGKILL");
+      throw new Error("connection lost");
+    },
+  });
+  const runtime = await start();
+  assert.deepEqual(await runtime.stopForUpdate(), {
+    status: "unclean",
+    exited: true,
+  });
 });

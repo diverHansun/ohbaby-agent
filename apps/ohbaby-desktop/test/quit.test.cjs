@@ -450,3 +450,20 @@ test("an installation cannot be interrupted, and its restart is not held back", 
     assert.deepEqual(service.calls, []);
   }
 });
+
+test("a closed connection during installation stays with the updater", async (t) => {
+  const service = scripted([]);
+  const { seen, updates } = await open(t, service, "win32");
+  updates.blocking = true;
+  seen.onExit(new Error("private"));
+  assert.equal(seen.quits, 0);
+  let checked = false;
+  service.stopForUpdate = () => {
+    checked = true;
+    return { status: "unclean", exited: true };
+  };
+  await seen.update.stop();
+  assert.equal(checked, true);
+  seen.update.afterStop();
+  assert.equal(seen.window.destroyed, true);
+});
