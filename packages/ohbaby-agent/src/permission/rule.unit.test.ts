@@ -90,3 +90,24 @@ it("keeps legacy allow rules local", () => {
   expect(matchesPermissionRule(call, rule)).toBe(true);
   expect(matchesPermissionRule({ ...call, fsId: "pi" }, rule)).toBe(false);
 });
+
+it("matches Windows write denies against the resolved target", () => {
+  const rule = {
+    tool: "external_directory_write",
+    decision: "deny",
+    scope: "session",
+    pattern: "D:\\private\\**",
+  } as const;
+  const call = {
+    toolName: rule.tool,
+    sessionId: "a",
+    messageId: "msg",
+    callId: "c",
+    params: { file_path: "../private/note" },
+    resolvedPath: "D:\\private\\note",
+  };
+  expect(matchesPermissionRule(call, rule)).toBe(true);
+  expect(
+    matchesPermissionRule({ ...call, resolvedPath: "D:\\other\\note" }, rule),
+  ).toBe(false);
+});

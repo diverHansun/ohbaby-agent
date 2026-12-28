@@ -1,4 +1,5 @@
 import { toUiPermissionRequest } from "../../adapters/app-events/permission-projection.js";
+import { InvalidPermissionChoiceError } from "../../permission/index.js";
 import type { ReviewHook } from "../../permission/evaluator.js";
 import * as outputGuard from "../../core/tool-scheduler/output-guard.js";
 import * as sessionStorage from "../../services/session-storage.js";
@@ -2101,7 +2102,22 @@ it("C2 rechecks new parent directories when they are redirected immediately afte
   expect(await readdir(join(root, "other"))).toEqual([]);
   expect(pendingRemoteWrites("host")).toEqual([]);
 });
-it("A3 invalidates an outstanding rememberable approval after a long pause", async () => {
+// PowerShell scripts and project tasks require a fresh decision on every call.
+function rejectOneTimeOnly(
+  manager: ReturnType<typeof createToolHost>["manager"],
+  info: ReturnType<typeof manager.listPending>[number],
+): void {
+  expect(info.metadata.rememberable).toBe(false);
+  expect(
+    toUiPermissionRequest({ info }).choices.map((choice) => choice.id),
+  ).not.toContain("allow_always");
+  expect(() => manager.respond("host", info.id, { type: "always" })).toThrow(
+    InvalidPermissionChoiceError,
+  );
+  manager.respond("host", info.id, { type: "reject" });
+}
+
+it("A3 invalidates an outstanding approval after a long pause", async () => {
   const acquire = selected[1].acquire?.bind(selected[1]);
   if (!acquire) throw new Error("Missing grant");
   let paused = false;
@@ -2127,11 +2143,14 @@ it("A3 invalidates an outstanding rememberable approval after a long pause", asy
   });
   await expect.poll(() => manager.listPending().length).toBe(1);
   const [pending] = manager.listPending();
-  expect(pending.metadata.rememberable).toBe(true);
+  const canRemember = process.platform !== "win32";
+  expect(pending.metadata.rememberable).toBe(canRemember);
   paused = true;
-  expect(manager.respond("host", pending.id, { type: "always" })).toBe(
-    "revoked",
-  );
+  expect(
+    manager.respond("host", pending.id, {
+      type: canRemember ? "always" : "once",
+    }),
+  ).toBe("revoked");
   expect((await waiting).status).not.toBe("success");
   expect(remembered).not.toHaveBeenCalled();
   expect(calls).not.toContain("exec");
@@ -2177,12 +2196,19 @@ it.each([true, false])(
     });
     await expect.poll(() => manager.listPending().length).toBe(1);
     const [pending] = manager.listPending();
-    expect(pending.metadata.rememberable).toBe(true);
     if (changed) {
       const replaced = join(root, replaceDirectory ? "out" : output);
       await rm(replaced, { recursive: replaceDirectory });
       await rename(redirect, replaced);
     }
+    if (process.platform === "win32") {
+      rejectOneTimeOnly(manager, pending);
+      expect((await waiting).status).toBe("rejected");
+      expect(remembered).not.toHaveBeenCalled();
+      expect(calls).not.toContain("exec");
+      return;
+    }
+    expect(pending.metadata.rememberable).toBe(true);
     manager.respond("host", pending.id, { type: "always" });
     if (changed) {
       await expect.poll(() => manager.listPending().length).toBe(1);
@@ -3269,6 +3295,13 @@ it.each(["host", "pi"])(
       };
       const first = run();
       const request = await pending();
+      if (process.platform === "win32") {
+        rejectOneTimeOnly(manager, request);
+        expect((await first).status).toBe("rejected");
+        expect(remember).not.toHaveBeenCalled();
+        expect(launch).not.toHaveBeenCalled();
+        return;
+      }
       expect(request.metadata.rememberable).toBe(true);
       await writeFile(file, "# changed while waiting");
       manager.respond("host", request.id, { type: "always" });
@@ -3344,6 +3377,13 @@ it.each(["host", "pi"])(
       };
       const first = run();
       const initial = await pending();
+      if (process.platform === "win32") {
+        rejectOneTimeOnly(manager, initial);
+        expect((await first).status).toBe("rejected");
+        expect(remember).not.toHaveBeenCalled();
+        expect(launch).not.toHaveBeenCalled();
+        return;
+      }
       expect(initial.metadata.rememberable).toBe(true);
       expect(initial.metadata.summary).toContain(manifest);
       expect(initial.metadata.summary).toContain(program);

@@ -335,7 +335,9 @@ export function matchesPermissionRule(
   }
 
   const path = pathParam(call.params);
-  const matchesPath = globToRegex(pattern);
+  const matchesPath = globToRegex(
+    rule.decision === "deny" ? normalizeSlashes(pattern) : pattern,
+  );
   if (path && matchesPath.test(canonicalPath(path))) return true;
   // Denies cover both the spelling supplied by the caller and the resolved target.
   return (

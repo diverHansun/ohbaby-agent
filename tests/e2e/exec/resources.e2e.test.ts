@@ -16,7 +16,10 @@ import {
 // including shared pages in each RSS, without charging the command's RSS to them.
 function sample(pid: number): { rssKiB: number; handles: number } {
   const shell = (program: string, ...args: string[]): string =>
-    execFileSync(program, args, { encoding: "utf8", timeout: 10_000 }).trim();
+    execFileSync(program, args, {
+      encoding: "utf8",
+      timeout: program === "powershell.exe" ? 30_000 : 10_000,
+    }).trim();
   if (process.platform === "linux") {
     const base = "/proc/" + String(pid);
     const status = readFileSync(base + "/status", "utf8");
