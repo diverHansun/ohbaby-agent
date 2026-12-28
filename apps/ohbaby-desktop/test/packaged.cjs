@@ -1,12 +1,70 @@
 "use strict";
 // Run this test with the installed app's backend executable.
 const assert = require("node:assert/strict");
-const { execFileSync } = require("node:child_process");
+const { spawnSync } = require("node:child_process");
 const { createRequire } = require("node:module");
-const { mkdtempSync, rmSync } = require("node:fs");
+const { once } = require("node:events");
+const { stripVTControlCharacters } = require("node:util");
+const { mkdtempSync, readFileSync, rmSync } = require("node:fs");
 const { tmpdir } = require("node:os");
-const { resolve, dirname, join } = require("node:path");
+const { resolve, dirname, join, sep } = require("node:path");
+const { setTimeout: delay } = require("node:timers/promises");
+const { pathToFileURL } = require("node:url");
 const { startRuntime } = require("../src/runtime.cjs");
+
+// Exercises the helper program and workers that node-pty starts by itself.
+async function checkTerminal(runtime, { WebSocket }, sdk) {
+  const { authToken } = JSON.parse(
+    readFileSync(
+      join(process.env.OHBABY_HOME, "server", "daemon-state.json"),
+      "utf8",
+    ),
+  );
+  const url = `${runtime.origin}/v1/terminals`;
+  const headers = {
+    authorization: `Bearer ${authToken}`,
+    "x-ohbaby-desktop-key": runtime.desktopKey,
+    "content-type": "application/json",
+  };
+  const created = await fetch(url, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ cols: 80, rows: 24 }),
+  });
+  assert.equal(created.status, 201, await created.clone().text());
+  const { id } = (await created.json()).terminal;
+  try {
+    const socket = new WebSocket(
+      `${url.replace("http", "ws")}/${id}/attach`,
+      [
+        sdk.TERMINAL_PROTOCOL,
+        sdk.TERMINAL_TOKEN_PREFIX +
+          Buffer.from(authToken).toString("base64url"),
+      ],
+      { headers: { "x-ohbaby-desktop-key": runtime.desktopKey } },
+    );
+    let output = "";
+    socket.on("message", (message) => {
+      output += JSON.parse(message.toString()).data ?? "";
+    });
+    await once(socket, "open", { signal: AbortSignal.timeout(30_000) });
+    socket.send(JSON.stringify({ type: "input", data: "echo packaged-pty\r" }));
+    const until = performance.now() + 30_000;
+    // The shell echoes our input too. Only a separate line proves it ran.
+    while (
+      !/(?:^|[\r\n])packaged-pty[\r\n]/.test(stripVTControlCharacters(output))
+    ) {
+      assert(
+        performance.now() < until,
+        "Shell did not print the expected line",
+      );
+      await delay(50);
+    }
+  } finally {
+    // An open terminal would block the stop below and hide the first failure.
+    await fetch(`${url}/${id}?force=1`, { method: "DELETE", headers });
+  }
+}
 
 async function test() {
   if (process.platform !== "linux")
@@ -24,7 +82,11 @@ async function test() {
   );
   if (process.platform === "linux")
     assert.equal(process.execPath, join(resources, "runtime", "node"));
-  const modules = join(resources, "runtime", "node_modules");
+  const modules = join(
+    resources,
+    process.platform === "linux" ? "runtime" : "runtime.asar",
+    "node_modules",
+  );
   const cliDir = join(modules, "ohbaby-cli");
   const fromAgent = createRequire(join(modules, "ohbaby-agent/package.json"));
   const fromServer = createRequire(join(modules, "ohbaby-server/package.json"));
@@ -35,10 +97,7 @@ async function test() {
     "koffi",
     "ohbaby-exec/package.json",
   ]) {
-    assert(
-      fromAgent.resolve(name).startsWith(modules + require("node:path").sep),
-      name,
-    );
+    assert(fromAgent.resolve(name).startsWith(modules + sep), name);
   }
   assert(fromServer.resolve("@lydell/node-pty").startsWith(modules));
   fromServer("@lydell/node-pty");
@@ -48,8 +107,6 @@ async function test() {
     .png()
     .toBuffer();
   assert(image.length);
-  const { rgPath } = fromAgent("@vscode/ripgrep");
-  execFileSync(rgPath, ["--version"]);
   const temp = mkdtempSync(join(tmpdir(), "ohbaby-packaged-"));
   Object.assign(process.env, {
     OHBABY_HOME: join(temp, "home"),
@@ -58,10 +115,20 @@ async function test() {
     OHBABY_LOG_DIR: join(temp, "logs"),
   });
   try {
+    const load = (path) => import(pathToFileURL(join(modules, path)).href);
+    const agent = await load("ohbaby-agent/dist/index.js");
+    // Electron redirects execFile out of archives. The app uses spawn, so do that.
+    const rg = spawnSync(agent.resolveBundledRipgrepPath(), ["--version"]);
+    assert.equal(rg.status, 0, String(rg.error ?? rg.stderr));
     const runtime = await startRuntime({ app: { isPackaged: true }, cliDir });
     try {
       await runtime.assertTrusted();
       assert.equal((await fetch(runtime.origin)).status, 403);
+      await checkTerminal(
+        runtime,
+        fromServer("ws"),
+        await load("ohbaby-sdk/dist/index.js"),
+      );
     } finally {
       assert.equal((await runtime.stopForUpdate()).status, "stopped");
     }

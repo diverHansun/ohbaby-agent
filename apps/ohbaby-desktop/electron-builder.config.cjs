@@ -30,7 +30,12 @@ function runtime(context) {
     context.electronPlatformName === "darwin"
       ? "ohbaby.app/Contents/Resources"
       : "resources";
-  return join(context.appOutDir, resources, "runtime/node_modules");
+  // Linux runs the backend with a standalone Node, which cannot read archives.
+  return join(
+    context.appOutDir,
+    resources,
+    context.electronPlatformName === "linux" ? "runtime" : "runtime.asar",
+  );
 }
 
 module.exports = {
@@ -77,10 +82,15 @@ module.exports = {
     maintainer: "ohbaby contributors <diverHansun@users.noreply.github.com>",
   },
   async afterPack(context) {
-    cpSync(join(__dirname, "dist/stage/node_modules"), runtime(context), {
-      recursive: true,
-    });
-    if (context.electronPlatformName === "linux") {
+    const stage = join(__dirname, "dist/stage");
+    const target = runtime(context);
+    if (context.electronPlatformName !== "linux") {
+      const { archiveRuntime } = require("./scripts/archive-runtime.cjs");
+      await archiveRuntime(stage, target);
+    } else {
+      cpSync(join(stage, "node_modules"), join(target, "node_modules"), {
+        recursive: true,
+      });
       // Electron's system GLib conflicts with sharp/libvips on Linux.
       // Use the official standalone Node distribution provided by setup-node.
       if (
@@ -93,11 +103,10 @@ module.exports = {
           "Build Linux packages using the official standalone Linux Node distribution",
         );
       }
-      const dir = dirname(runtime(context));
-      cpSync(process.execPath, join(dir, "node"));
+      cpSync(process.execPath, join(target, "node"));
       cpSync(
         join(dirname(process.execPath), "../LICENSE"),
-        join(dir, "NODE-LICENSE"),
+        join(target, "NODE-LICENSE"),
       );
     }
     await checkExec(context);
@@ -108,5 +117,8 @@ module.exports = {
 async function checkExec(context) {
   const { verify } =
     await import("../../packages/ohbaby-exec/scripts/release.mjs");
-  verify(join(runtime(context), "ohbaby-exec"), "full");
+  const dir =
+    runtime(context) +
+    (context.electronPlatformName === "linux" ? "" : ".unpacked");
+  verify(join(dir, "node_modules/ohbaby-exec"), "full");
 }

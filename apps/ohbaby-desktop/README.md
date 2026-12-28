@@ -84,6 +84,8 @@ pnpm desktop:e2e
 | Windows x64 | NSIS EXE | Electron 的 Node 模式，暂无发布者证书 |
 | Ubuntu x64、ARM64 | 每种架构一个 DEB | 内置独立 Node 24，避免 Electron 与 sharp 的 GLib 冲突 |
 
+macOS 和 Windows 在 `app.asar` 旁放置独立的 `runtime.asar`。原生库、rg、终端辅助程序和远端执行器放在 `runtime.asar.unpacked`，系统可以直接执行。Linux 使用普通目录。三端都在构建时去掉类型声明和源映射，首次启动无需全量解压。
+
 在对应架构的系统上使用官方 Node 24 和 pnpm 9.15.0。Linux 使用带有 LICENSE 的官方 Node 发行目录，打包机还需要 xz 和 binutils。先下载本次验证通过的 `ohbaby-exec-full`，或从 npm 取得指定旧版的原包。用绝对路径传入压缩包。
 
 ```sh

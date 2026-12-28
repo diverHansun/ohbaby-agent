@@ -110,12 +110,6 @@ jobs:
           MAC_PASSWORD: ${{ runner.os == 'macOS' && inputs.release && secrets.CSC_KEY_PASSWORD || '' }}
           OHBABY_MAC_CERT_SHA1: ${{ runner.os == 'macOS' && inputs.release && vars.OHBABY_MAC_CERT_SHA1 || '' }}
         run: |
-          # osx-sign probes the entire runtime tree concurrently (over 26k files).
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            if (( $(sysctl -n kern.maxfiles) < 131072 )); then sudo sysctl -w kern.maxfiles=131072; fi
-            if (( $(sysctl -n kern.maxfilesperproc) < 65536 )); then sudo sysctl -w kern.maxfilesperproc=65536; fi
-            ulimit -Sn 65536
-          fi
           if [[ "$SIGN_MAC" == true ]]; then
             : "${MAC_P12:?Missing CSC_LINK}" "${MAC_PASSWORD:?Missing CSC_KEY_PASSWORD}" "${OHBABY_MAC_CERT_SHA1:?Missing certificate fingerprint}"
             # app-builder-lib 26.15.3 passes the P12 password to set-key-partition-list.
