@@ -15,6 +15,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import product from "../package.json" with { type: "json" };
 import { checkFeed, checkMacSignature } from "./check-desktop-package.mjs";
+import { cliArchiveName, cliPlatforms } from "./pack-cli-release.mjs";
 
 const desktop = createRequire(
   new URL("../apps/ohbaby-desktop/package.json", import.meta.url),
@@ -27,6 +28,24 @@ const targets = {
   "latest-linux-arm64.yml": ["linux-arm64.deb"],
 };
 
+// Both installers must be able to prepare a release without activating it, and
+// must run that release on the same Node.js version.
+const installers = {
+  "install.sh": /^\s*NODE_VERSION=(\d+\.\d+\.\d+)$/m,
+  "install.ps1": /^\s*\$nodeVersion = '(\d+\.\d+\.\d+)'$/m,
+};
+
+function checkInstallers(dir) {
+  const [unix, windows] = Object.entries(installers).map(([name, pattern]) => {
+    const text = readFileSync(join(dir, name), "utf8");
+    assert.match(text, /^# ohbaby-prepare-v1$/m, name + " prepare marker");
+    const node = pattern.exec(text)?.[1];
+    assert(node, name + " Node.js version");
+    return node;
+  });
+  assert.equal(unix, windows, "Installers use different Node.js versions");
+}
+
 async function digest(file, algorithm, encoding) {
   const hash = createHash(algorithm);
   for await (const data of createReadStream(file)) hash.update(data);
@@ -34,7 +53,12 @@ async function digest(file, algorithm, encoding) {
 }
 
 export async function checkReleaseFiles(dir, version = product.version) {
-  const expected = new Set(Object.keys(targets));
+  checkInstallers(dir);
+  const expected = new Set([
+    ...Object.keys(targets),
+    ...Object.keys(installers),
+    ...cliPlatforms.map((platform) => cliArchiveName(version, platform)),
+  ]);
   for (const [name, suffixes] of Object.entries(targets)) {
     const info = yaml.load(readFileSync(join(dir, name), "utf8"));
     assert.equal(info.version, version, name + " version");

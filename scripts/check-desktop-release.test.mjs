@@ -7,6 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { checkFeed, checkRequirement } from "./check-desktop-package.mjs";
 import { checkReleaseFiles } from "./check-desktop-release.mjs";
+import { cliArchiveName, cliPlatforms } from "./pack-cli-release.mjs";
 
 const require = createRequire(import.meta.url);
 const config =
@@ -22,7 +23,12 @@ function tmp(t) {
   return dir;
 }
 
-function candidate(t) {
+const installers = {
+  "install.sh": "#!/bin/sh\n# ohbaby-prepare-v1\n    NODE_VERSION=24.22.3\n",
+  "install.ps1": "# ohbaby-prepare-v1\n    $nodeVersion = '24.22.3'\n",
+};
+
+function candidate(t, scripts = installers) {
   const dir = tmp(t);
   let sums = "";
   function put(name, data) {
@@ -55,6 +61,9 @@ function candidate(t) {
       }),
     );
   }
+  for (const [name, text] of Object.entries(scripts)) put(name, text);
+  for (const platform of cliPlatforms)
+    put(cliArchiveName(version, platform), platform);
   writeFileSync(join(dir, "SHA256SUMS"), sums);
   return dir;
 }
@@ -66,6 +75,8 @@ test("accepts the complete release and rejects missing manifests, installers and
     "latest-linux-arm64.yml",
     "ohbaby-0.1.26-mac-arm64.dmg",
     "ohbaby-0.1.26-win-x64.exe.blockmap",
+    "ohbaby-cli-0.1.26-linux-arm64.tar.gz",
+    "install.ps1",
     "SHA256SUMS",
   ]) {
     const incomplete = candidate(t);
@@ -90,6 +101,53 @@ test("rejects mismatched versions, target URLs and checksums", async (t) => {
   const badMap = candidate(t);
   writeFileSync(join(badMap, "ohbaby-0.1.26-mac-arm64.zip.blockmap"), "wrong");
   await assert.rejects(checkReleaseFiles(badMap, version), /sha256/);
+});
+
+test("requires exactly one listed and intact CLI archive for each platform", async (t) => {
+  const name = "ohbaby-cli-0.1.26-win32-x64.zip";
+  const edited = (edit) => {
+    const dir = candidate(t);
+    const path = join(dir, "SHA256SUMS");
+    const lines = readFileSync(path, "utf8").trimEnd().split("\n");
+    const index = lines.findIndex((line) => line.endsWith("  " + name));
+    writeFileSync(path, edit(lines, index).join("\n") + "\n");
+    return checkReleaseFiles(dir, version);
+  };
+  await assert.rejects(
+    edited((lines, index) => lines.toSpliced(index, 1)),
+    /Missing from SHA256SUMS: ohbaby-cli-0\.1\.26-win32-x64\.zip/,
+  );
+  await assert.rejects(
+    edited((lines, index) => [...lines, lines[index]]),
+    /Unexpected or duplicate/,
+  );
+  await assert.rejects(
+    edited((lines, index) =>
+      lines.with(index, lines[index].replace("win32-x64", "win32-arm64")),
+    ),
+    /Unexpected or duplicate/,
+  );
+  for (const [data, message] of [
+    ["", /Empty asset/],
+    ["wrong", /sha256/],
+  ]) {
+    const dir = candidate(t);
+    writeFileSync(join(dir, name), data);
+    await assert.rejects(checkReleaseFiles(dir, version), message);
+  }
+});
+
+test("requires both installers to prepare releases on the same Node.js", async (t) => {
+  for (const [name, from, to, message] of [
+    ["install.sh", "# ohbaby-prepare-v1\n", "", /install.sh prepare marker/],
+    ["install.ps1", "prepare-v1", "prepare-v2", /install.ps1 prepare marker/],
+    ["install.ps1", "24.22.3", "24.22.4", /different Node.js versions/],
+    ["install.sh", "NODE_VERSION", "OTHER", /install.sh Node.js version/],
+  ]) {
+    const text = installers[name].replace(from, to);
+    const dir = candidate(t, { ...installers, [name]: text });
+    await assert.rejects(checkReleaseFiles(dir, version), message);
+  }
 });
 
 test("production packages must use the official GitHub feed and DEB updater", (t) => {
