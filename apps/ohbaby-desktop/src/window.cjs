@@ -5,6 +5,7 @@ const language = require("./language.cjs");
 const { createBrowserHost } = require("./browser.cjs");
 const { allowedUrl } = require("./browser-policy.cjs");
 
+// The window stays hidden until the caller shows it.
 function createWindow(runtime, profile, updates, updateHandled) {
   const root = new URL(runtime.url);
   const win = new BrowserWindow({
@@ -142,7 +143,6 @@ function createWindow(runtime, profile, updates, updateHandled) {
   });
   wc.on("render-process-gone", () => host.dispose());
   win.on("closed", () => host.dispose());
-  win.once("ready-to-show", () => win.show());
   return win;
 }
 

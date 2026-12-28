@@ -100,6 +100,7 @@ async function run() {
     },
   });
   const win = createWindow(service, browserSession(new URL(service.url)), ui);
+  win.once("ready-to-show", () => win.show());
   const wc = win.webContents;
   try {
     await win.loadURL(service.url);

@@ -263,6 +263,28 @@ test("a busy desktop-only service stays usable until the user confirms", async (
   assert.deepEqual(exits, []);
 });
 
+test("a new service inherits the completed login PATH", async (t) => {
+  const { start, cliDir } = await fixture(t);
+  await writeFile(
+    join(cliDir, "dist", "bin.js"),
+    `if (process.env.PATH === process.env.EXPECTED_PATH) console.error("login path ready");
+    process.exitCode = 1;`,
+  );
+  process.env.EXPECTED_PATH =
+    cliDir + require("node:path").delimiter + process.env.PATH;
+  await assert.rejects(
+    start(undefined, {
+      pathReady: {
+        then(resolve) {
+          process.env.PATH = process.env.EXPECTED_PATH;
+          resolve();
+        },
+      },
+    }),
+    /login path ready/,
+  );
+});
+
 test("desktop leaves database and storage defaults to the Web CLI", async (t) => {
   const { start, cliDir } = await fixture(t);
   await writeFile(

@@ -515,6 +515,7 @@ export const de = {
   "desktop.installing": "Wird installiert…",
   "desktop.keepOpen":
     "Lassen Sie dieses Fenster für den automatischen Neustart geöffnet. Wenn Sie es schließen, läuft der Download weiter und Sie können später neu starten.",
+  "desktop.launching": "ohbaby wird gestartet…",
   "desktop.later": "Später",
   "desktop.lock":
     "Die Prozesssperre des laufenden ohbaby-Dienstes konnte nicht überprüft werden.",

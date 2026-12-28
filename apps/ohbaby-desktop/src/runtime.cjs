@@ -303,6 +303,7 @@ async function connect(
     cliDir,
     onExit,
     frontend = "desktop",
+    pathReady,
     exitWaitMs = EXIT_WAIT_MS,
   },
   signal,
@@ -340,6 +341,8 @@ async function connect(
     if (!found && !launching) {
       launching = true;
       try {
+        await pathReady;
+        signal.throwIfAborted();
         launched = await launch(cli, home, cwd, app.isPackaged, signal);
       } catch (error) {
         signal.throwIfAborted();

@@ -352,6 +352,7 @@ async function runPhase(frontend, exercise) {
             backgroundThrottling: false,
           },
         });
+    if (isDesktop) win.once("ready-to-show", () => win.show());
     await load(win, service.url);
     if (isDesktop) {
       assert.ok(
@@ -412,6 +413,7 @@ async function test() {
       runtime,
       browserSession(new URL(runtime.origin)),
     );
+    observer.once("ready-to-show", () => observer.show());
     try {
       await load(observer, runtime.url);
       await testWebChat(web, sessionId, observer, async () => {

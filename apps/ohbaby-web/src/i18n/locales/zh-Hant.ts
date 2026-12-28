@@ -466,6 +466,7 @@ export const zhHant = {
   "desktop.installing": "正在安裝…",
   "desktop.keepOpen":
     "保持此視窗開啟即可自動重新啟動。若關閉視窗，下載仍會繼續，您可稍後再重新啟動。",
+  "desktop.launching": "正在啟動 ohbaby…",
   "desktop.later": "稍後",
   "desktop.lock": "無法驗證執行中 ohbaby 服務的程序鎖。",
   "desktop.logLocation": "記錄檔位置：{path}",

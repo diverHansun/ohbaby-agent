@@ -510,6 +510,7 @@ export const es = {
   "desktop.installing": "Instalando…",
   "desktop.keepOpen":
     "Mantén esta ventana abierta para reiniciar automáticamente. Si la cierras, la descarga continuará y podrás reiniciar más tarde.",
+  "desktop.launching": "Iniciando ohbaby…",
   "desktop.later": "Más tarde",
   "desktop.lock":
     "No se puede verificar el bloqueo del proceso del servicio de ohbaby en ejecución.",

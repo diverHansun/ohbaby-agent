@@ -39,9 +39,10 @@ function retryPrompt({ startupReason: reason, pid, fileName }, repeated) {
   };
 }
 
-// Resolves to undefined when the user quits. Each retry is one new attempt,
-// and any other failure goes to the caller.
-async function startWithRetry(start, showMessageBox) {
+// Resolves to undefined when the user quits or can no longer answer. Each retry
+// is one new attempt, and any other failure goes to the caller. `showPrompt`
+// resolves to the index of the chosen button.
+async function startWithRetry(start, showPrompt) {
   let previous;
   for (;;) {
     try {
@@ -49,10 +50,8 @@ async function startWithRetry(start, showMessageBox) {
     } catch (error) {
       const reason = error?.startupReason;
       if (!Object.hasOwn(COPY, reason)) throw error;
-      const { response } = await showMessageBox(
-        retryPrompt(error, reason === previous),
-      );
-      if (response !== 0) return undefined;
+      const choice = await showPrompt(retryPrompt(error, reason === previous));
+      if (choice !== 0) return undefined;
       previous = reason;
     }
   }

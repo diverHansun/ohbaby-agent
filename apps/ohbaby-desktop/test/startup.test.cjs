@@ -17,7 +17,15 @@ const conflict = (startupReason, fields) =>
     ...fields,
   });
 
-const service = () => ({ url: "http://127.0.0.1:1/", stop: async () => true });
+const service = () => ({
+  url: "http://127.0.0.1:1/",
+  closed: new AbortController().signal,
+  detached: 0,
+  detach() {
+    this.detached++;
+  },
+  stop: () => assert.fail("a launch never stops the service"),
+});
 
 test("once its service has exited, the App only reads the records", async (t) => {
   const asked = [];
@@ -35,7 +43,7 @@ test("once its service has exited, the App only reads the records", async (t) =>
   const { stop, afterStop, inspect } = app.seen.update;
   assert.equal((await stop("seen")).exited, true);
   afterStop();
-  assert.equal(app.seen.destroyed, true);
+  assert.equal(app.seen.window.destroyed, true);
   assert.deepEqual(await stop(), { status: "absent" });
   assert.deepEqual(asked, ["seen"]);
   assert.deepEqual(await inspect(12_000), { kind: "clear", waitMs: 12_000 });
@@ -103,7 +111,7 @@ test("record and timeout failures keep their own text, then other errors use the
   assert.match(record.detail, /File: daemon-state\.json/);
   assert.match(record.detail, /Log location: /);
   // Only the same failure twice in a row counts as persisting.
-  assert.deepEqual(slowAgain, slow);
+  assert.deepEqual({ ...slowAgain, signal: slow.signal }, slow);
   assert.match(stillSlow.detail, /Log location: /);
 
   app.lastUpdate.resolve(undefined);
@@ -136,11 +144,195 @@ test("an empty rejection passes through and a blank log directory falls back to 
       () => Promise.reject(conflict("record")),
       async (options) => {
         shown = options;
-        return { response: 1 };
+        return 1;
       },
     );
     assert.ok(shown.detail.endsWith("Log location: " + expected));
   }
+});
+
+const cancels = [
+  ({ seen }) => seen.splash.close(),
+  ({ app }) => app.quit(),
+  ({ powerMonitor }) => powerMonitor.emit("shutdown"),
+];
+
+test("nothing comes back after a launch is cancelled, and the service is left alone", async (t) => {
+  for (const platform of ["win32", "darwin", "linux"])
+    for (const cancel of cancels) {
+      const check = ({ seen, app }) => {
+        app.emit("second-instance");
+        assert.equal(seen.splash.destroyed, true);
+        assert.deepEqual([seen.quits, seen.prompts.length], [1, 0]);
+      };
+      if (platform !== "win32") {
+        const shell = Promise.withResolvers();
+        let given;
+        const early = launch(t, [service()], {
+          platform,
+          loginPath: (_path, { signal }) => ((given = signal), shell.promise),
+        });
+        await turn();
+        cancel(early);
+        assert.equal(given.aborted, true);
+        shell.resolve("/bin");
+        await turn();
+        check(early);
+        assert.deepEqual([early.seen.starts, early.seen.queries], [0, 0]);
+      }
+      // A connection that arrives in spite of the signal is released.
+      const connection = Promise.withResolvers();
+      const late = service();
+      let signal;
+      const attempt = (given) => ((signal = given), connection.promise);
+      const connecting = launch(t, [attempt], { platform });
+      await turn();
+      cancel(connecting);
+      assert.equal(signal.aborted, true);
+      connection.resolve(late);
+      await turn();
+      check(connecting);
+      assert.deepEqual([late.detached, connecting.seen.windows], [1, 0]);
+
+      const joined = service();
+      const loading = launch(t, [joined], { platform, hold: true });
+      await loading.next("page");
+      cancel(loading);
+      const { window } = loading.seen;
+      window.ready();
+      loading.lastUpdate.resolve("retry");
+      loading.seen.onExit(new Error("late"));
+      await turn();
+      check(loading);
+      assert.deepEqual([joined.detached, window.visible], [1, false]);
+      assert.equal(window.destroyed, true);
+    }
+});
+
+test("cancelling closes the open prompt and ignores its answer", async (t) => {
+  for (const error of [conflict("timeout"), new Error("CLI")]) {
+    const main = launch(t, [error, service()], { platform: "darwin" });
+    main.lastUpdate.resolve();
+    const { signal } = await main.next("prompt");
+    const { seen } = main;
+    // On macOS only an attached prompt can be closed.
+    assert.equal(seen.owners[0], seen.splash);
+    assert.equal(seen.splash.visible, true);
+    main.app.quit();
+    assert.equal(signal.aborted, true);
+    main.answer(0);
+    await turn();
+    assert.deepEqual([seen.starts, seen.quits, seen.recover], [1, 1, 0]);
+  }
+});
+
+test("a launch cancelled while the last update is still read shows nothing more", async (t) => {
+  for (const last of ["retry", undefined]) {
+    const { app, seen, lastUpdate } = launch(t, [new Error("CLI")]);
+    await turn();
+    app.quit();
+    lastUpdate.resolve(last);
+    await turn();
+    assert.deepEqual([seen.prompts, seen.panel], [[], undefined]);
+  }
+});
+
+test("the main window takes over from the startup window, even if that one failed to load", async (t) => {
+  for (const splashFails of [false, true]) {
+    const main = launch(t, [service()], { hold: true, splashFails });
+    main.lastUpdate.resolve("cli");
+    await main.next("page");
+    const { splash, window, owners } = main.seen;
+    main.app.emit("second-instance");
+    assert.deepEqual([splash.visible, window.visible], [!splashFails, false]);
+    if (splashFails) assert.equal(splash.destroyed, true);
+    // An error page is ready to show without having navigated.
+    window.emit("ready-to-show");
+    await turn();
+    assert.deepEqual([window.visible, owners.length], [false, 0]);
+    let covered;
+    splash.once("closed", () => (covered = window.visible));
+    window.ready();
+    await main.next("prompt");
+    if (!splashFails) assert.equal(covered, true);
+    assert.equal(owners[0], window);
+    assert.equal(main.seen.quits, 0);
+  }
+});
+
+test("a page that cannot be shown leads to one error, then to the update window", async (t) => {
+  for (const [fail, message] of [
+    [({ window }) => window.fail(new Error("private address")), /Web UI/],
+    [({ window }) => window.webContents.emit("render-process-gone"), /Web UI/],
+    [
+      ({ window, closed }) => {
+        window.ready();
+        closed.abort();
+      },
+      /service exited/,
+    ],
+    [({ closed }) => closed.abort(), /service exited/],
+  ]) {
+    const closed = new AbortController();
+    const joined = { ...service(), closed: closed.signal };
+    const main = launch(t, [joined], { hold: true });
+    main.lastUpdate.resolve();
+    await main.next("page");
+    const { seen } = main;
+    fail({ window: seen.window, closed });
+    seen.onExit(new Error("private"));
+    assert.match((await main.next("prompt")).message, message);
+    assert.deepEqual([joined.detached, seen.window.destroyed], [1, true]);
+    main.answer(0);
+    await turn();
+    assert.deepEqual(
+      [seen.prompts.length, seen.recover, seen.quits],
+      [1, 1, 0],
+    );
+    // The App is never without a window.
+    assert.equal(seen.splash.destroyed, undefined);
+    seen.panel.emit("ready-to-show");
+    assert.equal(seen.splash.destroyed, true);
+  }
+});
+
+test("news about the last update waits for a hidden window and gives way to quitting", async (t) => {
+  const running = { ...service(), stop: () => new Promise(() => {}) };
+  const main = launch(t, [running], { platform: "darwin" });
+  await main.next("window");
+  const { seen, app } = main;
+  seen.window.close();
+  main.lastUpdate.resolve("retry");
+  await turn();
+  assert.deepEqual([seen.window.visible, seen.prompts.length], [false, 0]);
+  app.emit("activate");
+  const { signal } = await main.next("prompt");
+  app.quit();
+  assert.equal(signal.aborted, true);
+  await turn();
+  assert.equal(seen.panel, undefined);
+});
+
+test("the startup window is a static page without access to anything", async (t) => {
+  const main = launch(t, [service()], { hold: true });
+  await main.next("page");
+  const { options, url, openHandler, webContents } = main.seen.splash;
+  const { preload, partition, javascript, sandbox } = options.webPreferences;
+  assert.deepEqual(
+    [preload, partition, javascript, sandbox, options.show],
+    [undefined, "ohbaby-startup", false, true, false],
+  );
+  assert.deepEqual(openHandler(), { action: "deny" });
+  let prevented = false;
+  webContents.emit("will-navigate", {
+    preventDefault: () => (prevented = true),
+  });
+  assert.equal(prevented, true);
+  assert.match(url, /^data:text\/html;charset=utf-8,/);
+  const html = decodeURIComponent(url.slice(url.indexOf(",") + 1));
+  assert.match(html, /default-src 'none'/);
+  assert.match(html, /<p role="status">Starting ohbaby…<\/p>/);
+  assert.doesNotMatch(html, /<script|<link|<a |https?:|url\(/);
 });
 
 test("the guidance names the retry button as it is labelled in every language", (t) => {
@@ -162,6 +354,8 @@ test("the guidance names the retry button as it is labelled in every language", 
       language.t("startupConflictHelp").includes(language.t("retry")),
       locale,
     );
+    // The startup window's page takes this text as it is.
+    assert.match(language.t("launching"), /^[^<>&{}]*ohbaby[^<>&{}]*…$/);
   }
 });
 
@@ -216,7 +410,7 @@ test("the cleanup notice goes once to a trusted page in a visible window", async
   const reloaded = open();
   const stale = reloaded.take();
   reloaded.event.senderFrame = null;
-  reloaded.win.emit("ready-to-show");
+  reloaded.win.show();
   assert.equal(await stale, false);
   const other = { senderFrame: { url: "http://127.0.0.1:1/" } };
   assert.equal(await reloaded.take(other), false);
@@ -229,7 +423,7 @@ test("the cleanup notice goes once to a trusted page in a visible window", async
   const update = Promise.withResolvers();
   const visible = open(update.promise);
   const answers = Promise.all([visible.take(), visible.take()]);
-  visible.win.emit("ready-to-show");
+  visible.win.show();
   await turn();
   assert.equal(runtime.cleanupUnconfirmed, true);
   update.resolve();

@@ -463,6 +463,7 @@ export const zhHans = {
   "desktop.installing": "正在安装…",
   "desktop.keepOpen":
     "保持此窗口打开即可自动重启。如果关闭窗口，下载会继续进行，您可以稍后手动重启。",
+  "desktop.launching": "正在启动 ohbaby…",
   "desktop.later": "稍后",
   "desktop.lock": "无法验证正在运行的 ohbaby 服务的进程锁。",
   "desktop.logLocation": "日志位置：{path}",

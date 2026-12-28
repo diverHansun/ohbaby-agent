@@ -481,6 +481,7 @@ export const en = {
   "desktop.installing": "Installing…",
   "desktop.keepOpen":
     "Keep this window open to restart automatically. If you close it, the download continues and you can restart later.",
+  "desktop.launching": "Starting ohbaby…",
   "desktop.later": "Later",
   "desktop.lock": "Cannot verify the live ohbaby service's process lock.",
   "desktop.logLocation": "Log location: {path}",
