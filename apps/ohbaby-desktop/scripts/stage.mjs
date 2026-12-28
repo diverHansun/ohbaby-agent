@@ -97,7 +97,7 @@ for (const entry of readdirSync(modules, {
   if (entry.isSymbolicLink())
     assert.equal(basename(entry.parentPath), ".bin", path);
   // Nothing reads type declarations or source maps at run time.
-  if (entry.isFile() && /\.(?:d\.ts|map)$/.test(entry.name))
+  if (entry.isFile() && /\.(?:d\.[cm]?ts|map)$/.test(entry.name))
     rmSync(path, { force: true });
 }
 verify(join(modules, "ohbaby-exec"), "full");
