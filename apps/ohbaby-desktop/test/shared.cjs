@@ -18,6 +18,7 @@ const {
   checkResumedChat,
 } = require("./chat.cjs");
 const { testDesktopPanels, testWebPanels } = require("./panels.cjs");
+const { leave } = require("./leave.cjs");
 
 const temp = mkdtempSync(join(tmpdir(), "ohbaby-shared-e2e-"));
 const home = join(temp, "home");
@@ -239,6 +240,30 @@ async function checkPrivatePages(desktop, origin) {
   }
 }
 
+const detached = { status: "detached" };
+
+function openTerminal(win) {
+  return call(
+    win,
+    async (r, directory) =>
+      (await r.terminals.create({ directory, cols: 80, rows: 24 })).id,
+    workspace,
+  );
+}
+
+// Asks, then ends the service together with the terminal the user was shown.
+async function checkConfirmedQuit(desktop, service) {
+  await openTerminal(desktop);
+  const { status, confirmation, impact } = await service.stop();
+  assert.deepEqual([status, impact.terminals], ["confirm", 1]);
+  assert.deepEqual(await service.stop(confirmation), { status: "stopping" });
+  assert.deepEqual(await service.waitForExit(), {
+    exited: true,
+    cleanup: "confirmed",
+  });
+  console.log("PASS: a confirmed quit ends the terminal and the service.");
+}
+
 async function checkDesktopOwnership(desktop, service) {
   // Use the actual CLI entry point, without the launcher's preflight.
   const cli = join(__dirname, "../../../packages/ohbaby-cli/dist/bin.js");
@@ -264,42 +289,38 @@ async function checkDesktopOwnership(desktop, service) {
     assert.match(duplicate.stdout, /ohbaby serve is already running at/);
     assert.equal((await service.stopForUpdate()).status, "confirm");
   } finally {
-    assert.ok(await web.stop());
+    // Quitting beside ohbaby serve asks nothing. Here the App stays instead.
+    assert.deepEqual(await web.stop(), detached);
   }
   await checkPrivatePages(desktop, service.origin);
-  const id = await call(
-    desktop,
-    async (r, directory) => {
-      const terminal = await r.terminals.create({
-        directory,
-        cols: 80,
-        rows: 24,
-      });
-      return terminal.id;
-    },
-    workspace,
-  );
+  const ids = [await openTerminal(desktop)];
   try {
     assert.equal(
       (await service.stopForUpdate()).status,
       "busy",
       "an open terminal must block shutdown",
     );
-    assert.equal(
-      await service.stop(),
-      false,
-      "last App must keep its terminal accessible",
-    );
+    const first = await service.stop();
+    assert.deepEqual([first.status, first.impact.terminals], ["confirm", 1]);
+    // Not answering it leaves the terminal usable.
     await service.assertTrusted();
     assert.ok(
       await call(
         desktop,
         async (r, id) => (await r.terminals.list()).some((t) => t.id === id),
-        id,
+        ids[0],
       ),
     );
+    // Another terminal is more than the user agreed to.
+    ids.push(await openTerminal(desktop));
+    const second = await service.stop(first.confirmation);
+    assert.deepEqual(
+      [second.status, second.changed, second.impact.terminals],
+      ["confirm", true, 2],
+    );
   } finally {
-    await call(desktop, (r, id) => r.terminals.close(id, true), id);
+    for (const id of ids)
+      await call(desktop, (r, id) => r.terminals.close(id, true), id);
   }
   console.log(
     "PASS: Web and desktop share one service. Desktop still usable after busy shutdown.",
@@ -346,13 +367,13 @@ async function runPhase(frontend, exercise) {
       );
       const desktop = await startRuntime({ app, workspace });
       assert.equal(desktop.origin, service.origin);
-      assert.ok(await desktop.stop());
+      assert.deepEqual(await desktop.stop(), detached);
       await service.assertTrusted();
     }
     return await exercise(win, service);
   } finally {
     if (win && !win.isDestroyed()) win.destroy();
-    assert.ok(await service.stop(), `${frontend} daemon did not exit`);
+    await leave(service);
   }
 }
 
@@ -408,7 +429,7 @@ async function test() {
     } finally {
       secondTurn.resolve();
       observer.destroy();
-      await runtime.stop();
+      assert.deepEqual(await runtime.stop(), detached);
     }
     assert.equal(prompts, 2);
     const state = await inspect(web, sessionId);
@@ -419,7 +440,7 @@ async function test() {
     return state;
   });
 
-  await runPhase("desktop", async (desktop) => {
+  await runPhase("desktop", async (desktop, service) => {
     await checkResumedChat(desktop, sessionId);
     assert.deepEqual(await inspect(desktop, sessionId), {
       ...webState,
@@ -429,6 +450,7 @@ async function test() {
     assert.deepEqual(await inspect(desktop, sessionId), webState);
     await checkSideChat(desktop, sessionId);
     await checkArchivedPanel(desktop, panels.sessionId);
+    await checkConfirmedQuit(desktop, service);
   });
   console.log(
     "PASS: simultaneous clients and draft protection, search, HTML/JSONL export, settings, side chat, archive and restore.",

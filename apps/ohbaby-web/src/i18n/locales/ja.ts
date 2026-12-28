@@ -445,8 +445,6 @@ export const ja = {
   "desktop.available": "アップデートがあります",
   "desktop.background":
     "バックグラウンドでダウンロード中です。完了したらボタンを押して再起動してください。",
-  "desktop.busy":
-    "サービスはまだビジー状態です。終了する前にタスクの完了を待ち、開いているターミナルをすべて閉じてください。",
   "desktop.changed": "ohbaby サービスの識別情報が変わりました。",
   "desktop.check": "アップデートを確認",
   "desktop.checkConnection":
@@ -517,11 +515,37 @@ export const ja = {
     "インストールの準備ができませんでした。空き容量と書き込み権限を確認してください。",
   "desktop.processId": "プロセス ID：{pid}",
   "desktop.quit": "終了",
+  "desktop.quitChanged": "作業の状態が変わりました。もう一度確認してください。",
+  "desktop.quitCheckFailed":
+    "タスクを確認できません。バックグラウンドで実行が続く可能性があります。",
+  "desktop.quitClose": "アプリを閉じる",
+  "desktop.quitEffects": "終了すると、{effects}が行われます。",
+  "desktop.quitJobsOne": "バックグラウンドタスク {count} 件の中断",
+  "desktop.quitJobsOther": "バックグラウンドタスク {count} 件の中断",
+  "desktop.quitOnlyApp": "アプリのみ閉じる",
+  "desktop.quitQueuedOne":
+    "待機中のメッセージ {count} 件は保持されますが、自動では送信されません。",
+  "desktop.quitQueuedOther":
+    "待機中のメッセージ {count} 件は保持されますが、自動では送信されません。",
+  "desktop.quitRecheck": "再確認",
+  "desktop.quitRequestsOne": "承認または回答待ち {count} 件の取り消し",
+  "desktop.quitRequestsOther": "承認または回答待ち {count} 件の取り消し",
+  "desktop.quitRunning":
+    "サービスがまだバックグラウンドで実行中の可能性があります。",
+  "desktop.quitRunsOne": "実行中のタスク {count} 件の中断",
+  "desktop.quitRunsOther": "実行中のタスク {count} 件の中断",
+  "desktop.quitStop": "停止して終了",
+  "desktop.quitTerminalsOne": "ターミナル {count} 個の終了",
+  "desktop.quitTerminalsOther": "ターミナル {count} 個の終了",
+  "desktop.quitTitle": "ohbaby agent を終了しますか？",
+  "desktop.quitUncleaned":
+    "クリーンアップの完了を確認できませんでした。残っているタスクを確認してください。",
+  "desktop.quitUnknown":
+    "サービスが停止中か確認できません。バックグラウンドで実行が続く可能性があります。",
   "desktop.ready": "アップデートの準備完了",
   "desktop.recheck": "再確認してアプリをアップデート",
   "desktop.recordsChanged":
     "アップデートの準備中にサービスの記録が変わりました。もう一度お試しください。",
-  "desktop.release": "ohbaby サービス接続を解放できません。",
   "desktop.reopen": "ohbaby を再度開く",
   "desktop.restart": "再起動してアップデート",
   "desktop.restartAfter": "完了後、ohbaby は再起動します。",
@@ -557,6 +581,10 @@ export const ja = {
   "desktop.version": "バージョン {version}",
   "desktop.wait":
     "実行中のタスクが完了するのを待ち、開いているターミナルを閉じてからもう一度お試しください。",
+  "desktop.waitAlone":
+    "ターミナルが見つからない場合は、作業を保存して ohbaby を終了し、「停止して終了」を選択してください。再度開いてからアップデートできます。",
+  "desktop.waitShared":
+    "ターミナルが見つからない場合は、ohbaby serve stop でサービス全体を停止できます。すべてのクライアントに影響するため、先に作業を保存してください。",
   "desktop.waiting": "更新を一時停止中",
   "desktop.web": "ローカルの ohbaby Web UI とサービスを確認できません。",
   "desktop.window": "ohbaby agent アップデート",

@@ -150,6 +150,7 @@ test("unverified stop or a still-running daemon blocks installation", async (t) 
     undefined,
     { status: "unclean", exited: false, notice: "timeout" },
     { status: "busy" },
+    { status: "busy", hint: "waitShared" },
   ]) {
     const { updates, calls } = fixture(t, {
       stop: async () => {
@@ -161,9 +162,12 @@ test("unverified stop or a still-running daemon blocks installation", async (t) 
     await updates.install();
     assert.deepEqual(calls, ["check", "download"]);
     // The download and the window stay, and only the user can try again.
-    const { status, notice, confirmUpdate, detached } = updates.getState();
+    const { status, notice, hint, confirmUpdate, detached } =
+      updates.getState();
     assert.equal(status, "ready");
     assert.equal(notice, result ? (result.notice ?? "wait") : "verify");
+    const again = result?.status === "unclean" ? "tryAgain" : undefined;
+    assert.equal(hint, result?.hint ?? again);
     assert.ok(!confirmUpdate && !detached);
   }
 });

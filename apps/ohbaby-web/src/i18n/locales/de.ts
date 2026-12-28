@@ -459,8 +459,6 @@ export const de = {
   "desktop.available": "Update verfügbar",
   "desktop.background":
     "Der Download läuft im Hintergrund. Starten Sie ohbaby nach dem Download über die Schaltfläche neu.",
-  "desktop.busy":
-    "Der Dienst ist noch ausgelastet. Warten Sie, bis alle Aufgaben abgeschlossen sind, und schließen Sie alle geöffneten Terminals, bevor Sie beenden.",
   "desktop.changed": "Die Identität des ohbaby-Dienstes hat sich geändert.",
   "desktop.check": "Nach Updates suchen",
   "desktop.checkConnection":
@@ -538,12 +536,37 @@ export const de = {
     "Die Installation konnte nicht vorbereitet werden. Prüfen Sie Speicherplatz und Schreibrechte.",
   "desktop.processId": "Prozess-ID: {pid}",
   "desktop.quit": "Beenden",
+  "desktop.quitChanged":
+    "Die laufende Arbeit hat sich geändert. Bitte bestätigen Sie erneut.",
+  "desktop.quitCheckFailed":
+    "Laufende Aufgaben konnten nicht geprüft werden. Sie werden möglicherweise im Hintergrund fortgesetzt.",
+  "desktop.quitClose": "App schließen",
+  "desktop.quitEffects": "Beim Beenden wird ohbaby {effects}.",
+  "desktop.quitJobsOne": "{count} Hintergrundaufgabe abbrechen",
+  "desktop.quitJobsOther": "{count} Hintergrundaufgaben abbrechen",
+  "desktop.quitOnlyApp": "Nur App schließen",
+  "desktop.quitQueuedOne":
+    "{count} wartende Nachricht bleibt erhalten, wird aber nicht automatisch gesendet.",
+  "desktop.quitQueuedOther":
+    "{count} wartende Nachrichten bleiben erhalten, werden aber nicht automatisch gesendet.",
+  "desktop.quitRecheck": "Erneut prüfen",
+  "desktop.quitRequestsOne": "{count} offene Anfrage verwerfen",
+  "desktop.quitRequestsOther": "{count} offene Anfragen verwerfen",
+  "desktop.quitRunning": "Der Dienst läuft möglicherweise noch im Hintergrund.",
+  "desktop.quitRunsOne": "{count} laufende Aufgabe abbrechen",
+  "desktop.quitRunsOther": "{count} laufende Aufgaben abbrechen",
+  "desktop.quitStop": "Stoppen und beenden",
+  "desktop.quitTerminalsOne": "{count} Terminal schließen",
+  "desktop.quitTerminalsOther": "{count} Terminals schließen",
+  "desktop.quitTitle": "ohbaby agent beenden?",
+  "desktop.quitUncleaned":
+    "Es konnte nicht bestätigt werden, dass die Bereinigung abgeschlossen wurde. Prüfen Sie, ob noch Aufgaben laufen.",
+  "desktop.quitUnknown":
+    "Es konnte nicht bestätigt werden, ob der Dienst gestoppt wird. Er läuft möglicherweise im Hintergrund weiter.",
   "desktop.ready": "Bereit für das Update",
   "desktop.recheck": "Erneut prüfen und App aktualisieren",
   "desktop.recordsChanged":
     "Die Dienstdaten haben sich während der Vorbereitung des Updates geändert. Versuchen Sie es erneut.",
-  "desktop.release":
-    "Die Verbindung zum ohbaby-Dienst kann nicht freigegeben werden.",
   "desktop.reopen": "ohbaby erneut öffnen",
   "desktop.restart": "Zum Aktualisieren neu starten",
   "desktop.restartAfter": "ohbaby wird nach Abschluss neu gestartet.",
@@ -584,6 +607,10 @@ export const de = {
   "desktop.version": "Version {version}",
   "desktop.wait":
     "Warten Sie, bis aktive Aufgaben abgeschlossen sind, schließen Sie geöffnete Terminals und versuchen Sie es erneut.",
+  "desktop.waitAlone":
+    "Wenn Sie ein Terminal nicht finden, speichern Sie Ihre Arbeit, beenden Sie ohbaby und wählen Sie „Stoppen und beenden“. Öffnen Sie ohbaby danach erneut, um es zu aktualisieren.",
+  "desktop.waitShared":
+    "Wenn Sie ein Terminal nicht finden, können Sie mit ohbaby serve stop den gesamten Dienst stoppen. Das betrifft alle Clients. Speichern Sie daher zuerst Ihre Arbeit.",
   "desktop.waiting": "Update pausiert",
   "desktop.web":
     "Die lokale Weboberfläche und der Dienst von ohbaby konnten nicht überprüft werden.",

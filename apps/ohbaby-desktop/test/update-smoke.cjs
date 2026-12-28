@@ -12,6 +12,7 @@ const { desktopUpdates } = require("../src/update-window.cjs");
 const { createWindow } = require("../src/window.cjs");
 const { startRuntime } = require("../src/runtime.cjs");
 const { browserSession } = require("../src/browser.cjs");
+const { leave } = require("./leave.cjs");
 
 const temp = mkdtempSync(join(tmpdir(), "ohbaby-update-"));
 app.setPath("userData", temp);
@@ -258,7 +259,7 @@ async function run() {
   } finally {
     if (!win.isDestroyed()) win.destroy();
     ui.panel?.destroy();
-    await service.stop();
+    await leave(service);
   }
 }
 run().then(

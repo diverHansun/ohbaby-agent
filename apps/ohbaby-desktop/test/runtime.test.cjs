@@ -1,6 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const { spawn } = require("node:child_process");
 const { mkdir, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
 const { stripTypeScriptTypes } = require("node:module");
 const { tmpdir } = require("node:os");
@@ -161,12 +162,16 @@ async function childDaemon(
           return;
         }
         if(req.url.endsWith("/release")&&body.key===key){
-          if(!${JSON.stringify(foreground)} && busy) {
-            busy=false;
-            res.writeHead(409).end('{"ok":false,"busy":true,"reasons":["Open terminal"]}');
+          if(${JSON.stringify(foreground)}) {
+            res.end('{"ok":true,"detached":true}',()=>control.end());
             return;
           }
-          res.end('{"ok":true}',()=>control.end());
+          if(body.confirmation!=="shown") {
+            res.writeHead(409).end('{"ok":false,"busy":true,"reasons":["Open terminal"],"confirmation":"shown","impact":{"runs":0,"backgroundJobs":0,"terminals":1,"interactions":0,"queued":0}}');
+            return;
+          }
+          fs.writeFileSync(server+"/daemon-shutdown.json", JSON.stringify({pid:process.pid,pidToken:"owner",recordedAt:1,cleanup:{status:"confirmed",errors:[]}}));
+          res.end('{"ok":true,"stopping":true}',()=>control.end('{"stopped":true}'));
           return;
         }
         res.writeHead(409).end();
@@ -215,11 +220,14 @@ test("does not expose credentials in URLs, retries idle shutdown and detects an 
       lock,
       JSON.stringify({ pid: process.pid, token: "another", startedAt: 1 }),
     );
-    await assert.rejects(runtime.stop(), /process lock/);
+    assert.deepEqual(await runtime.stop(), { status: "failed" });
   } finally {
     await writeFile(lock, saved);
   }
-  assert.deepEqual(await runtime.stopForUpdate(), { status: "busy" });
+  assert.deepEqual(await runtime.stopForUpdate(), {
+    status: "busy",
+    hint: "waitShared",
+  });
   assert.equal((await runtime.stopForUpdate("stale")).status, "confirm");
   const check = await runtime.stopForUpdate();
   assert.equal(check.status, "confirm");
@@ -234,18 +242,24 @@ test("ordinary app exit does not stop a busy shared service", async (t) => {
   const { start } = await childDaemon(t);
   const runtime = await start();
   await runtime.assertTrusted();
-  assert.equal(await runtime.stop(), true);
+  assert.deepEqual(await runtime.stop(), { status: "detached" });
 });
 
-test("a busy desktop-only service blocks exit and allows a later retry", async (t) => {
+test("a busy desktop-only service stays usable until the user confirms", async (t) => {
   const { start } = await childDaemon(t, index, "fixture-api-secret", {
     foreground: false,
   });
   const exits = [];
   const runtime = await start((error) => exits.push(error));
-  assert.equal(await runtime.stop(), false);
+  const { status, confirmation, impact } = await runtime.stop();
+  assert.deepEqual([status, impact.terminals], ["confirm", 1]);
   await runtime.assertTrusted();
-  assert.equal(await runtime.stop(), true);
+  assert.equal((await runtime.stop()).status, "confirm");
+  assert.deepEqual(await runtime.stop(confirmation), { status: "stopping" });
+  assert.deepEqual(await runtime.waitForExit(), {
+    exited: true,
+    cleanup: "confirmed",
+  });
   assert.deepEqual(exits, []);
 });
 
@@ -299,14 +313,17 @@ test("a refused update keeps local paths and task IDs out of the dialog", async 
     refuseStop: true,
   });
   const runtime = await start();
-  assert.deepEqual(await runtime.stopForUpdate(), { status: "busy" });
+  assert.deepEqual(await runtime.stopForUpdate(), {
+    status: "busy",
+    hint: "waitShared",
+  });
   const { confirmation } = await runtime.stopForUpdate();
   assert.deepEqual(await runtime.stopForUpdate(confirmation), {
     status: "busy",
     notice: "activity",
   });
   await runtime.assertTrusted();
-  assert.equal(await runtime.stop(), true);
+  assert.deepEqual(await runtime.stop(), { status: "detached" });
 });
 
 test("losing the shutdown response waits for daemon exit without exiting the App", async (t) => {
@@ -370,9 +387,17 @@ function fakeNetwork(t, { attach, service } = {}) {
     seen.urls.push(pathname);
     if (pathname === "/api/service/attach") {
       seen.signals.push(options.signal);
-      if (attach) return attach(options);
+      const answer = await attach?.(options);
+      if (answer) return answer;
       const body = new ReadableStream({
         start(controller) {
+          seen.end = (stopped) => {
+            if (stopped)
+              controller.enqueue(
+                new TextEncoder().encode('{"stopped":true}\n'),
+              );
+            controller.close();
+          };
           controller.enqueue(
             new TextEncoder().encode(
               '{"ok":true,"packageVersion":"1.0.0","protocol":1}\n',
@@ -387,7 +412,8 @@ function fakeNetwork(t, { attach, service } = {}) {
     }
     if (pathname.startsWith("/api/service/") && service)
       return service(pathname.slice(13), JSON.parse(options.body));
-    if (pathname === "/api/service/release") return Response.json({ ok: true });
+    if (pathname === "/api/service/release")
+      return Response.json({ ok: true, detached: true });
     const bootstrap = JSON.stringify({
       baseUrl: "",
       token: "fixture-api-secret",
@@ -492,7 +518,7 @@ test("a reused PID leads to one new service and never to the recorded port", asy
   assert.equal(new URL(runtime.origin).port, "4096");
   assert.notEqual(await childPid(), process.pid);
   assert.deepEqual(network.urls, ["/api/service/attach", "/"]);
-  assert.equal(await runtime.stop(), true);
+  assert.deepEqual(await runtime.stop(), { status: "detached" });
 });
 
 test("the launcher trusts its own child without a system marker and alone gets the cleanup notice", async (t) => {
@@ -552,7 +578,8 @@ test("stopping for an update checks the owner first and waits for our own child"
         JSON.stringify({
           pid,
           pidToken: "owner",
-          cleanup: { status: "confirmed" },
+          recordedAt: Date.now(),
+          cleanup: { status: "confirmed", errors: [] },
         }),
       );
       process.kill(pid, "SIGKILL");
@@ -564,7 +591,7 @@ test("stopping for an update checks the owner first and waits for our own child"
   const saved = await readFile(lock, "utf8");
   await writeFile(lock, saved.replace("owner", "another"));
   assert.equal((await runtime.stopForUpdate()).status, "busy");
-  await assert.rejects(runtime.stop(), /process lock/);
+  assert.deepEqual(await runtime.stop(), { status: "failed" });
   assert.deepEqual(actions, [], "a changed owner must not get a request");
   await writeFile(lock, saved);
   // Its report says confirmed, but our own child did not exit normally.
@@ -578,24 +605,10 @@ test("stopping for an update checks the owner first and waits for our own child"
 test("a retry after the service accepted the stop only watches it exit", async (t) => {
   const { start, childPid } = await launchedDaemon(t);
   const actions = [];
-  let control;
-  fakeNetwork(t, {
-    attach: () =>
-      new Response(
-        new ReadableStream({
-          start(controller) {
-            control = controller;
-            controller.enqueue(
-              new TextEncoder().encode(
-                '{"ok":true,"packageVersion":"1.0.0","protocol":1}\n',
-              ),
-            );
-          },
-        }),
-      ),
+  const network = fakeNetwork(t, {
     service(action) {
       actions.push(action);
-      if (action === "stop") control.close();
+      if (action === "stop") network.end(true);
       return Response.json(
         action === "status"
           ? { desktop: true, reasons: [], confirmation: "now" }
@@ -610,12 +623,372 @@ test("a retry after the service accepted the stop only watches it exit", async (
   await delay(20);
   const retry = runtime.stopForUpdate();
   // The app can still quit while the service takes its time.
-  assert.equal(await runtime.stop(), true);
+  assert.deepEqual(await runtime.stop(), { status: "stopping" });
   process.kill(await childPid(), "SIGKILL");
   for (const result of [await first, await retry])
     assert.deepEqual(result, { status: "unclean", exited: true });
   assert.deepEqual(actions, ["status", "stop"]);
   assert.deepEqual(exits, []);
+});
+
+// Lets a test end the child with a chosen exit code.
+const exitOnRequest = `
+  setInterval(() => {
+    const code = fs.existsSync(server + "/exit") && fs.readFileSync(server + "/exit", "utf8");
+    if (code) process.exit(Number(code));
+  }, 10);
+`;
+const impact = (counts) => ({
+  runs: 0,
+  backgroundJobs: 0,
+  terminals: 0,
+  interactions: 0,
+  queued: 0,
+  ...counts,
+});
+
+test("quitting accepts only complete answers and drops the raw reasons", async (t) => {
+  const { start } = await launchedDaemon(t);
+  const sent = [];
+  let reply;
+  fakeNetwork(t, {
+    service(action, body) {
+      assert.equal(action, "release");
+      sent.push(body.confirmation);
+      return Response.json(...reply);
+    },
+  });
+  const runtime = await start();
+  const shown = {
+    ok: false,
+    busy: true,
+    reasons: ["/private/project: Active prompt run-1"],
+    confirmation: "c1",
+    impact: impact({ terminals: 1 }),
+  };
+  reply = [shown, { status: 409 }];
+  assert.deepEqual(await runtime.stop(), {
+    status: "confirm",
+    confirmation: "c1",
+    changed: false,
+    impact: shown.impact,
+  });
+  reply = [{ ...shown, confirmation: "c2", changed: true }, { status: 409 }];
+  assert.equal((await runtime.stop("c1")).changed, true);
+  assert.deepEqual(sent, [undefined, "c1"]);
+  for (const [body, status = 409] of [
+    [{ ok: false, busy: true, checkFailed: true, reasons: ["timed out"] }],
+    [{ ...shown, confirmation: undefined }],
+    [{ ...shown, impact: undefined }],
+    [{ ...shown, impact: { ...shown.impact, queued: undefined } }],
+    [{ ...shown, impact: impact({ runs: -1 }) }],
+    [{ ...shown, impact: impact({ runs: 0.5 }) }],
+    // Busy, but with nothing to tell the user.
+    [{ ...shown, impact: impact() }],
+    [{ ok: false }, 403],
+  ]) {
+    reply = [body, { status }];
+    assert.deepEqual(await runtime.stop("c2"), { status: "failed" });
+  }
+  await runtime.assertTrusted();
+});
+
+test("a lost reply is resolved by reading, never by asking again", async (t) => {
+  const cases = {
+    "still attached": {
+      status: { desktopAttached: true },
+      expected: "failed",
+    },
+    "stop announced on the control connection": {
+      lose: ({ network }) => network.end(true),
+      expected: "stopping",
+      actions: ["release"],
+    },
+    "stop announced after the status": {
+      lose: ({ network }) => void setTimeout(() => network.end(true), 60),
+      status: { desktopAttached: false, foreground: false },
+      expected: "stopping",
+    },
+    "only the App was released": {
+      lose: ({ network }) => network.end(false),
+      status: { desktopAttached: false, foreground: true },
+      expected: "detached",
+    },
+    "only the connection was lost": {
+      lose: ({ network }) => network.end(false),
+      status: { desktopAttached: false, foreground: false },
+      expected: "unknown",
+    },
+    "no answer": { expected: "unknown" },
+    "stopping in its own record": {
+      lose: ({ update }) => update({ status: "stopping" }),
+      expected: "stopping",
+      actions: ["release"],
+    },
+    "replaced by another service": {
+      lose: ({ update }) => update({ pidToken: "another", token: "another" }),
+      status: { desktopAttached: true },
+      expected: "unknown",
+      actions: ["release"],
+    },
+    "process gone": {
+      async lose({ childPid }) {
+        process.kill(await childPid(), "SIGKILL");
+        await delay(150);
+      },
+      expected: "stopping",
+      actions: ["release"],
+    },
+  };
+  for (const [name, { lose, status, expected, ...rest }] of Object.entries(
+    cases,
+  ))
+    await t.test(name, async (t) => {
+      const { start, server, childPid } = await launchedDaemon(t);
+      const actions = [];
+      async function update(fields) {
+        for (const file of ["daemon.pid", "daemon-state.json"]) {
+          const path = join(server, file);
+          const record = JSON.parse(await readFile(path, "utf8"));
+          await writeFile(path, JSON.stringify({ ...record, ...fields }));
+        }
+      }
+      const network = fakeNetwork(t, {
+        async service(action, body) {
+          actions.push(action);
+          assert.equal(body.pidToken, "owner");
+          if (action === "release") {
+            await lose?.({ network, update, childPid });
+            throw new Error("socket hang up");
+          }
+          assert.equal(body.mode, "desktop-exit");
+          assert.match(body.key, /^[a-f0-9]{64}$/);
+          if (!status) throw new Error("socket hang up");
+          return Response.json(status);
+        },
+      });
+      const exits = [];
+      const runtime = await start((error) => exits.push(error));
+      assert.equal((await runtime.stop()).status, expected);
+      assert.deepEqual(actions, rest.actions ?? ["release", "status"]);
+      assert.equal((await runtime.recheck()).status, expected);
+      assert.equal(actions.filter((name) => name === "release").length, 1);
+      assert.deepEqual(exits, []);
+    });
+});
+
+test(
+  "the stop notice does not wait for the reply",
+  { timeout: 5_000 },
+  async (t) => {
+    const { start } = await launchedDaemon(t);
+    const network = fakeNetwork(t, {
+      service() {
+        network.end(true);
+        return new Promise(() => {});
+      },
+    });
+    const runtime = await start();
+    assert.deepEqual(await runtime.stop(), { status: "stopping" });
+    assert.equal(runtime.closed.aborted, true);
+  },
+);
+
+test("closing only the App sends no request", async (t) => {
+  const { start } = await launchedDaemon(t);
+  const network = fakeNetwork(t);
+  const exits = [];
+  const runtime = await start((error) => exits.push(error));
+  const before = network.urls.length;
+  runtime.detach();
+  await delay(20);
+  assert.equal(network.signals[0].aborted, true);
+  assert.deepEqual(await runtime.stop(), { status: "detached" });
+  assert.equal(network.urls.length, before);
+  assert.deepEqual(exits, []);
+});
+
+test("an exit counts as clean only with a matching report and exit code", async (t) => {
+  for (const [report, code, cleanup] of [
+    [{ cleanup: { status: "confirmed", errors: [] } }, 0, "confirmed"],
+    [{ cleanup: { status: "unconfirmed", errors: [] } }, 1, "unconfirmed"],
+    [{ cleanup: { status: "confirmed", errors: [] } }, 1, "unknown"],
+    [
+      { cleanup: { status: "confirmed", errors: [] }, pidToken: "previous" },
+      0,
+      "unknown",
+    ],
+    [{ cleanup: { status: "confirmed" } }, 0, "unknown"],
+    ["{", 0, "unknown"],
+    [undefined, 0, "unknown"],
+  ]) {
+    const { start, server, childPid } = await launchedDaemon(t, {
+      after: exitOnRequest,
+    });
+    fakeNetwork(t, {
+      service: () => Response.json({ ok: true, stopping: true }),
+    });
+    const runtime = await start();
+    assert.deepEqual(await runtime.stop(), { status: "stopping" });
+    if (report)
+      await writeFile(
+        join(server, "daemon-shutdown.json"),
+        typeof report === "string"
+          ? report
+          : JSON.stringify({
+              pid: await childPid(),
+              pidToken: "owner",
+              recordedAt: Date.now(),
+              ...report,
+            }),
+      );
+    await writeFile(join(server, "exit"), String(code));
+    assert.deepEqual(await runtime.waitForExit(), { exited: true, cleanup });
+    t.mock.restoreAll();
+  }
+});
+
+test("the wait counts real time from the first sign of a stop", async (t) => {
+  const { start, childPid } = await launchedDaemon(t);
+  fakeNetwork(t, {
+    service: () => Response.json({ ok: true, stopping: true }),
+  });
+  const runtime = await start(undefined, { exitWaitMs: 1_800 });
+  await runtime.stop();
+  const accepted = performance.now();
+  await delay(700);
+  const waiting = runtime.waitForExit();
+  await delay(50);
+  // A blocked event loop must not stretch the limit, unlike a count of polls.
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 700);
+  await runtime.stop();
+  assert.deepEqual(await waiting, { exited: false, cleanup: "unknown" });
+  const elapsed = performance.now() - accepted;
+  assert.ok(elapsed > 1_700 && elapsed < 2_300, String(elapsed));
+  // Repeating an ordinary quit cannot extend the deadline. An explicit
+  // installation retry has its own observation period.
+  const retry = performance.now();
+  assert.equal((await runtime.waitForExit()).exited, false);
+  assert.ok(performance.now() - retry < 500);
+  process.kill(await childPid(), "SIGKILL");
+  assert.equal((await runtime.stopForUpdate()).exited, true);
+});
+
+test("a refused connection is repeated only while the service says it is checking", async (t) => {
+  const refuse = (body) => Response.json(body, { status: 409 });
+  const shared = async (t) => {
+    const daemon = await runningDaemon(t);
+    daemon.state.shared = true;
+    await daemon.save();
+    return daemon;
+  };
+  const attaches = ({ urls }) =>
+    urls.filter((url) => url === "/api/service/attach").length;
+  await t.test("checking, then accepted", async (t) => {
+    const { start } = await shared(t);
+    let left = 2;
+    const network = fakeNetwork(t, {
+      attach: () => (left-- > 0 ? refuse({ ok: false, checking: true }) : null),
+    });
+    await (await start()).stop();
+    assert.equal(attaches(network), 3);
+  });
+  await t.test("checking until the deadline", async (t) => {
+    const { start } = await shared(t);
+    fakeNetwork(t, { attach: () => refuse({ ok: false, checking: true }) });
+    const started = performance.now();
+    await assert.rejects(start(undefined, { timeoutMs: 900 }), {
+      startupReason: "timeout",
+    });
+    assert.ok(performance.now() - started < 2_000);
+  });
+  for (const body of [{ ok: false }, { ok: false, alreadyRunning: true }])
+    await t.test(JSON.stringify(body), async (t) => {
+      const { start } = await shared(t);
+      const network = fakeNetwork(t, { attach: () => refuse(body) });
+      await assert.rejects(start(), (error) => !error.startupReason);
+      assert.equal(attaches(network), 1);
+    });
+  await t.test("stopping, then replaced by one new service", async (t) => {
+    const { start, server } = await launchedDaemon(t);
+    const old = spawn(process.execPath, ["-e", "setTimeout(() => {}, 15000)"]);
+    t.after(() => old.kill("SIGKILL"));
+    const { startToken } = await readProcessStart(old.pid);
+    const run = { pid: old.pid, startToken };
+    const state = {
+      ...run,
+      status: "running",
+      updatedAt: 1,
+      pidToken: "old",
+      authToken: "old-secret",
+      host: "127.0.0.1",
+      port: 5555,
+      packageVersion: "1.0.0",
+      shared: true,
+    };
+    const save = (status) =>
+      writeFile(
+        join(server, "daemon-state.json"),
+        JSON.stringify({ ...state, status }),
+      );
+    await mkdir(server, { recursive: true });
+    await writeFile(
+      join(server, "daemon.pid"),
+      JSON.stringify({ ...run, token: "old", startedAt: 1 }),
+    );
+    await save("running");
+    const asked = [];
+    fakeNetwork(t, {
+      attach({ body }) {
+        const { pidToken } = JSON.parse(body);
+        asked.push(pidToken);
+        if (pidToken !== "old") return null;
+        setTimeout(() => void save("stopping"), 100);
+        setTimeout(() => old.kill("SIGKILL"), 700);
+        return refuse({ ok: false });
+      },
+    });
+    const runtime = await start();
+    assert.deepEqual(asked, ["old", "owner"]);
+    assert.equal(new URL(runtime.origin).port, "4096");
+    await runtime.stop();
+  });
+});
+
+test("the caller can cancel a start, but not a connection that was handed over", async (t) => {
+  const { start, state, save } = await runningDaemon(t);
+  state.shared = true;
+  await save();
+  const starting = new AbortController();
+  const attaching = Promise.withResolvers();
+  let pending = true;
+  const network = fakeNetwork(t, {
+    attach({ signal }) {
+      if (!pending) return null;
+      attaching.resolve();
+      return new Promise((_, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason)),
+      );
+    },
+  });
+  const first = start(undefined, { signal: starting.signal });
+  await attaching.promise;
+  starting.abort(new Error("window closed"));
+  await assert.rejects(first, /window closed/);
+  assert.equal(network.signals[0].aborted, true);
+  await assert.rejects(
+    start(undefined, { signal: starting.signal }),
+    /window closed/,
+  );
+  assert.deepEqual(network.urls, ["/api/service/attach"]);
+
+  pending = false;
+  const next = new AbortController();
+  const runtime = await start(undefined, { signal: next.signal });
+  next.abort();
+  assert.equal(network.signals[1].aborted, false);
+  runtime.detach();
+  assert.equal(network.signals[1].aborted, true);
 });
 
 test("the child can report a refusal the user may retry", async (t) => {
@@ -749,4 +1122,32 @@ test("a packaged app loads the same checks from its bundled runtime", async (t) 
     start(undefined, { app: { isPackaged: true }, cliDir: packagedCli }),
     { startupReason: "record" },
   );
+});
+
+test("the control stream keeps a stop notice in the same chunk as hello", async (t) => {
+  const { start } = await launchedDaemon(t);
+  fakeNetwork(t, {
+    attach: () =>
+      new Response(
+        '{"ok":true,"packageVersion":"1.0.0","protocol":1}\n{"stopped":true}\n',
+      ),
+  });
+  const exit = Promise.withResolvers();
+  await start(exit.resolve);
+  assert.equal(await exit.promise, undefined);
+});
+
+test("an update check never exposes a raw system error", async (t) => {
+  const { start } = await launchedDaemon(t);
+  fakeNetwork(t, {
+    service: () => {
+      throw new Error("EACCES /private/fixture");
+    },
+  });
+  const runtime = await start();
+  assert.deepEqual(await runtime.stopForUpdate(), {
+    status: "busy",
+    notice: "verify",
+  });
+  runtime.detach();
 });
