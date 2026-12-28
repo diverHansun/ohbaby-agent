@@ -2,7 +2,7 @@
 // The startup prompts of the real main process and window code.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { EventEmitter } = require("node:events");
+const { EventEmitter, once } = require("node:events");
 const { mkdtempSync, readFileSync, rmSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
@@ -211,8 +211,15 @@ test("nothing comes back after a launch is cancelled, and the service is left al
 
 test("cancelling closes the open prompt and ignores its answer", async (t) => {
   for (const error of [conflict("timeout"), new Error("CLI")]) {
-    const main = launch(t, [error, service()], { platform: "darwin" });
+    const pending = Promise.withResolvers();
+    const main = launch(t, [() => pending.promise, service()], {
+      platform: "darwin",
+    });
     main.lastUpdate.resolve();
+    await turn();
+    if (!main.seen.splash.visible) await once(main.seen.splash, "show");
+    main.seen.splash.hide();
+    pending.reject(error);
     const { signal } = await main.next("prompt");
     const { seen } = main;
     // On macOS only an attached prompt can be closed.

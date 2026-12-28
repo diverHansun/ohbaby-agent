@@ -92,11 +92,7 @@ async function run() {
     };
     // Nobody can see a prompt attached to a hidden window. On macOS a signal
     // only closes an attached one.
-    const owner = starting
-      ? splash?.isVisible()
-        ? splash
-        : undefined
-      : window;
+    const owner = starting ? splash : window;
     if (owner && !owner.isVisible()) owner.show();
     const { response } = await (owner
       ? dialog.showMessageBox(owner, options)
