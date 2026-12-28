@@ -215,6 +215,13 @@ test("any change since the hand-over leaves the CLI alone", async (t) => {
   const changes = {
     "another version is active": (s) => put(s.pointer, "0.1.27\n"),
     "the pointer is damaged": (s) => put(s.pointer, ""),
+    // Creating a link to a file needs special rights on Windows.
+    ...(!windows && {
+      "the pointer is a link": (s) => {
+        fs.renameSync(s.pointer, s.pointer + "-real");
+        fs.symlinkSync(s.pointer + "-real", s.pointer);
+      },
+    }),
     "the user chose another data directory": (s) => ({
       home: () => dirname(s.home),
     }),

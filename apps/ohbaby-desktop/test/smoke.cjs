@@ -129,6 +129,12 @@ async function test() {
     await until(() => first.getBounds().width > width, "expanded view");
     await click("Restore side panel");
     await until(() => first.getBounds().width === width, "restored view");
+    // Restoring the native bounds can finish before Chromium has drawn a
+    // capturable frame. The menu must still capture and display its own image.
+    await until(async () => {
+      const frame = await guest.capturePage().catch(() => undefined);
+      return first.getVisible() && frame && !frame.isEmpty();
+    }, "restored page frame");
     // Both leave a still of the page in place: the first menu does not reach
     // the panel, the dialog covers the whole window.
     for (const [name, trigger] of [
