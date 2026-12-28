@@ -30,19 +30,27 @@ function cancelable() {
   };
 }
 
-function stubWindow(seen) {
+function stubWindow() {
   const win = new EventEmitter();
   return Object.assign(win, {
-    visible: true,
+    webContents: Object.assign(new EventEmitter(), {
+      setWindowOpenHandler: (handler) => (win.openHandler = handler),
+    }),
+    visible: false,
     minimized: false,
     fullScreen: false,
-    loadURL: async () => {},
+    loadURL: async (url) => void (win.url = url),
+    isDestroyed: () => !!win.destroyed,
+    isVisible: () => win.visible,
     isMinimized: () => win.minimized,
     isFullScreen: () => win.fullScreen,
     // The real change ends later, with a leave-full-screen event.
     setFullScreen: (value) => (win.leavingFullScreen = !value),
     restore: () => (win.minimized = false),
-    show: () => (win.visible = true),
+    show() {
+      win.visible = true;
+      win.emit("show");
+    },
     hide: () => (win.visible = false),
     focus() {},
     // Like the red button or the ×.
@@ -53,16 +61,23 @@ function stubWindow(seen) {
     },
     destroy() {
       if (win.destroyed) return;
-      win.destroyed = seen.destroyed = true;
+      win.destroyed = true;
+      win.visible = false;
       win.emit("closed");
     },
   });
 }
 
-// Each attempt either throws or becomes the service. Prompts wait for answer().
-function launch(t, attempts, { platform } = {}) {
+// Each attempt throws, becomes the service, or is called for its result. Prompts
+// wait for answer(). With `hold`, the page is not ready until seen.window.ready().
+// "page" and "window" announce that the main window was created and shown.
+function launch(t, attempts, { platform, hold, loginPath, splashFails } = {}) {
   const previous = process.env;
-  process.env = { ...previous, OHBABY_HOME: "/ohbaby-test" };
+  process.env = {
+    ...previous,
+    OHBABY_HOME: "/ohbaby-test",
+    OHBABY_NO_UPDATE_CHECK: "1",
+  };
   delete process.env.OHBABY_LOG_DIR;
   t.after(() => (process.env = previous));
   if (platform) {
@@ -81,6 +96,12 @@ function launch(t, attempts, { platform } = {}) {
     recover: 0,
     quits: 0,
   };
+  const windows = [];
+  const openWindow = () => {
+    const win = stubWindow();
+    windows.push(win);
+    return win;
+  };
   const updates = {
     blocking: false,
     beforeQuitForUpdate() {},
@@ -90,24 +111,34 @@ function launch(t, attempts, { platform } = {}) {
   const powerMonitor = new EventEmitter();
   let answer;
   const app = Object.assign(new EventEmitter(), {
-    isPackaged: false,
+    isPackaged: !!loginPath,
     requestSingleInstanceLock: () => true,
     whenReady: async () => {},
     setAppUserModelId() {},
     getPath: () => join(__dirname, "missing-profile"),
     getVersion: () => "1.0.0",
     getPreferredSystemLanguages: () => ["en"],
+    // Once nothing prevents it, Electron closes every window and quits.
     quit() {
+      if (seen.quits) return;
       const event = cancelable();
       app.emit("before-quit", event);
       if (event.defaultPrevented) return;
       seen.quits++;
+      for (const win of windows) if (!win.destroyed) win.close();
       events.emit("quit");
     },
   });
   load(t, src("main.cjs"), {
     [require.resolve("electron")]: {
       app,
+      // Used by the startup window. The other windows are stubbed below.
+      BrowserWindow: function BrowserWindow(options) {
+        const win = (seen.splash = Object.assign(openWindow(), { options }));
+        if (splashFails) win.loadURL = () => Promise.reject(new Error("load"));
+        else setImmediate(() => win.destroyed || win.emit("ready-to-show"));
+        return win;
+      },
       autoUpdater: new EventEmitter(),
       powerMonitor,
       Menu: { buildFromTemplate() {}, setApplicationMenu() {} },
@@ -131,20 +162,36 @@ function launch(t, attempts, { platform } = {}) {
     [require.resolve("electron-updater")]: { autoUpdater: {} },
     [src("runtime.cjs")]: {
       checkInstallation: async ({ waitMs }) => ({ kind: "clear", waitMs }),
-      async startRuntime({ onExit }) {
+      async startRuntime({ onExit, signal, pathReady }) {
+        await pathReady;
+        signal.throwIfAborted();
         const result = attempts[seen.starts++];
         if (result instanceof Error) throw result;
         seen.onExit = onExit;
-        return result;
+        return typeof result === "function" ? result(signal) : result;
       },
     },
+    [src("startup-window.cjs")]: undefined,
+    [src("shell-path.cjs")]: { loginPath },
     [src("browser.cjs")]: { browserSession: () => ({}) },
     [src("window.cjs")]: {
       createWindow(_service, _profile, _updates, updateHandled) {
         seen.windows++;
         void updateHandled.then(() => (seen.updateHandled = true));
-        setImmediate(() => events.emit("window"));
-        return (seen.window = stubWindow(seen));
+        const win = (seen.window = openWindow());
+        const loaded = Promise.withResolvers();
+        win.loadURL = () => loaded.promise;
+        win.fail = loaded.reject;
+        win.ready = () => {
+          win.webContents.emit("did-navigate");
+          win.emit("ready-to-show");
+        };
+        win.once("show", () => setImmediate(() => events.emit("window")));
+        setImmediate(() => {
+          events.emit("page");
+          if (!hold && !win.destroyed) win.ready();
+        });
+        return win;
       },
     },
     [src("update.cjs")]: {
@@ -156,7 +203,12 @@ function launch(t, attempts, { platform } = {}) {
     [src("update-window.cjs")]: {
       desktopUpdates(options) {
         seen.update = options;
-        return { open() {}, updates };
+        return {
+          open() {
+            this.panel = seen.panel = openWindow();
+          },
+          updates,
+        };
       },
     },
   });

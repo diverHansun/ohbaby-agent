@@ -865,6 +865,16 @@ async function runPackedCliSmoke(tempRoot: string): Promise<void> {
   await expect(
     readFile(join(installedCliPackage, "dist", "web", "index.html"), "utf8"),
   ).resolves.toContain("<!doctype html>");
+  // `serve` and other commands start from bin.js without the terminal UI.
+  const [cliEntry, tuiEntry] = await Promise.all(
+    ["bin.js", "tui-entry.js"].map((name) =>
+      readFile(join(installedCliPackage, "dist", name), "utf8"),
+    ),
+  );
+  const staticUiImport = /\bfrom\s*["'](?:react|ink)["'/]/u;
+  expect(cliEntry).not.toMatch(staticUiImport);
+  expect(cliEntry).toMatch(/\bimport\(["']\.\/tui-entry\.js["']\)/u);
+  expect(tuiEntry).toMatch(staticUiImport);
   const packageJson = JSON.parse(
     await readFile(
       join(repoRoot, "packages", "ohbaby-cli", "package.json"),

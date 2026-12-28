@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import "./react-production.js";
 import { realpathSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { join, resolve } from "node:path";
@@ -49,9 +48,8 @@ import {
 } from "./cli/startup-failure.js";
 import { createStdoutRenderer } from "./cli/stdout-renderer.js";
 import { getCliPackageVersion } from "./package-version.js";
+import { preloadReact } from "./react-production.js";
 import { readServeCoexistenceNotice } from "./serve-awareness.js";
-import { renderTerminalUi } from "./tui/index.js";
-import { prepareTerminalUi } from "./tui/prepare.js";
 import type {
   DiagnosticEventDefinition,
   LoadRuntimeEnvOptions,
@@ -189,6 +187,7 @@ type InstallSystemProxy = (options?: {
 }) => Promise<NetworkProxyHandle>;
 
 export interface RunOhbabyCliDependencies {
+  readonly prepareSystemProxy?: (signal: AbortSignal) => InstallSystemProxy;
   readonly installSystemProxy?: InstallSystemProxy;
   readonly onHostShutdownComplete?: () => void;
   readonly createCoreHost?: (options: CliGlobalOptions) => CliCoreHostResult;
@@ -563,6 +562,10 @@ async function loadDefaultDependencies(
           )
         : Promise.resolve(undefined);
     },
+    prepareSystemProxy: optionalRuntimeExport(
+      runtimeModule as Record<string, unknown>,
+      "prepareSystemProxy",
+    ) as RunOhbabyCliDependencies["prepareSystemProxy"],
     installSystemProxy: requireFunction(
       runtimeModule.installSystemProxy,
       "installSystemProxy",
@@ -774,6 +777,8 @@ export async function runOhbabyCli(
   const desktopKey = process.env.OHBABY_DESKTOP_KEY;
   delete process.env.OHBABY_DESKTOP;
   delete process.env.OHBABY_DESKTOP_KEY;
+  // Taken before project configuration is loaded; see preloadReact.
+  const initialNodeEnv = process.env.NODE_ENV;
   const stderr = io.stderr ?? process.stderr;
   const stdin = io.stdin ?? process.stdin;
   const stdout = io.stdout ?? process.stdout;
@@ -822,10 +827,10 @@ export async function runOhbabyCli(
 
   const proxyOwnership = { server: false };
   let proxyHandle: NetworkProxyHandle | undefined;
-  const initializeProxy = async (): Promise<void> => {
-    const install =
-      dependencies.installSystemProxy ??
-      defaultDependencies?.installSystemProxy;
+  const initializeProxy = async (
+    install = dependencies.installSystemProxy ??
+      defaultDependencies?.installSystemProxy,
+  ): Promise<void> => {
     if (!proxyHandle && install) {
       proxyHandle = await install({
         onStatus: (message) => {
@@ -901,8 +906,10 @@ export async function runOhbabyCli(
     readStdin() {
       return readStdin(stdin);
     },
-    prepareTerminalUi,
-    renderTerminalUi,
+    async loadTerminalUi() {
+      await preloadReact(initialNodeEnv);
+      return import("./tui-entry.js");
+    },
     setExitCode(code) {
       exitCode = code;
     },
@@ -923,13 +930,23 @@ export async function runOhbabyCli(
       ) {
         throw new CliUsageError("Invalid ohbaby desktop launch credentials.");
       }
+      const query = new AbortController();
+      const prepare =
+        dependencies.prepareSystemProxy ??
+        defaultDependencies?.prepareSystemProxy;
+      const prepared =
+        process.platform === "win32" &&
+        process.env.OHBABY_SHARED_DAEMON === "1" &&
+        !dependencies.installSystemProxy
+          ? prepare?.(query.signal)
+          : undefined;
       const server = await startDaemonServer({
         ...options,
         ...(desktop ? { desktopKey } : {}),
-        beforeBackendStart: async () => {
-          await initializeProxy();
-        },
+        beforeBackendStart: () => initializeProxy(prepared),
         backendCleanup: disposeProxy,
+      }).finally(() => {
+        query.abort();
       });
       proxyOwnership.server = !server.reused;
       return server;

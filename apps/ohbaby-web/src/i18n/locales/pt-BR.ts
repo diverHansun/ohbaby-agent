@@ -503,6 +503,7 @@ export const ptBR = {
   "desktop.installing": "Instalando…",
   "desktop.keepOpen":
     "Mantenha esta janela aberta para reiniciar automaticamente. Se fechá-la, o download continuará e você poderá reiniciar depois.",
+  "desktop.launching": "Iniciando o ohbaby…",
   "desktop.later": "Mais tarde",
   "desktop.lock":
     "Não foi possível verificar o bloqueio do processo do serviço do ohbaby em execução.",

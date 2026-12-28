@@ -5,18 +5,17 @@ import {
   readProcessStart,
 } from "./process-identity.js";
 
-function macosRow(pid: number, pgid: number, micros = 123456n): string {
+function macosRow(
+  pid: number,
+  pgid: number,
+  micros = 123456n,
+): { bytes: number; errno: number; data: Buffer } {
   const data = Buffer.alloc(136);
   data.writeUInt32LE(pid, 12);
   data.writeUInt32LE(pgid, 100);
   data.writeBigUInt64LE(1800000000n, 120);
   data.writeBigUInt64LE(micros, 128);
-  return JSON.stringify({
-    pid,
-    bytes: 136,
-    errno: 0,
-    data: data.toString("base64"),
-  });
+  return { bytes: 136, errno: 0, data };
 }
 
 describe("process birth identity", () => {
@@ -36,14 +35,14 @@ describe("process birth identity", () => {
         {
           platform: "darwin",
           probePid,
-          readMacos: () => Promise.resolve(macosRow(42, 42)),
+          readMacos: () => macosRow(42, 42),
         },
       ),
     ).toBe("unverified");
   });
 
   it("retains macOS microsecond precision and validates the actual PID", async () => {
-    const readMacos = vi.fn().mockResolvedValue(macosRow(42, 42));
+    const readMacos = vi.fn().mockReturnValue(macosRow(42, 42));
     const result = await readProcessIdentity(42, {
       platform: "darwin",
       readMacos,
@@ -54,11 +53,11 @@ describe("process birth identity", () => {
       pgid: 42,
       startToken: "darwin:1800000000:123456",
     });
-    readMacos.mockResolvedValue(macosRow(42, 42, 123457n));
+    readMacos.mockReturnValue(macosRow(42, 42, 123457n));
     expect(
       await readProcessIdentity(42, { platform: "darwin", readMacos }),
     ).not.toEqual(result);
-    readMacos.mockResolvedValue(macosRow(43, 42));
+    readMacos.mockReturnValue(macosRow(43, 42));
     expect(
       await readProcessIdentity(42, { platform: "darwin", readMacos }),
     ).toMatchObject({ state: "unknown" });
@@ -73,24 +72,22 @@ describe("process birth identity", () => {
       expect(
         await readProcessIdentity(42, {
           platform: "darwin",
-          readMacos: vi
-            .fn()
-            .mockResolvedValue(
-              JSON.stringify({ pid: 42, bytes, errno, data: "" }),
-            ),
+          readMacos: () => ({ bytes, errno, data: Buffer.alloc(0) }),
         }),
       ).toMatchObject({ state: expected });
     }
     expect(
       await readProcessIdentity(42, {
         platform: "darwin",
-        readMacos: vi.fn().mockRejectedValue(new Error("timeout")),
+        readMacos: () => {
+          throw new Error("missing native library");
+        },
       }),
     ).toMatchObject({ state: "unknown" });
     expect(
       await readProcessIdentity(42, {
         platform: "darwin",
-        readMacos: vi.fn().mockResolvedValue("not JSON"),
+        readMacos: () => ({ ...macosRow(42, 42), data: Buffer.alloc(0) }),
       }),
     ).toMatchObject({ state: "unknown" });
   });
@@ -243,7 +240,7 @@ describe("process birth identity", () => {
   it("declares a recorded process gone only on definite evidence", async () => {
     const recorded = { pid: 42, startToken: "darwin:1800000000:123456" };
     const match = (
-      row: string | Error,
+      row: ReturnType<typeof macosRow> | Error,
       record: { pid: number; startToken?: string } = recorded,
       probeCode?: string,
     ): Promise<string> =>
@@ -253,8 +250,10 @@ describe("process birth identity", () => {
           if (probeCode)
             throw Object.assign(new Error(probeCode), { code: probeCode });
         },
-        readMacos: () =>
-          row instanceof Error ? Promise.reject(row) : Promise.resolve(row),
+        readMacos: () => {
+          if (row instanceof Error) throw row;
+          return row;
+        },
       });
     const present = macosRow(42, 42);
     expect(await match(present)).toBe("same");

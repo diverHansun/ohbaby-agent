@@ -488,6 +488,7 @@ export const ko = {
   "desktop.installing": "설치 중…",
   "desktop.keepOpen":
     "자동으로 다시 시작하려면 이 창을 열어 두세요. 창을 닫아도 다운로드는 계속되며 나중에 다시 시작할 수 있습니다.",
+  "desktop.launching": "ohbaby를 시작하는 중…",
   "desktop.later": "나중에",
   "desktop.lock":
     "실행 중인 ohbaby 서비스의 프로세스 잠금을 확인할 수 없습니다.",

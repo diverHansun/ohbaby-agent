@@ -39,7 +39,16 @@ function createRuntime(decision: CliStartupUpdateDecision): {
         dispose: (): Promise<void> => Promise.resolve(),
       };
     }),
-    renderTerminalUi,
+    loadTerminalUi: vi.fn(() => {
+      order.push("load-ui");
+      return Promise.resolve({
+        prepareTerminalUi: (): Promise<void> => {
+          order.push("prepare");
+          return Promise.resolve();
+        },
+        renderTerminalUi,
+      });
+    }),
     showServeCoexistenceNotice: vi.fn(() => {
       order.push("coexistence");
       return Promise.resolve();
@@ -61,8 +70,10 @@ describe("terminal startup update", () => {
       "coexistence",
       "auto-update",
       "notice",
+      "load-ui",
       "host",
       "refresh",
+      "prepare",
       "render",
     ]);
     expect(renderTerminalUi).toHaveBeenCalledWith(
@@ -81,6 +92,16 @@ describe("terminal startup update", () => {
     expect(runtime.createCoreHost).not.toHaveBeenCalled();
   });
 
+  it("does not start a host when the terminal UI fails to load", async () => {
+    const { runtime } = createRuntime("continue");
+    vi.mocked(runtime.loadTerminalUi).mockRejectedValue(new Error("broken"));
+
+    await expect(
+      createTerminalCommand(runtime).handler({} as never),
+    ).rejects.toThrow("broken");
+    expect(runtime.createCoreHost).not.toHaveBeenCalled();
+  });
+
   it("only shows the cached notice for a remote TUI", async () => {
     const { order, runtime, startupUpdate } = createRuntime("exit");
 
@@ -88,7 +109,7 @@ describe("terminal startup update", () => {
       remotePort: 4096,
     } as never);
 
-    expect(order).toEqual(["notice", "host", "render"]);
+    expect(order).toEqual(["notice", "load-ui", "host", "prepare", "render"]);
     expect(startupUpdate.runAutomaticUpdate).not.toHaveBeenCalled();
     expect(startupUpdate.refreshInBackground).not.toHaveBeenCalled();
   });

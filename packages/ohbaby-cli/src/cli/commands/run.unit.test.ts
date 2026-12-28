@@ -171,7 +171,7 @@ function createRuntime(
       throw new Error(message);
     },
     readStdin: vi.fn(() => Promise.resolve("")),
-    renderTerminalUi: vi.fn(),
+    loadTerminalUi: vi.fn(),
     setExitCode: vi.fn(),
     stderr: { write: stderrWrite },
     stderrWrite,

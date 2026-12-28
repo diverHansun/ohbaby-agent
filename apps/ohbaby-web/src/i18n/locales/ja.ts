@@ -496,6 +496,7 @@ export const ja = {
   "desktop.installing": "インストール中…",
   "desktop.keepOpen":
     "自動的に再起動するには、このウィンドウを開いたままにしてください。閉じてもダウンロードは継続され、後で再起動できます。",
+  "desktop.launching": "ohbaby を起動しています…",
   "desktop.later": "後で",
   "desktop.lock": "実行中の ohbaby サービスのプロセスロックを確認できません。",
   "desktop.logLocation": "ログの場所：{path}",

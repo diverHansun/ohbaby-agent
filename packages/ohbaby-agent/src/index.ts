@@ -233,7 +233,10 @@ export {
   DatabaseShutdownError,
 } from "./services/database/index.js";
 
-export { installSystemProxy } from "./utils/network-proxy/index.js";
+export {
+  installSystemProxy,
+  prepareSystemProxy,
+} from "./utils/network-proxy/index.js";
 
 export type {
   InstanceSettingsReader,

@@ -44,6 +44,7 @@ async function test() {
   const service = await startRuntime({ app });
   const root = new URL(service.url);
   const win = createWindow(service, browserSession(root));
+  win.once("ready-to-show", () => win.show());
   const wc = win.webContents;
   const evaluate = (script) => wc.executeJavaScript(script);
   const click = async (label) => {
