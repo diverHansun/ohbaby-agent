@@ -3460,7 +3460,8 @@ describe("shared daemon access", () => {
           404,
         );
         expect(onShutdown).not.toHaveBeenCalled();
-        expect((await attach(url, "foreground")).ok).toBe(true);
+        const foreground = await attach(url, "foreground");
+        expect(foreground.ok).toBe(true);
         expect(
           (
             await control(url, "stop", {
@@ -3482,6 +3483,7 @@ describe("shared daemon access", () => {
         await vi.waitFor(() => {
           expect(onShutdown).toHaveBeenCalledOnce();
         });
+        await foreground.body?.cancel();
       },
       { onShutdown, packageVersion, pidToken, shared: true },
     );
@@ -3505,7 +3507,8 @@ describe("shared daemon access", () => {
           ).status,
         ).toBe(409);
         const app = await attach(url, "desktop");
-        expect((await attach(url, "foreground")).ok).toBe(true);
+        const foreground = await attach(url, "foreground");
+        expect(foreground.ok).toBe(true);
         const update = (confirmation?: string): Promise<Response> =>
           control(
             url,
@@ -3528,6 +3531,7 @@ describe("shared daemon access", () => {
         expect((await update((await status(url)).confirmation)).ok).toBe(true);
         expect(await app.text()).toContain('"stopped":true');
         expect(await stream.text()).toContain(": ohbaby-disconnect");
+        await foreground.body?.cancel();
       },
       { onShutdown, packageVersion, pidToken, shared: true },
     );
@@ -3542,8 +3546,8 @@ describe("shared daemon access", () => {
         Object.assign(new FakeBackend(), { getActivityReasons: () => reasons }),
         async (url) => {
           const app = await attach(url, "desktop");
-          if (foreground)
-            expect((await attach(url, "foreground")).ok).toBe(true);
+          const web = foreground ? await attach(url, "foreground") : undefined;
+          if (web) expect(web.ok).toBe(true);
           const release = (): Promise<Response> =>
             control(url, "release", { role: "desktop", key: desktopKey });
           if (!foreground) {
@@ -3580,6 +3584,7 @@ describe("shared daemon access", () => {
               expect(onShutdown).toHaveBeenCalledOnce();
             });
           }
+          await web?.body?.cancel();
         },
         { onShutdown, packageVersion, pidToken, shared: true },
       );
@@ -3615,7 +3620,8 @@ describe("shared daemon access", () => {
       await withServer(
         first,
         async (url) => {
-          await attach(url, "desktop");
+          // Keep the desktop lease alive until the check finishes.
+          const desktop = await attach(url, "desktop");
           await fetch(`${url}/v1/snapshot`, {
             headers: {
               ...authHeaders(),
@@ -3651,6 +3657,7 @@ describe("shared daemon access", () => {
               };
             },
           });
+          await desktop.body?.cancel();
         },
         {
           onShutdown,
@@ -3822,7 +3829,8 @@ describe("shared daemon access", () => {
       await withServer(
         backend,
         async (url) => {
-          expect((await attach(url, "desktop")).ok).toBe(true);
+          const desktop = await attach(url, "desktop");
+          expect(desktop.ok).toBe(true);
           const foreground = await attach(url, "foreground");
           const web = (
             clientId: string,
@@ -3893,6 +3901,7 @@ describe("shared daemon access", () => {
             "app",
           ]);
           backend.resolveHeldSubmits();
+          await desktop.body?.cancel();
         },
         {
           onShutdown: vi.fn(),
