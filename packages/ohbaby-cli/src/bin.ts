@@ -187,6 +187,7 @@ type InstallSystemProxy = (options?: {
 }) => Promise<NetworkProxyHandle>;
 
 export interface RunOhbabyCliDependencies {
+  readonly prepareSystemProxy?: (signal: AbortSignal) => InstallSystemProxy;
   readonly installSystemProxy?: InstallSystemProxy;
   readonly onHostShutdownComplete?: () => void;
   readonly createCoreHost?: (options: CliGlobalOptions) => CliCoreHostResult;
@@ -561,6 +562,10 @@ async function loadDefaultDependencies(
           )
         : Promise.resolve(undefined);
     },
+    prepareSystemProxy: optionalRuntimeExport(
+      runtimeModule as Record<string, unknown>,
+      "prepareSystemProxy",
+    ) as RunOhbabyCliDependencies["prepareSystemProxy"],
     installSystemProxy: requireFunction(
       runtimeModule.installSystemProxy,
       "installSystemProxy",
@@ -822,10 +827,10 @@ export async function runOhbabyCli(
 
   const proxyOwnership = { server: false };
   let proxyHandle: NetworkProxyHandle | undefined;
-  const initializeProxy = async (): Promise<void> => {
-    const install =
-      dependencies.installSystemProxy ??
-      defaultDependencies?.installSystemProxy;
+  const initializeProxy = async (
+    install = dependencies.installSystemProxy ??
+      defaultDependencies?.installSystemProxy,
+  ): Promise<void> => {
     if (!proxyHandle && install) {
       proxyHandle = await install({
         onStatus: (message) => {
@@ -925,13 +930,23 @@ export async function runOhbabyCli(
       ) {
         throw new CliUsageError("Invalid ohbaby desktop launch credentials.");
       }
+      const query = new AbortController();
+      const prepare =
+        dependencies.prepareSystemProxy ??
+        defaultDependencies?.prepareSystemProxy;
+      const prepared =
+        process.platform === "win32" &&
+        process.env.OHBABY_SHARED_DAEMON === "1" &&
+        !dependencies.installSystemProxy
+          ? prepare?.(query.signal)
+          : undefined;
       const server = await startDaemonServer({
         ...options,
         ...(desktop ? { desktopKey } : {}),
-        beforeBackendStart: async () => {
-          await initializeProxy();
-        },
+        beforeBackendStart: () => initializeProxy(prepared),
         backendCleanup: disposeProxy,
+      }).finally(() => {
+        query.abort();
       });
       proxyOwnership.server = !server.reused;
       return server;
