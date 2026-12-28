@@ -72,6 +72,9 @@ export function checkCliArchive(archive, version = product.version) {
         },
       );
     assert.equal(run("--version").trim(), version);
+    const info = JSON.parse(run("--install-info"));
+    assert.equal(info.version, version);
+    assert.equal(info.arch, process.arch);
     assert.match(run("--help"), /ohbaby serve/);
   } finally {
     rmSync(temp, { recursive: true, force: true, maxRetries: 5 });

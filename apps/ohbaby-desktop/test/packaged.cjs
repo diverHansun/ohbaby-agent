@@ -132,15 +132,21 @@ async function test() {
     } finally {
       assert.equal((await runtime.stopForUpdate()).status, "stopped");
     }
-    console.log(
-      "PASS packaged runtime",
-      process.platform,
-      process.arch,
-      fromAgent("ohbaby-exec/package.json").version,
-    );
   } finally {
-    rmSync(temp, { recursive: true, force: true });
+    // On Windows the service log can remain open briefly after it exits.
+    rmSync(temp, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 150,
+    });
   }
+  console.log(
+    "PASS packaged runtime",
+    process.platform,
+    process.arch,
+    fromAgent("ohbaby-exec/package.json").version,
+  );
 }
 test().catch((error) => {
   console.error(error);

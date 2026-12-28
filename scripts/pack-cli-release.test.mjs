@@ -31,6 +31,7 @@ function stage(t, files = {}) {
     "ohbaby-cli/package.json": '{"type":"module"}',
     "ohbaby-cli/dist/bin.js":
       "if (process.argv[2] === '--version') console.log('0.1.28');\n" +
+      "else if (process.argv[2] === '--install-info') console.log(JSON.stringify({version:'0.1.28',arch:process.arch}));\n" +
       "else { await import('agent'); console.log('ohbaby serve'); }\n",
     "agent/package.json": '{"type":"module","exports":"./index.js"}',
     "agent/index.js": "",
