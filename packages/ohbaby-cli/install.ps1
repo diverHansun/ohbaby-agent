@@ -1,3 +1,4 @@
+# ohbaby-prepare-v1
 # Run in a child scope so Invoke-Expression leaves the caller's preferences alone.
 & {
     $ErrorActionPreference = 'Stop'
@@ -5,6 +6,8 @@
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
     $nodeVersion = '24.22.3'
+    $firstPackagedVersion = '0.1.28'
+    $cliEntry = 'node_modules\ohbaby-cli\dist\bin.js'
     $versionPattern = '^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z'
     $utf8NoBom = [Text.UTF8Encoding]::new($false)
     $newline = [Environment]::NewLine
@@ -303,6 +306,11 @@ console.log(clean ? 'clear' : 'notice');
         }
     }
 
+    function Exit-InstallLock([string]$Path) {
+        try { Remove-TreeIfPresent $Path }
+        catch { Write-Warning "Could not remove install lock '$Path'. $($_.Exception.Message)" }
+    }
+
     function Write-Stage([int]$Number, [string]$Text) {
         if ($useColor) {
             Write-Host "[$Number/4]" -ForegroundColor DarkYellow -NoNewline
@@ -343,7 +351,7 @@ console.log(clean ? 'clear' : 'notice');
     # Invoke-WebRequest in Windows PowerShell 5.1 is built on HttpWebRequest and
     # slows large downloads when it reports progress. Reading the response here
     # keeps the same proxy, PAC and TLS behaviour and draws a lighter bar.
-    function Get-NodeDownload([string]$Url, [string]$Destination, [switch]$ShowProgress) {
+    function Get-Download([string]$Url, [string]$Destination, [string]$MirrorVariable, [switch]$ShowProgress) {
         $drawing = $ShowProgress -and $drawProgress
         $drawn = $false
         $color = [Console]::ForegroundColor
@@ -376,7 +384,7 @@ console.log(clean ? 'clear' : 'notice');
                 }
             }
         } catch {
-            throw "Could not download '$Url'. Check your proxy settings or set OHBABY_NODE_MIRROR. $($_.Exception.Message)"
+            throw "Could not download '$Url'. Check your proxy settings or set $MirrorVariable. $($_.Exception.Message)"
         } finally {
             if ($target) { $target.Dispose() }
             if ($source) { $source.Dispose() }
@@ -399,9 +407,40 @@ console.log(clean ? 'clear' : 'notice');
         }
     }
 
+    # Downloads a ZIP archive, checks it against a SHA-256 list and extracts it.
+    function Expand-VerifiedArchive([string]$Url, [string]$Checksums, [string]$Destination, [string]$Label, [string]$MirrorVariable) {
+        $archive = $Url.Substring($Url.LastIndexOf('/') + 1)
+        $pattern = '^([0-9a-fA-F]{64})\s+\*?' + [regex]::Escape($archive) + '\z'
+        $expectedHash = @([IO.File]::ReadLines($Checksums) | ForEach-Object {
+            if ($_ -match $pattern) { $Matches[1] }
+        })
+        if ($expectedHash.Count -ne 1) { throw "The checksum list must name '$archive' exactly once." }
+        $zipPath = Join-Path $Destination $archive
+        Get-Download $Url $zipPath $MirrorVariable -ShowProgress
+        if ((Get-Sha256 $zipPath) -ine $expectedHash[0]) {
+            throw "SHA-256 verification failed for '$archive'."
+        }
+        Write-Host "      $Label  $(Format-Megabytes (Get-Item -LiteralPath $zipPath).Length) MB  verified"
+
+        $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+        # Windows tar builds can convert non-ASCII arguments to the system code page.
+        if ([IO.File]::Exists($tar) -and $Destination -cmatch '^[\x00-\x7F]+\z') {
+            & $tar -xf $zipPath -C $Destination
+            if ($LASTEXITCODE -ne 0) { throw "Could not extract '$zipPath' (tar exit code $LASTEXITCODE)." }
+        } else {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            [IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $Destination)
+        }
+        [IO.File]::Delete($zipPath)
+    }
+
     function Test-ExecutableVersion([string]$Executable, [string]$Expected, [string]$Program) {
         if (-not [IO.File]::Exists($Executable)) { return $false }
         $ErrorActionPreference = 'Continue'
+        if ($env:OHBABY_PREPARE_ONLY -eq '1' -and $env:OHBABY_INSTALL_ARCH) {
+            $arch = & $Executable -p process.arch 2>$null
+            if ($LASTEXITCODE -ne 0 -or $arch -cne $env:OHBABY_INSTALL_ARCH) { return $false }
+        }
         if ($Program) { $output = & $Executable $Program --version 2>$null }
         else { $output = & $Executable --version 2>$null }
         return ($LASTEXITCODE -eq 0 -and ($output -join $newline).Trim() -ceq $Expected)
@@ -418,81 +457,107 @@ console.log(clean ? 'clear' : 'notice');
         return $version
     }
 
-    function Initialize-Node([string]$RuntimeDir, [string]$Architecture, [string]$Mirror) {
-        $destination = Join-Path $RuntimeDir "node-v$nodeVersion"
-        if ($null -ne (Get-PathAttributes $destination)) {
+    # Returns the installed runtime, or a verified copy in $Staging that is ready to move.
+    function Get-NodeRuntime([string]$Destination, [string]$Staging, [string]$Architecture, [string]$Mirror) {
+        if ($null -ne (Get-PathAttributes $Destination)) {
             Write-Stage 2 "Node.js $nodeVersion is already present"
-            if (-not (Test-ExecutableVersion (Join-Path $destination 'node.exe') "v$nodeVersion")) {
-                throw "Existing Node.js runtime at '$destination' failed its version check."
+            if (-not (Test-ExecutableVersion (Join-Path $Destination 'node.exe') "v$nodeVersion")) {
+                throw "Existing Node.js runtime at '$Destination' failed its version check."
             }
-            return $destination
+            return $Destination
         }
 
-        $partial = Join-Path $RuntimeDir ".node-v$nodeVersion.partial"
-        Remove-TreeIfPresent $partial
-        [void][IO.Directory]::CreateDirectory($partial)
+        Remove-TreeIfPresent $Staging
+        [void][IO.Directory]::CreateDirectory($Staging)
         $name = "node-v$nodeVersion-win-$Architecture"
-        $archive = "$name.zip"
-        $zipPath = Join-Path $partial $archive
-        $checksums = Join-Path $partial 'SHASUMS256.txt'
+        $checksums = Join-Path $Staging 'SHASUMS256.txt'
         $from = "$($Mirror.TrimEnd('/'))/v$nodeVersion"
         Write-Stage 2 "Downloading Node.js $nodeVersion for win-$Architecture"
-        Get-NodeDownload "$from/$archive" $zipPath -ShowProgress
-        Get-NodeDownload "$from/SHASUMS256.txt" $checksums
-        $pattern = '^([0-9a-fA-F]{64})\s+\*?' + [regex]::Escape($archive) + '\z'
-        $expectedHash = @([IO.File]::ReadLines($checksums) | ForEach-Object {
-            if ($_ -match $pattern) { $Matches[1] }
-        })
-        if ($expectedHash.Count -ne 1 -or (Get-Sha256 $zipPath) -ine $expectedHash[0]) {
-            throw "SHA-256 verification failed for '$archive'."
-        }
-        Write-Host "      Node.js $nodeVersion  $(Format-Megabytes (Get-Item -LiteralPath $zipPath).Length) MB  verified"
-
-        $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-        # Windows tar builds can convert non-ASCII arguments to the system code page.
-        if ([IO.File]::Exists($tar) -and $partial -cmatch '^[\x00-\x7F]+\z') {
-            & $tar -xf $zipPath -C $partial
-            if ($LASTEXITCODE -ne 0) { throw "Could not extract '$zipPath' (tar exit code $LASTEXITCODE)." }
-        } else {
-            Add-Type -AssemblyName System.IO.Compression.FileSystem
-            [IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $partial)
-        }
-        $extracted = Join-Path $partial $name
+        Get-Download "$from/SHASUMS256.txt" $checksums 'OHBABY_NODE_MIRROR'
+        Expand-VerifiedArchive "$from/$name.zip" $checksums $Staging "Node.js $nodeVersion" 'OHBABY_NODE_MIRROR'
+        $extracted = Join-Path $Staging $name
         if (-not (Test-ExecutableVersion (Join-Path $extracted 'node.exe') "v$nodeVersion")) {
             throw "The downloaded Node.js runtime failed its version check."
         }
-        [IO.Directory]::Move($extracted, $destination)
-        try { Remove-TreeIfPresent $partial }
-        catch { Write-Warning "Could not remove temporary directory '$partial'. $($_.Exception.Message)" }
+        return $extracted
+    }
+
+    function Initialize-Node([string]$RuntimeDir, [string]$Architecture, [string]$Mirror) {
+        $destination = Join-Path $RuntimeDir "node-v$nodeVersion"
+        $partial = Join-Path $RuntimeDir ".node-v$nodeVersion.partial"
+        $verified = Get-NodeRuntime $destination $partial $Architecture $Mirror
+        if ($verified -cne $destination) {
+            [IO.Directory]::Move($verified, $destination)
+            try { Remove-TreeIfPresent $partial }
+            catch { Write-Warning "Could not remove temporary directory '$partial'. $($_.Exception.Message)" }
+        }
         return $destination
     }
 
-    function Install-Release([string]$ReleaseDir, [string]$RuntimeDir, [string]$Node, [string]$Npm, [string]$Version) {
-        $bin = 'node_modules\ohbaby-cli\dist\bin.js'
-        $nodePattern = '^[0-9]+\.[0-9]+\.[0-9]+\z'
+    # Ranks a prerelease below its release. Prereleases of one version rank equal.
+    function Get-VersionRank([string]$Version) {
+        $number, $label = $Version -split '-', 2
+        $final = if ($label) { 0 } else { 1 }
+        return [version]"$number.$final"
+    }
+
+    # Other releases and platforms still install from npm.
+    function Test-PackagedRelease([string]$Version, [string]$Architecture) {
+        return ($Architecture -ceq 'x64' -and (Get-VersionRank $Version) -ge (Get-VersionRank $firstPackagedVersion))
+    }
+
+    function Expand-ReleasePackage([string]$Destination, [string]$Version, [string]$Architecture) {
+        $base = $env:OHBABY_RELEASE_BASE_URL
+        if (-not $base) { $base = 'https://github.com/diverHansun/ohbaby-agent/releases/download' }
+        $from = "$($base.TrimEnd('/'))/v$Version"
+        $downloaded = Join-Path $Destination 'SHA256SUMS'
+        $checksums = $env:OHBABY_RELEASE_SUMS
+        if (-not $checksums) {
+            $checksums = $downloaded
+            Get-Download "$from/SHA256SUMS" $checksums 'OHBABY_RELEASE_BASE_URL'
+        }
+        Expand-VerifiedArchive "$from/ohbaby-cli-$Version-win32-$Architecture.zip" $checksums $Destination "ohbaby $Version" 'OHBABY_RELEASE_BASE_URL'
+        [IO.File]::Delete($downloaded)
+    }
+
+    # Fills $Directory with a release and runs it once. Only releases without a package use npm.
+    function New-Release([string]$Directory, [string]$Version, [string]$Architecture, [string]$Node, [string]$Npm) {
+        Remove-TreeIfPresent $Directory
+        [void][IO.Directory]::CreateDirectory($Directory)
+        if (Test-PackagedRelease $Version $Architecture) {
+            Expand-ReleasePackage $Directory $Version $Architecture
+        } else {
+            $ErrorActionPreference = 'Continue'
+            & $Node $Npm install --global=false --prefix $Directory --ignore-scripts --omit=dev --include=optional --no-audit --no-fund "ohbaby-cli@$Version"
+            if ($LASTEXITCODE -ne 0) { throw "npm could not install ohbaby-cli@$Version (exit code $LASTEXITCODE)." }
+            $ErrorActionPreference = 'Stop'
+        }
+        [IO.File]::WriteAllText((Join-Path $Directory 'node-version'), "$nodeVersion$newline", $utf8NoBom)
+        if (-not (Test-ExecutableVersion $Node $Version (Join-Path $Directory $cliEntry))) {
+            throw "ohbaby-cli@$Version failed its version check."
+        }
+    }
+
+    function Test-Release([string]$ReleaseDir, [string]$RuntimeDir, [string]$Version) {
+        try {
+            $releaseNode = Read-VersionPointer (Join-Path $ReleaseDir 'node-version') '^[0-9]+\.[0-9]+\.[0-9]+\z'
+            if (-not $releaseNode) { return $false }
+            return (Test-ExecutableVersion (Join-Path $RuntimeDir "node-v$releaseNode\node.exe") $Version (Join-Path $ReleaseDir $cliEntry))
+        } catch {
+            return $false
+        }
+    }
+
+    function Install-Release([string]$ReleaseDir, [string]$RuntimeDir, [string]$Architecture, [string]$Node, [string]$Npm, [string]$Version) {
         if ($null -ne (Get-PathAttributes $ReleaseDir)) {
             Write-Stage 3 "ohbaby $Version is already installed"
-            $releaseNode = Read-VersionPointer (Join-Path $ReleaseDir 'node-version') $nodePattern
-            if ($releaseNode -and
-                (Test-ExecutableVersion (Join-Path $RuntimeDir "node-v$releaseNode\node.exe") $Version (Join-Path $ReleaseDir $bin))) {
-                return
-            }
+            if (Test-Release $ReleaseDir $RuntimeDir $Version) { return }
             throw "Existing release at '$ReleaseDir' failed its version check. Keep any working release and remove the broken release before retrying."
         }
 
         Write-Stage 3 "Installing ohbaby $Version"
         $partial = "$ReleaseDir.partial"
-        Remove-TreeIfPresent $partial
-        [void][IO.Directory]::CreateDirectory($partial)
-        & {
-            $ErrorActionPreference = 'Continue'
-            & $Node $Npm install --global=false --prefix $partial --ignore-scripts --omit=dev --include=optional --no-audit --no-fund "ohbaby-cli@$Version"
-            if ($LASTEXITCODE -ne 0) { throw "npm could not install ohbaby-cli@$Version (exit code $LASTEXITCODE)." }
-        }
-        [IO.File]::WriteAllText((Join-Path $partial 'node-version'), "$nodeVersion$newline", $utf8NoBom)
-        if (-not (Test-ExecutableVersion $Node $Version (Join-Path $partial $bin))) {
-            throw "ohbaby-cli@$Version failed its version check."
-        }
+        New-Release $partial $Version $Architecture $Node $Npm
         [IO.Directory]::Move($partial, $ReleaseDir)
     }
 
@@ -564,29 +629,25 @@ public static extern System.IntPtr SendMessageTimeout(System.IntPtr hwnd, uint m
         return $changed
     }
 
-    function Clear-OldDirectories([string]$Root, [string]$Pattern, [string[]]$Keep) {
+    function Move-ToTrash([string]$Path) {
+        $trash = Join-Path ([IO.Path]::GetDirectoryName($Path)) ".trash-$([IO.Path]::GetFileName($Path))-$PID"
+        Remove-TreeIfPresent $trash
+        [IO.Directory]::Move($Path, $trash)
+    }
+
+    function Move-OldDirectories([string]$Root, [string]$Pattern, [string[]]$Keep) {
         foreach ($path in [IO.Directory]::GetDirectories($Root)) {
             $name = [IO.Path]::GetFileName($path)
-            $trash = $path
-            try {
-                if ($name -cnotlike '.trash-*') {
-                    if ($name -cnotmatch $Pattern -or $Keep -contains $name) { continue }
-                    $trash = Join-Path $Root ".trash-$name-$PID"
-                    Remove-TreeIfPresent $trash
-                    [IO.Directory]::Move($path, $trash)
-                }
-                Remove-TreeIfPresent $trash
-            } catch {
-                Write-Warning "Could not clean up '$path'. A later update can retry. $($_.Exception.Message)"
-            }
+            if ($name -cnotmatch $Pattern -or $Keep -contains $name) { continue }
+            try { Move-ToTrash $path }
+            catch { Write-Warning "Could not clean up '$path'. A later update can retry. $($_.Exception.Message)" }
         }
     }
 
-    function Clear-OldReleases([string]$Releases, [string]$Runtime, [string]$Version, [string]$Previous) {
-        $keep = @($Version)
-        if ($Previous) { $keep += $Previous }
-        Clear-OldDirectories $Releases ($versionPattern.Replace('\z', '(?:\.partial)?\z')) $keep
-        $nodes = foreach ($release in $keep) {
+    # Only renames, which keeps the install lock short. Get-Trash lists what to delete.
+    function Move-OldReleases([string]$Releases, [string]$Runtime, [string[]]$Keep) {
+        Move-OldDirectories $Releases ($versionPattern.Replace('\z', '(?:\.partial)?\z')) $Keep
+        $nodes = foreach ($release in $Keep) {
             try {
                 $record = Read-VersionPointer (Join-Path $Releases "$release\node-version") '^[0-9]+\.[0-9]+\.[0-9]+\z'
             } catch {
@@ -595,7 +656,152 @@ public static extern System.IntPtr SendMessageTimeout(System.IntPtr hwnd, uint m
             }
             if ($record) { "node-v$record" }
         }
-        Clear-OldDirectories $Runtime '^node-v[0-9]+\.[0-9]+\.[0-9]+\z' @($nodes)
+        Move-OldDirectories $Runtime '^node-v[0-9]+\.[0-9]+\.[0-9]+\z' (@("node-v$nodeVersion") + @($nodes))
+    }
+
+    # Lists renamed directories and the staging of preparations that no longer run.
+    function Get-Trash([string[]]$Roots) {
+        foreach ($root in $Roots) {
+            foreach ($path in [IO.Directory]::GetDirectories($root)) {
+                $name = [IO.Path]::GetFileName($path)
+                if ($name -clike '.trash-*' -or
+                    ($name -cmatch '^\.prepare-([1-9][0-9]{0,8})\z' -and -not (Test-ProcessPresent $Matches[1]))) {
+                    $path
+                }
+            }
+        }
+    }
+
+    # The pointer does not record the previous release. Assume the newest one below
+    # the current version. A higher version kept after a downgrade may also be in use.
+    function Get-ReleasesToKeep([string]$Releases, [string]$Current, [string]$Target) {
+        $names = @([IO.Directory]::GetDirectories($Releases) |
+            ForEach-Object { [IO.Path]::GetFileName($_) } |
+            Where-Object { $_ -cmatch $versionPattern })
+        $rank = Get-VersionRank $Current
+        $previous = $names | ForEach-Object { Get-VersionRank $_ } | Where-Object { $_ -lt $rank } |
+            Sort-Object -Descending | Select-Object -First 1
+        $switched = [IO.File]::GetLastWriteTimeUtc((Join-Path $Releases '..\current'))
+        $names = @($names | Where-Object {
+            $v = Get-VersionRank $_
+            $v -in @($rank, $previous) -or
+                ($v -gt $rank -and [IO.File]::GetLastWriteTimeUtc((Join-Path $Releases "$_\node-version")) -le $switched)
+        })
+        return @($Current, $Target) + $names
+    }
+
+    # Deletes old files beside the download, so the result does not wait for a slow disk.
+    function Start-TrashRemoval([string[]]$Paths) {
+        $quoted = @($Paths | Where-Object {
+            $_ -and -not ((Get-PathAttributes $_) -band [IO.FileAttributes]::ReparsePoint)
+        } | Select-Object -First 8 | ForEach-Object { '"' + $_ + '"' })
+        if (-not $quoted) { return }
+        $start = New-Object Diagnostics.ProcessStartInfo
+        $start.FileName = Join-Path $env:SystemRoot 'System32\cmd.exe'
+        # An environment variable keeps special characters in the paths out of cmd.exe parsing.
+        $start.Arguments = '/d /v:off /c rd /s /q %OHBABY_TRASH% >nul 2>nul'
+        $start.WorkingDirectory = $env:SystemRoot
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        try {
+            $env:OHBABY_TRASH = $quoted -join ' '
+            return [Diagnostics.Process]::Start($start)
+        } finally {
+            $env:OHBABY_TRASH = $null
+        }
+    }
+
+    # Call this with the install lock held.
+    function Assert-CurrentVersion([string]$InstallDir, [string]$Expected) {
+        $actual = Read-VersionPointer (Join-Path $InstallDir 'current')
+        if ($actual -cne $Expected -or -not [IO.File]::Exists((Join-Path $InstallDir "releases\$Expected\$cliEntry"))) {
+            throw "The installation at '$InstallDir' is no longer ohbaby $Expected. Nothing was prepared."
+        }
+    }
+
+    # Stages, checks and publishes a release while the installed one stays in use.
+    # Must not write the current pointer, the launcher or PATH.
+    function Invoke-OhbabyPrepare([string]$InstallDir, [string]$Architecture, [string]$NodeMirror, [string]$Version) {
+        $expected = $env:OHBABY_EXPECTED_CURRENT
+        if ($Version -cnotmatch $versionPattern -or $expected -cnotmatch $versionPattern) {
+            throw 'To prepare a release, set OHBABY_INSTALL_VERSION and OHBABY_EXPECTED_CURRENT to exact versions.'
+        }
+        if ($env:OHBABY_INSTALL_ARCH -and $env:OHBABY_INSTALL_ARCH -cne $Architecture) {
+            throw 'The installed CLI uses a different architecture.'
+        }
+        if ($Version -ceq $expected) { throw "ohbaby $Version is already the current version." }
+        if (-not (Test-PackagedRelease $Version $Architecture)) {
+            throw "ohbaby $Version has no package for win32-$Architecture."
+        }
+        $lock = "$InstallDir.lock"
+        $releases = Join-Path $InstallDir 'releases'
+        $runtime = Join-Path $InstallDir 'runtime'
+        $releaseDir = Join-Path $releases $Version
+        $nodeDir = Join-Path $runtime "node-v$nodeVersion"
+        # Uninstall can remove the installation while the lock is free.
+        # Unpacking beside the installation cannot recreate it.
+        $work = "$InstallDir.prepare-$PID-$([IO.Path]::GetRandomFileName())"
+        $stagedRelease = Join-Path $work 'release'
+        $stagedNode = Join-Path $work 'node'
+        $cleaner = $null
+        try {
+            # Refuse a busy or changed installation before downloading anything.
+            Enter-InstallLock $lock
+            try {
+                Assert-CurrentVersion $InstallDir $expected
+                [void][IO.Directory]::CreateDirectory($runtime)
+                try { Move-OldReleases $releases $runtime (Get-ReleasesToKeep $releases $expected $Version) }
+                catch { Write-Warning "Could not clean up old releases. $($_.Exception.Message)" }
+            } finally {
+                Exit-InstallLock $lock
+            }
+            try {
+                # Only collect our own abandoned siblings. A live PID or a link is left alone.
+                $parent = [IO.Path]::GetDirectoryName($InstallDir)
+                $leaf = [IO.Path]::GetFileName($InstallDir)
+                $pattern = '^' + [regex]::Escape($leaf) + '\.prepare-([1-9][0-9]{0,8})-[a-z0-9]{8}\.[a-z0-9]{3}\z'
+                $abandoned = foreach ($path in [IO.Directory]::GetDirectories($parent, "$leaf.prepare-*")) {
+                    if ([IO.Path]::GetFileName($path) -cmatch $pattern -and -not (Test-ProcessPresent $Matches[1])) { $path }
+                }
+                $cleaner = Start-TrashRemoval (@($abandoned) + @(Get-Trash @($releases, $runtime)))
+            }
+            catch { Write-Warning "Could not clean up old releases. $($_.Exception.Message)" }
+
+            $ready = Test-Release $releaseDir $runtime $Version
+            if ($ready) {
+                Write-Stage 3 "ohbaby $Version is already prepared"
+            } else {
+                $verifiedNode = Get-NodeRuntime $nodeDir $stagedNode $Architecture $NodeMirror
+                Write-Stage 3 "Preparing ohbaby $Version"
+                New-Release $stagedRelease $Version $Architecture (Join-Path $verifiedNode 'node.exe')
+            }
+
+            Enter-InstallLock $lock
+            try {
+                Assert-CurrentVersion $InstallDir $expected
+                if ($ready) {
+                    if ($null -eq (Get-PathAttributes $releaseDir)) { throw "'$releaseDir' was removed. Try again." }
+                } else {
+                    if ($null -eq (Get-PathAttributes $nodeDir)) { [IO.Directory]::Move($verifiedNode, $nodeDir) }
+                    # Another preparation may have published the same release in the meantime.
+                    if ($null -ne (Get-PathAttributes $releaseDir) -and -not (Test-Release $releaseDir $runtime $Version)) {
+                        Move-ToTrash $releaseDir
+                    }
+                    if ($null -eq (Get-PathAttributes $releaseDir)) { [IO.Directory]::Move($stagedRelease, $releaseDir) }
+                }
+            } finally {
+                Exit-InstallLock $lock
+            }
+            Write-Host "Prepared ohbaby $Version. ohbaby $expected is still the current version."
+        } finally {
+            if ($cleaner) {
+                # The next preparation deletes what is left.
+                try { if (-not $cleaner.HasExited) { $cleaner.Kill() } } catch { }
+                $cleaner.Dispose()
+            }
+            try { Remove-TreeIfPresent $work }
+            catch { Write-Warning "Could not remove temporary directory '$work'. $($_.Exception.Message)" }
+        }
     }
 
     function Find-NpmOhbabyPrefix {
@@ -703,6 +909,11 @@ public static extern System.IntPtr SendMessageTimeout(System.IntPtr hwnd, uint m
         if ($requested -cne 'latest' -and $requested -cnotmatch $versionPattern) {
             throw 'OHBABY_INSTALL_VERSION must be an exact version or latest.'
         }
+        if ($env:OHBABY_PREPARE_ONLY) {
+            if ($env:OHBABY_PREPARE_ONLY -cne '1') { throw 'OHBABY_PREPARE_ONLY must be 1 or unset.' }
+            Invoke-OhbabyPrepare $installDir $architecture $mirror $requested
+            return
+        }
 
         $daemonRecords = Get-DaemonSnapshot $configHome
         Assert-DaemonStopped $configHome $installDir @(Read-VersionPointer (Join-Path $installDir 'current'))
@@ -720,8 +931,11 @@ public static extern System.IntPtr SendMessageTimeout(System.IntPtr hwnd, uint m
             $privateNode = Initialize-Node $runtime $architecture $mirror
             $node = Join-Path $privateNode 'node.exe'
             $npm = Join-Path $privateNode 'node_modules\npm\bin\npm-cli.js'
-            $version = Resolve-InstallVersion $node $npm $requested
-            Install-Release (Join-Path $releases $version) $runtime $node $npm $version
+            $version = $requested
+            if ($requested -ceq 'latest' -or -not (Test-PackagedRelease $requested $architecture)) {
+                $version = Resolve-InstallVersion $node $npm $requested
+            }
+            Install-Release (Join-Path $releases $version) $runtime $architecture $node $npm $version
             Write-Stage 4 "Activating ohbaby $version"
             Install-Launcher $binDir
             if ($version -cne $previous) {
@@ -743,7 +957,11 @@ public static extern System.IntPtr SendMessageTimeout(System.IntPtr hwnd, uint m
             }
             if ($switched) {
                 $stage = 'clean up previous releases'
-                Clear-OldReleases $releases $runtime $version $previous
+                Move-OldReleases $releases $runtime @(@($version, $previous) | Where-Object { $_ })
+                foreach ($path in Get-Trash @($releases, $runtime)) {
+                    try { Remove-TreeIfPresent $path }
+                    catch { Write-Warning "Could not clean up '$path'. A later update can retry. $($_.Exception.Message)" }
+                }
             }
             $stage = 'handle the existing npm installation'
             Remove-OldNpmInstall $npmPrefix $configHome $installDir @($version, $previous) $node $npm
@@ -764,8 +982,7 @@ public static extern System.IntPtr SendMessageTimeout(System.IntPtr hwnd, uint m
             }
             throw
         } finally {
-            try { Remove-TreeIfPresent $lock }
-            catch { Write-Warning "Could not remove install lock '$lock'. $($_.Exception.Message)" }
+            Exit-InstallLock $lock
         }
     }
 
