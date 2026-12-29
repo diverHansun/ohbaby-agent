@@ -7,6 +7,9 @@ import { createTerminalPty, type TerminalPty } from "./pty.js";
 
 import * as processTree from "./process-tree.js";
 import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import type { Socket } from "node:net";
+import type { Worker } from "node:worker_threads";
 
 const opened: TerminalPty[] = [];
 const windows = process.platform === "win32";
@@ -137,6 +140,29 @@ it("cleans a paused shell and shares simultaneous termination", async () => {
 });
 // Real ConPTY and Job evidence exists only on Windows.
 const itWindows = it.runIf(windows);
+// Also fails if a node-pty upgrade renames the internals that pty.ts releases.
+itWindows(
+  "releases the output worker and input pipe after a natural exit",
+  async () => {
+    const { pty } = await open();
+    const { inSocket, _conoutSocketWorker: output } = (
+      pty as unknown as {
+        native: {
+          _agent: {
+            inSocket: Socket;
+            _conoutSocketWorker: { _worker: Worker };
+          };
+        };
+      }
+    ).native._agent;
+    const released = once(output._worker, "exit");
+    pty.write("exit\r");
+    await released;
+    await pty.terminate();
+    expect(inSocket.destroyed).toBe(true);
+  },
+  15_000,
+);
 // Base64 keeps the script clear of PowerShell quoting and of the echoed input.
 function nodeCommand(script: string): string {
   const encoded = Buffer.from(script).toString("base64");

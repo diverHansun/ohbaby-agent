@@ -49,6 +49,10 @@ jobs:
       - name: Unit tests
         run: pnpm test:unit
 
+      - name: Windows terminal lifecycle
+        if: runner.os == 'Windows'
+        run: pnpm exec vitest run packages/ohbaby-server/src/terminal/pty.integration.test.ts
+
       - name: Glob process cleanup contracts
         run: pnpm exec vitest run packages/ohbaby-agent/src/tools/glob-cleanup.contract.test.ts
 
