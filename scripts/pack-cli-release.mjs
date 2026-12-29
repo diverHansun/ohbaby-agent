@@ -1,10 +1,14 @@
 // Pack the staged production dependencies as the standalone CLI download.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
+  closeSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   rmSync,
   statSync,
@@ -46,19 +50,46 @@ export function packCli(
 ) {
   assert.equal(basename(modules), "node_modules");
   const root = dirname(modules);
-  const archive = join(resolve(out), cliArchiveName(version, platform));
+  const name = cliArchiveName(version, platform);
+  const archive = join(resolve(out), name);
+  // Windows tar arguments are limited to the system code page, so give it an ASCII
+  // name in its working directory. Writing to stdout would pad the ZIP with zeros.
+  const local = process.platform === "win32" && randomUUID() + "-" + name;
   // stage.mjs already removed links, source maps and declarations for both packages.
   mkdirSync(out, { recursive: true });
-  execFileSync(
-    tar,
-    [...(tarOptions[process.platform] ?? []), "-acf", archive, "node_modules"],
-    {
-      cwd: root,
-      env: { ...process.env, COPYFILE_DISABLE: "1" },
-      stdio: "inherit",
-    },
-  );
+  try {
+    execFileSync(
+      tar,
+      [
+        ...(tarOptions[process.platform] ?? []),
+        "-acf",
+        local || archive,
+        "node_modules",
+      ],
+      {
+        cwd: root,
+        env: { ...process.env, COPYFILE_DISABLE: "1" },
+        stdio: "inherit",
+      },
+    );
+    if (local) copyFileSync(join(root, local), archive);
+  } finally {
+    if (local) rmSync(join(root, local), { force: true });
+  }
   return archive;
+}
+
+// Read from stdin for the same reason. GNU tar does not detect gzip there.
+export function unpackCli(archive, to) {
+  const input = openSync(archive, "r");
+  try {
+    execFileSync(tar, [process.platform === "linux" ? "-xzf" : "-xf", "-"], {
+      cwd: to,
+      stdio: [input, "inherit", "inherit"],
+    });
+  } finally {
+    closeSync(input);
+  }
 }
 
 // Run outside the checkout so nothing resolves from the workspace. --help loads
@@ -66,7 +97,7 @@ export function packCli(
 export function checkCliArchive(archive, version = product.version) {
   const temp = mkdtempSync(join(tmpdir(), "ohbaby-cli-check-"));
   try {
-    execFileSync(tar, ["-xf", archive, "-C", temp], { stdio: "inherit" });
+    unpackCli(archive, temp);
     assert.deepEqual(readdirSync(temp), ["node_modules"]);
     const dist = join(temp, "node_modules/ohbaby-cli/dist");
     // None of the commands below notices a build without the Web UI.

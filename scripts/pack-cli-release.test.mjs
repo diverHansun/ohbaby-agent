@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -17,6 +17,7 @@ import {
   cliArchiveName,
   cliPlatforms,
   packCli,
+  unpackCli,
 } from "./pack-cli-release.mjs";
 
 const version = "0.1.28";
@@ -68,15 +69,15 @@ test("keeps staged files and executables", options, (t) => {
   chmodSync(join(modules, "agent/bin/tool"), 0o755);
   const archive = packCli(modules, out, version);
   assert.equal(archive, join(out, cliArchiveName(version, native)));
+  assert.deepEqual(readdirSync(dirname(modules)).sort(), [
+    "node_modules",
+    "out",
+  ]);
   checkCliArchive(archive, version);
 
   const to = join(out, "unpacked");
   mkdirSync(to);
-  const tar =
-    process.platform === "win32"
-      ? join(process.env.SystemRoot, "System32", "tar.exe")
-      : "tar";
-  execFileSync(tar, ["-xf", archive, "-C", to]);
+  unpackCli(archive, to);
   const has = (name) => existsSync(join(to, "node_modules", name));
   assert(has("lodash.map/index.js") && has(".hidden/file"));
   if (process.platform !== "win32")
