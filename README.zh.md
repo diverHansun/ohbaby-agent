@@ -37,13 +37,15 @@
 
 | 平台 | 桌面版下载 |
 | --- | --- |
-| macOS（Apple 芯片） | [DMG](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/ohbaby-0.1.27-mac-arm64.dmg) · [ZIP](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/ohbaby-0.1.27-mac-arm64.zip) |
-| Windows x64 | [EXE](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/ohbaby-0.1.27-win-x64.exe) |
-| Linux（Ubuntu） | [x64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/ohbaby-0.1.27-linux-amd64.deb) · [ARM64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/ohbaby-0.1.27-linux-arm64.deb) |
+| macOS（Apple 芯片） | [DMG](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.28/ohbaby-agent-0.1.28-mac-arm64.dmg) · [ZIP](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.28/ohbaby-agent-0.1.28-mac-arm64.zip) |
+| Windows x64 | [EXE](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.28/ohbaby-agent-0.1.28-win-x64.exe) |
+| Linux（Ubuntu） | [x64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.28/ohbaby-agent-0.1.28-linux-amd64.deb) · [ARM64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.28/ohbaby-agent-0.1.28-linux-arm64.deb) |
 
 桌面版可独立运行。你可以在 **Settings → About** 检查更新，也可以手动安装上方的新版。需要终端或 Web 界面时，请[单独安装 CLI](#终端和-web-界面)。
 
-macOS 版未经 Apple 公证，Windows 安装包未签名。打开前请核对 [SHA-256 校验值](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/SHA256SUMS)。
+**Mac 用户手动升级时请注意**，v0.1.28 起应用文件改名为 `ohbaby-agent.app`。请先退出旧版，将“应用程序”里的 `ohbaby.app` 移到废纸篓，再拖入新版。保留原有用户数据目录。
+
+macOS 版未经 Apple 公证，Windows 安装包未签名。打开前请核对 [SHA-256 校验值](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.28/SHA256SUMS)。
 
 ### 终端和 Web 界面
 

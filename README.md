@@ -37,13 +37,15 @@
 
 | Platform | Desktop download |
 | --- | --- |
-| macOS (Apple silicon) | [DMG](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/ohbaby-0.1.27-mac-arm64.dmg) · [ZIP](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/ohbaby-0.1.27-mac-arm64.zip) |
-| Windows x64 | [EXE](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/ohbaby-0.1.27-win-x64.exe) |
-| Linux (Ubuntu) | [x64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/ohbaby-0.1.27-linux-amd64.deb) · [ARM64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/ohbaby-0.1.27-linux-arm64.deb) |
+| macOS (Apple silicon) | [DMG](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.28/ohbaby-agent-0.1.28-mac-arm64.dmg) · [ZIP](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.28/ohbaby-agent-0.1.28-mac-arm64.zip) |
+| Windows x64 | [EXE](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.28/ohbaby-agent-0.1.28-win-x64.exe) |
+| Linux (Ubuntu) | [x64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.28/ohbaby-agent-0.1.28-linux-amd64.deb) · [ARM64 DEB](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.28/ohbaby-agent-0.1.28-linux-arm64.deb) |
 
 The desktop app runs on its own. To update it, go to **Settings → About** or use the installer above. For the terminal and web UI, [install the CLI separately](#terminal-and-web-ui).
 
-The macOS app isn't notarized, and the Windows installer is unsigned. Check your download against the [SHA-256 checksums](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.27/SHA256SUMS) before opening it.
+**Manual upgrade on Mac.** Starting with v0.1.28, the app file is named `ohbaby-agent.app`. Quit the old app and move `ohbaby.app` from Applications to the Trash before dragging in the new app. Keep your data directory.
+
+The macOS app isn't notarized, and the Windows installer is unsigned. Check your download against the [SHA-256 checksums](https://github.com/diverHansun/ohbaby-agent/releases/download/v0.1.28/SHA256SUMS) before opening it.
 
 ### Terminal and web UI
 
