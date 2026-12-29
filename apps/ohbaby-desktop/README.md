@@ -82,6 +82,10 @@ pnpm desktop:e2e
 
 [桌面候选包工作流](../../.github/workflows/desktop.yml) 只生成和测试候选包，不创建 Release，不发布 npm。各平台使用同一份含四个远端程序的 Exec 压缩包，版本规则见[执行器发行方案](../../docs/plans/2026-12-22-ohbaby-exec-release.md#07-b版本和-npm-包)。
 
+从 v0.1.28 起，桌面安装包统一命名为 `ohbaby-agent-<版本>-<系统>-<架构>.<扩展名>`，例如 `ohbaby-agent-0.1.28-mac-arm64.dmg`。菜单和窗口标题沿用 `ohbaby agent`。
+
+macOS 应用文件从 `ohbaby.app` 改为 `ohbaby-agent.app`。从旧版手动升级时，直接拖入新版可能会保留两份应用。请先退出旧版，将“应用程序”中的 `ohbaby.app` 移到废纸篓，再拖入新版。保留原有用户数据目录。
+
 | 目标 | 文件 | 后端运行方式 |
 | --- | --- | --- |
 | macOS ARM64 | DMG 和 ZIP | Electron 的 Node 模式，开发包使用临时签名，正式更新包使用固定证书，未经 Apple 公证 |

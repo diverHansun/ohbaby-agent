@@ -151,7 +151,7 @@ console.log(${JSON.stringify(version)});
     await exec("tar", ["-czf", archive, "-C", content, "node_modules"]);
     await writeFile(
       join(directory, "SHA256SUMS"),
-      `${"0".repeat(64)}  ohbaby-${version}-mac-arm64.dmg\n${await sha256(archive)}  ${packageName(version)}\n`,
+      `${"0".repeat(64)}  ohbaby-agent-${version}-mac-arm64.dmg\n${await sha256(archive)}  ${packageName(version)}\n`,
     );
     return directory;
   }

@@ -13,7 +13,7 @@ const require = createRequire(import.meta.url);
 const config =
   require.resolve("../apps/ohbaby-desktop/electron-builder.config.cjs");
 const fingerprint = "a1".repeat(20);
-const version = "0.1.26";
+const version = "0.1.28";
 const hash = (data, algorithm, encoding) =>
   createHash(algorithm).update(data).digest(encoding);
 
@@ -42,7 +42,7 @@ function candidate(t, scripts = installers) {
     ["latest-linux-arm64.yml", ["linux-arm64.deb"]],
   ]) {
     const files = suffixes.map((suffix) => {
-      const url = "ohbaby-" + version + "-" + suffix;
+      const url = "ohbaby-agent-" + version + "-" + suffix;
       put(url, suffix);
       if (!suffix.endsWith(".deb")) put(url + ".blockmap", "map");
       return {
@@ -73,9 +73,9 @@ test("accepts the complete release and rejects missing manifests, installers and
   await checkReleaseFiles(dir, version);
   for (const name of [
     "latest-linux-arm64.yml",
-    "ohbaby-0.1.26-mac-arm64.dmg",
-    "ohbaby-0.1.26-win-x64.exe.blockmap",
-    "ohbaby-cli-0.1.26-linux-arm64.tar.gz",
+    "ohbaby-agent-0.1.28-mac-arm64.dmg",
+    "ohbaby-agent-0.1.28-win-x64.exe.blockmap",
+    "ohbaby-cli-0.1.28-linux-arm64.tar.gz",
     "install.ps1",
     "SHA256SUMS",
   ]) {
@@ -96,15 +96,18 @@ test("rejects mismatched versions, target URLs and checksums", async (t) => {
   writeFileSync(path, JSON.stringify(info));
   await assert.rejects(checkReleaseFiles(dir, version), /files/);
   const badInstaller = candidate(t);
-  writeFileSync(join(badInstaller, "ohbaby-0.1.26-win-x64.exe"), "wrong");
+  writeFileSync(join(badInstaller, "ohbaby-agent-0.1.28-win-x64.exe"), "wrong");
   await assert.rejects(checkReleaseFiles(badInstaller, version), /sha512/);
   const badMap = candidate(t);
-  writeFileSync(join(badMap, "ohbaby-0.1.26-mac-arm64.zip.blockmap"), "wrong");
+  writeFileSync(
+    join(badMap, "ohbaby-agent-0.1.28-mac-arm64.zip.blockmap"),
+    "wrong",
+  );
   await assert.rejects(checkReleaseFiles(badMap, version), /sha256/);
 });
 
 test("requires exactly one listed and intact CLI archive for each platform", async (t) => {
-  const name = "ohbaby-cli-0.1.26-win32-x64.zip";
+  const name = "ohbaby-cli-0.1.28-win32-x64.zip";
   const edited = (edit) => {
     const dir = candidate(t);
     const path = join(dir, "SHA256SUMS");
@@ -115,7 +118,7 @@ test("requires exactly one listed and intact CLI archive for each platform", asy
   };
   await assert.rejects(
     edited((lines, index) => lines.toSpliced(index, 1)),
-    /Missing from SHA256SUMS: ohbaby-cli-0\.1\.26-win32-x64\.zip/,
+    /Missing from SHA256SUMS: ohbaby-cli-0\.1\.28-win32-x64\.zip/,
   );
   await assert.rejects(
     edited((lines, index) => [...lines, lines[index]]),
@@ -189,18 +192,33 @@ test("macOS designated requirement must pin the expected signing certificate", (
   assert.throws(() => checkRequirement("", ""), /OHBABY_MAC_CERT_SHA1/);
 });
 
-test("test feed is loopback-only, and configuring a certificate forces signing", () => {
-  function build(env = {}) {
-    const saved = process.env;
-    try {
-      process.env = env;
-      delete require.cache[config];
-      return require(config);
-    } finally {
-      process.env = saved;
-      delete require.cache[config];
-    }
+function build(env = {}) {
+  const saved = process.env;
+  try {
+    process.env = env;
+    delete require.cache[config];
+    return require(config);
+  } finally {
+    process.env = saved;
+    delete require.cache[config];
   }
+}
+
+test("desktop artifacts and the macOS bundle use the full name without changing app identity", () => {
+  const builder = build();
+  assert.equal(
+    builder.artifactName,
+    "ohbaby-agent-${version}-${os}-${arch}.${ext}",
+  );
+  assert.equal(builder.mac.executableName, "ohbaby-agent");
+  assert.equal(builder.appId, "ai.ohbaby.desktop");
+  assert.equal(
+    require("../apps/ohbaby-desktop/package.json").productName,
+    "ohbaby",
+  );
+});
+
+test("test feed is loopback-only, and configuring a certificate forces signing", () => {
   assert.equal(build().publish.provider, "github");
   assert.equal(build().mac.identity, "-");
   const url = "http://127.0.0.1:4321/";

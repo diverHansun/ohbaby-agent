@@ -62,7 +62,7 @@ export async function checkReleaseFiles(dir, version = product.version) {
   for (const [name, suffixes] of Object.entries(targets)) {
     const info = yaml.load(readFileSync(join(dir, name), "utf8"));
     assert.equal(info.version, version, name + " version");
-    const files = suffixes.map((suffix) => "ohbaby-" + version + "-" + suffix);
+    const files = suffixes.map((suffix) => `ohbaby-agent-${version}-${suffix}`);
     assert.deepEqual(
       info.files.map((entry) => entry.url),
       files,
@@ -114,9 +114,9 @@ function checkMacArchive(dir) {
   );
   const temp = mkdtempSync(join(tmpdir(), "ohbaby-release-"));
   try {
-    const zip = join(dir, "ohbaby-" + product.version + "-mac-arm64.zip");
+    const zip = join(dir, `ohbaby-agent-${product.version}-mac-arm64.zip`);
     execFileSync("ditto", ["-x", "-k", zip, temp]);
-    const app = join(temp, "ohbaby.app");
+    const app = join(temp, "ohbaby-agent.app");
     checkMacSignature(app);
     const resources = join(app, "Contents/Resources");
     checkFeed(resources, "darwin");

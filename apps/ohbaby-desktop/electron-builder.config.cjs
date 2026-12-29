@@ -28,7 +28,7 @@ if (signing && !/^[0-9A-F]{40}$/.test(fingerprint ?? ""))
 function runtime(context) {
   const resources =
     context.electronPlatformName === "darwin"
-      ? "ohbaby.app/Contents/Resources"
+      ? `${context.packager.appInfo.productFilename}.app/Contents/Resources`
       : "resources";
   // Linux runs the backend with a standalone Node, which cannot read archives.
   return join(
@@ -40,9 +40,8 @@ function runtime(context) {
 
 module.exports = {
   appId: "ai.ohbaby.desktop",
-  // Display name only. File names stay "ohbaby", and package.json keeps its own
-  // productName because Electron derives the user data directory from it.
-  // On Linux this would also move the app to a /opt directory with a space.
+  // Keep package.json's productName for the existing Electron user data directory.
+  // Linux sets the display name in its desktop entry to preserve the /opt path.
   productName: process.platform === "linux" ? "ohbaby" : "ohbaby agent",
   executableName: "ohbaby",
   directories: {
@@ -57,11 +56,12 @@ module.exports = {
     },
     { from: "../../assets/images/lychee-logo.png", to: "lychee-logo.png" },
   ],
-  artifactName: "ohbaby-${version}-${os}-${arch}.${ext}",
+  artifactName: "ohbaby-agent-${version}-${os}-${arch}.${ext}",
   icon: "dist/stage/icon.png",
   npmRebuild: false,
   publish: publishConfig(),
   mac: {
+    executableName: "ohbaby-agent",
     category: "public.app-category.developer-tools",
     target: ["dmg", "zip"],
     identity: signing ? fingerprint : "-",
