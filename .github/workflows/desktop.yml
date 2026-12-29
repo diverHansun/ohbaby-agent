@@ -180,7 +180,9 @@ jobs:
 
   verify-release:
     needs: desktop
-    if: inputs.release
+    # A skipped executor would also skip this job without a status function.
+    if: >-
+      !cancelled() && inputs.release && needs.desktop.result == 'success'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
