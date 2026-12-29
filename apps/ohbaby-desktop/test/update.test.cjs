@@ -328,38 +328,45 @@ test("a change right before the hand-off cancels it, and the retry updates only 
   }
 });
 
-test("block quitting until the hand-off, and a failed installer ends the CLI's permission", async (t) => {
-  const wait = Promise.withResolvers();
-  const { updates, updater, calls, dir } = fixture(t, {
-    detect: async () => terminal,
-    stop: () => wait.promise,
-  });
-  await updates.check();
-  const installing = updates.install();
-  await settle();
-  assert.equal(updates.blocking, true);
-  assert.deepEqual(calls, prepared);
-  wait.resolve({ status: "stopped", exited: true });
-  await installing;
-  assert.equal(updates.blocking, true);
-  assert.deepEqual(calls.at(-1), installed);
-  assert.deepEqual(pending(dir), { target: "0.1.27", cli: link });
-  updater.emit(
-    "error",
-    Object.assign(new Error("private path"), { code: "EACCES" }),
-  );
-  assert.equal(updates.blocking, true);
-  for (let i = 0; i < 500 && updates.blocking; i++) await settle();
-  const state = updates.getState();
-  assert.equal(state.reopen, true);
-  assert.equal(state.detail, "installerError");
-  assert.equal(state.errorCode, "EACCES");
-  assert.equal(state.cliStatus, undefined);
-  assert.doesNotMatch(JSON.stringify(state), /private path|secret/);
-  assert.equal(updates.blocking, false);
-  // The old App still learns from the target that it was not replaced.
-  assert.deepEqual(pending(dir), { target: "0.1.27" });
-});
+test(
+  "block quitting until the hand-off, and a failed installer ends the CLI's permission",
+  { timeout: 10_000 },
+  async (t) => {
+    const wait = Promise.withResolvers();
+    const failed = Promise.withResolvers();
+    const { updates, updater, calls, dir } = fixture(t, {
+      changed: ({ status }) => status === "error" && failed.resolve(),
+      detect: async () => terminal,
+      stop: () => wait.promise,
+    });
+    await updates.check();
+    const installing = updates.install();
+    await settle();
+    assert.equal(updates.blocking, true);
+    assert.deepEqual(calls, prepared);
+    wait.resolve({ status: "stopped", exited: true });
+    await installing;
+    assert.equal(updates.blocking, true);
+    assert.deepEqual(calls.at(-1), installed);
+    assert.deepEqual(pending(dir), { target: "0.1.27", cli: link });
+    updater.emit(
+      "error",
+      Object.assign(new Error("private path"), { code: "EACCES" }),
+    );
+    assert.equal(updates.blocking, true);
+    // Published only after the CLI's permission has been revoked on disk.
+    await failed.promise;
+    const state = updates.getState();
+    assert.equal(state.reopen, true);
+    assert.equal(state.detail, "installerError");
+    assert.equal(state.errorCode, "EACCES");
+    assert.equal(state.cliStatus, undefined);
+    assert.doesNotMatch(JSON.stringify(state), /private path|secret/);
+    assert.equal(updates.blocking, false);
+    // The old App still learns from the target that it was not replaced.
+    assert.deepEqual(pending(dir), { target: "0.1.27" });
+  },
+);
 
 test("never hand off without a reliable record", async (t) => {
   const { updates, calls, dir } = fixture(t, { detect: async () => terminal });
