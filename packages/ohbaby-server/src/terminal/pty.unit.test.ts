@@ -33,7 +33,7 @@ it("refuses to start a Linux shell without process inspection", async () => {
 });
 
 it.each(["Path", "PATH", "path"])(
-  "finds a Windows shell in the last %s entry without duplicating the inherited path key",
+  "finds Windows programs in the last %s entry without duplicating the inherited path key",
   async (pathKey) => {
     // Everything outside C:\\Missing exists, so entries tied to a current directory must be skipped.
     const path = ";bin;C:;C:\\Missing;C:\\Program Files\\PowerShell\\7";
@@ -71,7 +71,7 @@ it.each(["Path", "PATH", "path"])(
       ensureWindowsProcessSupport: (): void => undefined,
       observeWindowsShell: (): Promise<undefined> => Promise.resolve(undefined),
     }));
-    const { createTerminalPty } = await import("./pty.js");
+    const { createTerminalPty, spawnTerminalPty } = await import("./pty.js");
     const env = { [pathKey]: path };
     const result = await createTerminalPty({
       directory: "C:\\work",
@@ -91,6 +91,19 @@ it.each(["Path", "PATH", "path"])(
       Object.keys(options.env).filter((key) => key.toUpperCase() === "PATH"),
     ).toEqual([pathKey]);
     expect(env).toEqual({ [pathKey]: path });
+
+    const ssh = { file: "ssh.exe", args: ["host"], cwd: "C:\\work", env };
+    const size = { cols: 80, rows: 24 };
+    await spawnTerminalPty(ssh, size);
+    expect(spawn.mock.lastCall?.slice(0, 2)).toEqual([
+      "C:\\Program Files\\PowerShell\\7\\ssh.exe",
+      ["host"],
+    ]);
+    const missing = { [pathKey]: ";bin;C:;C:\\Missing" };
+    await expect(
+      spawnTerminalPty({ ...ssh, env: missing }, size),
+    ).rejects.toThrow("ssh.exe was not found in PATH");
+    expect(spawn).toHaveBeenCalledTimes(2);
   },
 );
 

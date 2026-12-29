@@ -330,7 +330,13 @@ export async function spawnTerminalPty(
   // Verify the session columns before creating a shell we could not clean up.
   if (process.platform === "linux") await readProcessTable();
   if (process.platform === "win32") ensureWindowsProcessSupport();
-  const native = nodePty.spawn(launch.file, launch.args, {
+  // SSH passes a bare name, which Windows node-pty misses in the last PATH entry.
+  const file =
+    process.platform === "win32" && !isAbsolute(launch.file)
+      ? findExecutable(launch.file, launch.env)
+      : launch.file;
+  if (!file) throw new Error(`${launch.file} was not found in PATH`);
+  const native = nodePty.spawn(file, launch.args, {
     cwd: launch.cwd,
     env: launch.env,
     cols: options.cols,

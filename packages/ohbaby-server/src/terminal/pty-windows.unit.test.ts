@@ -56,7 +56,8 @@ afterEach(() => {
 async function open(): Promise<TerminalPty> {
   const { spawnTerminalPty } = await import("./pty.js");
   return spawnTerminalPty(
-    { file: "pwsh.exe", args: [], cwd: "C:\\work", env: {} },
+    // Absolute under both Windows and POSIX path rules.
+    { file: "/pwsh.exe", args: [], cwd: "C:\\work", env: {} },
     { cols: 80, rows: 24 },
   );
 }
