@@ -35,11 +35,13 @@ afterEach(async () => {
 });
 
 it("lists one level, retaining the first 2,000 naturally sorted entries with directories first", async () => {
-  await fs.mkdir(path.join(root.path, "z-folder"));
+  // If this times out, the loop must not follow `root` into the next test.
+  const testRoot = root;
+  await fs.mkdir(path.join(testRoot.path, "z-folder"));
   for (let i = FILE_LIST_MAX_ENTRIES; i > 0; --i) {
-    await fs.writeFile(path.join(root.path, "report" + String(i)), "");
+    await fs.writeFile(path.join(testRoot.path, "report" + String(i)), "");
   }
-  const result = await listDirectory(root, "");
+  const result = await listDirectory(testRoot, "");
   expect(result.truncated).toBe(true);
   expect(result.entries).toHaveLength(FILE_LIST_MAX_ENTRIES);
   expect(result.entries.slice(0, 3).map(({ name }) => name)).toEqual([
@@ -56,7 +58,7 @@ it("lists one level, retaining the first 2,000 naturally sorted entries with dir
       { name: "a", directory: false },
     ),
   ).toBeLessThan(0);
-});
+}, 60_000); // Writing 2,000 files can take over 20 seconds on Windows CI.
 
 it("round trips nested names with literal percent escapes and leading dots", async () => {
   const dir = "..notes";
