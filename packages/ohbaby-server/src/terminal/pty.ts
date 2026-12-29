@@ -43,6 +43,13 @@ interface Disposable {
   dispose(): void;
 }
 type NodePty = typeof import("@lydell/node-pty");
+// Private to node-pty, which never closes the input pipe and leaves the worker
+// running when a Windows shell exits by itself. Calling kill() after that exit
+// would signal stale PIDs, so release them directly.
+interface WindowsPtyAgent {
+  inSocket?: { destroy(): void };
+  _conoutSocketWorker?: { dispose(): void };
+}
 let nativeModule: Promise<NodePty> | undefined;
 
 // node-pty finds its helper program and worker scripts next to its own code,
@@ -67,11 +74,15 @@ class NativeTerminalPty implements TerminalPty {
   private cleanup: Promise<void> | undefined;
   private sessionSealed = false;
   private windowsProcesses: WindowsProcesses | undefined;
+  private readonly windowsAgent: WindowsPtyAgent | undefined;
   // Output that arrives while a Windows shell is still being registered.
   private early: string[] | undefined;
 
   constructor(private readonly native: IPty) {
-    if (process.platform === "win32") this.early = [];
+    if (process.platform === "win32") {
+      this.early = [];
+      this.windowsAgent = (native as { _agent?: WindowsPtyAgent })._agent;
+    }
     this.dataSubscription = native.onData((data) => {
       this.early?.push(data);
       // A listener installed at the SSH handshake boundary starts on the next chunk.
@@ -82,6 +93,8 @@ class NativeTerminalPty implements TerminalPty {
       this.exit = event;
       this.dataSubscription.dispose();
       this.exitSubscription.dispose();
+      // The output socket has closed, so its worker has nothing left to deliver.
+      this.windowsAgent?._conoutSocketWorker?.dispose();
       this.dataListeners.clear();
       for (const listener of this.exitListeners) listener(event);
       this.exitListeners.clear();
@@ -232,6 +245,9 @@ class NativeTerminalPty implements TerminalPty {
     // The shell's exit says nothing about its children. Survivors may be
     // detached or windowed programs, so report them instead of ending them.
     const active = processes?.activeProcesses();
+    // Closing the input may end programs still attached to the console, so a
+    // tracked terminal waits for zero. An untracked one gets no later attempt.
+    if (!processes || active === 0) this.windowsAgent?.inSocket?.destroy();
     if (active === undefined)
       throw new Error("Terminal cleanup unconfirmed: cannot count processes");
     if (active > 0)

@@ -6,6 +6,8 @@ let emitData: (data: string) => void;
 let emitExit: () => void;
 const close = vi.fn();
 const kill = vi.fn();
+const destroyInput = vi.fn();
+const disposeWorker = vi.fn();
 const spawn = vi.fn();
 const ensureWindowsProcessSupport = vi.fn();
 const observeWindowsShell = vi.fn();
@@ -21,6 +23,10 @@ beforeEach(() => {
   spawn.mockImplementation(() => ({
     pid: 321,
     kill,
+    _agent: {
+      inSocket: { destroy: destroyInput },
+      _conoutSocketWorker: { dispose: disposeWorker },
+    },
     onData: (listener: typeof emitData): { dispose(): void } => {
       emitData = listener;
       return { dispose };
@@ -68,26 +74,34 @@ it("confirms cleanup only after the shell exits and its processes are gone", asy
   const done = pty.terminate().then(settled);
   // Windows node-pty throws on a signal argument.
   expect(kill.mock.calls).toEqual([[]]);
+  // Output may still arrive until node-pty reports the exit.
+  expect(disposeWorker).not.toHaveBeenCalled();
   emitExit();
   await vi.advanceTimersByTimeAsync(500);
   expect(settled).not.toHaveBeenCalled();
+  expect(destroyInput).not.toHaveBeenCalled();
   active = 0;
   await vi.advanceTimersByTimeAsync(25);
   await done;
+  expect(destroyInput).toHaveBeenCalledOnce();
   expect(close).toHaveBeenCalledOnce();
 });
 
 it("reports survivors of a natural exit and lets a later attempt confirm", async () => {
   const pty = await open();
   emitExit();
+  expect(disposeWorker).toHaveBeenCalledOnce();
   const failed = expect(pty.terminate()).rejects.toThrow(
     "1 process(es) started here are still running",
   );
   await vi.advanceTimersByTimeAsync(3100);
   await failed;
   expect(close).not.toHaveBeenCalled();
+  // Closing the console input could end the survivor just reported.
+  expect(destroyInput).not.toHaveBeenCalled();
   active = 0;
   await pty.terminate();
+  expect(destroyInput).toHaveBeenCalledOnce();
   // The shell is gone, so its PID must not reach node-pty's kill path again.
   expect(kill).not.toHaveBeenCalled();
   expect(close).toHaveBeenCalledOnce();
@@ -100,6 +114,7 @@ it("does not treat a failed count as an empty terminal", async () => {
   const failed = expect(pty.terminate()).rejects.toThrow("cannot count");
   await vi.advanceTimersByTimeAsync(3100);
   await failed;
+  expect(destroyInput).not.toHaveBeenCalled();
 });
 
 it("still fails when the shell itself does not exit", async () => {
@@ -142,6 +157,16 @@ it("refuses a shell it cannot track, before or after spawning", async () => {
   emitExit();
   await vi.advanceTimersByTimeAsync(3100);
   await refused;
+  // No terminal is returned, so nothing could release the input later.
+  expect(destroyInput).toHaveBeenCalledOnce();
+
+  observeWindowsShell.mockImplementationOnce(() => {
+    emitExit();
+    return Promise.reject(new Error("exited during startup"));
+  });
+  await expect(open()).rejects.toThrow("exited during startup");
+  expect(destroyInput).toHaveBeenCalledTimes(2);
+  expect(kill).toHaveBeenCalledOnce();
 
   ensureWindowsProcessSupport.mockImplementation(() => {
     throw new Error("koffi missing");
