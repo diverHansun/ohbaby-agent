@@ -154,10 +154,11 @@ it("refuses a shell it cannot track, before or after spawning", async () => {
   await vi.waitFor(() => {
     expect(kill).toHaveBeenCalledOnce();
   });
-  emitExit();
   await vi.advanceTimersByTimeAsync(3100);
   await refused;
-  // No terminal is returned, so nothing could release the input later.
+  expect(destroyInput).not.toHaveBeenCalled();
+  // No terminal was returned, so even a late exit must release the input.
+  emitExit();
   expect(destroyInput).toHaveBeenCalledOnce();
 
   observeWindowsShell.mockImplementationOnce(() => {

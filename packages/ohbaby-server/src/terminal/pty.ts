@@ -95,6 +95,8 @@ class NativeTerminalPty implements TerminalPty {
       this.exitSubscription.dispose();
       // The output socket has closed, so its worker has nothing left to deliver.
       this.windowsAgent?._conoutSocketWorker?.dispose();
+      // An untracked shell was already refused, so no later close releases this.
+      if (!this.windowsProcesses) this.windowsAgent?.inSocket?.destroy();
       this.dataListeners.clear();
       for (const listener of this.exitListeners) listener(event);
       this.exitListeners.clear();
@@ -245,15 +247,15 @@ class NativeTerminalPty implements TerminalPty {
     // The shell's exit says nothing about its children. Survivors may be
     // detached or windowed programs, so report them instead of ending them.
     const active = processes?.activeProcesses();
-    // Closing the input may end programs still attached to the console, so a
-    // tracked terminal waits for zero. An untracked one gets no later attempt.
-    if (!processes || active === 0) this.windowsAgent?.inSocket?.destroy();
     if (active === undefined)
       throw new Error("Terminal cleanup unconfirmed: cannot count processes");
     if (active > 0)
       throw new Error(
         `Terminal cleanup unconfirmed: ${String(active)} process(es) started here are still running`,
       );
+    // Closing the input may end programs still attached to the console, so it
+    // waits until none are counted.
+    this.windowsAgent?.inSocket?.destroy();
     processes?.close();
   }
   private async close(): Promise<void> {
