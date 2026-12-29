@@ -57,8 +57,13 @@ async function checkTerminal(runtime, { WebSocket }, sdk) {
     socket.send(JSON.stringify({ type: "input", data: "echo packaged-pty\r" }));
     const until = performance.now() + 30_000;
     // The shell echoes our input too. Only a separate line proves it ran.
+    // Windows may end that line by moving the cursor to the start of another.
     while (
-      !/(?:^|[\r\n])packaged-pty[\r\n]/.test(stripVTControlCharacters(output))
+      !/(?:^|[\r\n])packaged-pty[\r\n]/.test(
+        stripVTControlCharacters(
+          output.replace(/(?<=packaged-pty)\x1b\[\d+;1H/g, "\n"),
+        ),
+      )
     ) {
       assert(
         performance.now() < until,
@@ -165,7 +170,10 @@ async function test() {
       // check below reads the records of this very service.
       assert.equal((await checkInstallation({ app })).kind, "blocked");
     } finally {
-      assert.equal((await runtime.stopForUpdate()).status, "stopped");
+      assert.deepEqual(await runtime.stopForUpdate(), {
+        status: "stopped",
+        exited: true,
+      });
     }
     await checkHandOver(join(temp, "install"));
   } finally {
