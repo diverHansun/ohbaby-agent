@@ -95,7 +95,7 @@ class NativeTerminalPty implements TerminalPty {
       this.exitSubscription.dispose();
       // The output socket has closed, so its worker has nothing left to deliver.
       this.windowsAgent?._conoutSocketWorker?.dispose();
-      // An untracked shell was already refused, so no later close releases this.
+      // An untracked shell is always refused, so no later close releases this.
       if (!this.windowsProcesses) this.windowsAgent?.inSocket?.destroy();
       this.dataListeners.clear();
       for (const listener of this.exitListeners) listener(event);
