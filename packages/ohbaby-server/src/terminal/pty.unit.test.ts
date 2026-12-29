@@ -33,8 +33,10 @@ it("refuses to start a Linux shell without process inspection", async () => {
 });
 
 it.each(["Path", "PATH", "path"])(
-  "finds a Windows shell using %s without duplicating the inherited path key",
+  "finds a Windows shell in the last %s entry without duplicating the inherited path key",
   async (pathKey) => {
+    // Everything outside C:\\Missing exists, so entries tied to a current directory must be skipped.
+    const path = ";bin;C:;C:\\Missing;C:\\Program Files\\PowerShell\\7";
     vi.stubGlobal(
       "process",
       Object.create(process, { platform: { value: "win32" } }),
@@ -47,7 +49,7 @@ it.each(["Path", "PATH", "path"])(
     vi.doMock("node:fs", () => ({
       constants: { X_OK: 1 },
       accessSync: (file: string): void => {
-        if (file !== "C:\\Tools\\PowerShell\\pwsh.exe")
+        if (file.startsWith("C:\\Missing"))
           throw new Error("Executable not found");
       },
       statSync: (): { isFile(): boolean } => ({ isFile: (): boolean => true }),
@@ -70,7 +72,7 @@ it.each(["Path", "PATH", "path"])(
       observeWindowsShell: (): Promise<undefined> => Promise.resolve(undefined),
     }));
     const { createTerminalPty } = await import("./pty.js");
-    const env = { [pathKey]: "C:\\Missing;C:\\Tools\\PowerShell" };
+    const env = { [pathKey]: path };
     const result = await createTerminalPty({
       directory: "C:\\work",
       cols: 80,
@@ -78,14 +80,17 @@ it.each(["Path", "PATH", "path"])(
       env,
     });
     expect(result.shell).toBe("pwsh");
-    expect(spawn.mock.calls[0]?.slice(0, 2)).toEqual(["pwsh.exe", []]);
+    expect(spawn.mock.calls[0]?.slice(0, 2)).toEqual([
+      "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+      [],
+    ]);
     const options = spawn.mock.calls[0][2];
     expect(options).not.toHaveProperty("encoding");
-    expect(options.env[pathKey]).toBe(env[pathKey]);
+    expect(options.env[pathKey]).toBe(path);
     expect(
       Object.keys(options.env).filter((key) => key.toUpperCase() === "PATH"),
     ).toEqual([pathKey]);
-    expect(env).toEqual({ [pathKey]: "C:\\Missing;C:\\Tools\\PowerShell" });
+    expect(env).toEqual({ [pathKey]: path });
   },
 );
 

@@ -268,18 +268,26 @@ class NativeTerminalPty implements TerminalPty {
   }
 }
 
-function executable(file: string, env: NodeJS.ProcessEnv): boolean {
+function findExecutable(
+  file: string,
+  env: NodeJS.ProcessEnv,
+): string | undefined {
+  const windows = process.platform === "win32";
   // Spreading process.env loses Windows' case-insensitive property access.
   // Read Path/PATH alike without adding a duplicate key to the child environment.
   const pathEnv =
     env.PATH ??
-    (process.platform === "win32"
+    (windows
       ? Object.entries(env).find(([key]) => key.toUpperCase() === "PATH")?.[1]
       : undefined);
   const candidates = isAbsolute(file)
     ? [file]
-    : (pathEnv ?? "").split(delimiter).map((path) => join(path, file));
-  return candidates.some((path) => {
+    : (pathEnv ?? "")
+        .split(delimiter)
+        // Check before joining: "C:" is relative, but join makes it "C:\\".
+        .filter((path) => !windows || isAbsolute(path))
+        .map((path) => join(path, file));
+  return candidates.find((path) => {
     try {
       accessSync(path, constants.X_OK);
       return statSync(path).isFile();
@@ -295,13 +303,17 @@ export async function createTerminalPty(options: {
   rows: number;
   env?: NodeJS.ProcessEnv;
 }): Promise<{ pty: TerminalPty; shell: string }> {
-  const candidates = shellLaunchCandidates(options.directory, options.env);
-  const launch = candidates.find(({ file, env }) => executable(file, env));
-  if (!launch) throw new Error("No executable terminal shell found");
-  return {
-    pty: await spawnTerminalPty(launch, options),
-    shell: basename(launch.file).replace(/\.exe$/i, ""),
-  };
+  for (const launch of shellLaunchCandidates(options.directory, options.env)) {
+    const path = findExecutable(launch.file, launch.env);
+    if (!path) continue;
+    // Windows node-pty skips the last PATH entry when given a bare name.
+    const file = process.platform === "win32" ? path : launch.file;
+    return {
+      pty: await spawnTerminalPty({ ...launch, file }, options),
+      shell: basename(file).replace(/\.exe$/i, ""),
+    };
+  }
+  throw new Error("No executable terminal shell found");
 }
 
 // A prepared SSH launch uses the same process tracking and teardown as a local shell.
