@@ -44,6 +44,7 @@ function preview(): HTMLElement | null {
 }
 
 beforeEach(() => {
+  localStorage.clear();
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -174,5 +175,56 @@ describe("TodoDock mounting", () => {
 
     expect(container.querySelectorAll(".ohb-todo-item")).toHaveLength(2);
     expect(errors).not.toHaveBeenCalled();
+  });
+});
+
+describe("TodoDock remembers the last choice", () => {
+  // SessionScreen keys the dock by session, so switching sessions remounts it.
+  function renderSession(sessionId: string): void {
+    act(() => {
+      root.render(
+        <TodoDock
+          key={sessionId}
+          todoList={{ ...todoList("in_progress", "pending"), sessionId }}
+        />,
+      );
+    });
+  }
+
+  function expanded(): string | null | undefined {
+    return container
+      .querySelector(".ohb-todo-toggle")
+      ?.getAttribute("aria-expanded");
+  }
+
+  it("stays collapsed across session switches until expanded again", () => {
+    renderSession("session_1");
+    expect(expanded()).toBe("true");
+
+    collapse();
+    renderSession("session_2");
+    expect(expanded()).toBe("false");
+    renderSession("session_1");
+    expect(expanded()).toBe("false");
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>(".ohb-todo-toggle")?.click();
+    });
+    renderSession("session_2");
+    expect(expanded()).toBe("true");
+  });
+
+  it("still toggles when storage is unavailable", () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("denied");
+    });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("denied");
+    });
+
+    renderSession("session_1");
+    expect(expanded()).toBe("true");
+    collapse();
+    expect(expanded()).toBe("false");
   });
 });

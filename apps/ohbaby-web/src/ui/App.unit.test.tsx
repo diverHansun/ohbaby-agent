@@ -302,6 +302,7 @@ afterEach(() => {
   }
   vi.restoreAllMocks();
   globalThis.sessionStorage.clear();
+  globalThis.localStorage.removeItem("ohbaby.web.todo.expanded.v1");
 });
 
 describe("OhbabyWebApp slash command interactions", () => {

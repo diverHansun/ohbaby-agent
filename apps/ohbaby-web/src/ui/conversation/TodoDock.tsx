@@ -4,6 +4,10 @@ import type { UiSessionTodoList, UiTodoStatus } from "ohbaby-sdk";
 import type { ReactElement } from "react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Spinner } from "../shared/Spinner.js";
+import {
+  initialTodoDockExpanded,
+  rememberTodoDockExpanded,
+} from "./todo-dock-preference.js";
 
 type TodoItem = UiSessionTodoList["todos"][number];
 
@@ -11,7 +15,7 @@ export function TodoDock(props: {
   readonly todoList: UiSessionTodoList | null;
 }): ReactElement | null {
   const { t } = useI18n();
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(initialTodoDockExpanded);
   const listRef = useRef<HTMLDivElement>(null);
   const firstActiveIndex =
     props.todoList?.todos.findIndex((todo) => todo.status === "in_progress") ??
@@ -59,7 +63,8 @@ export function TodoDock(props: {
           aria-expanded={expanded}
           className="ohb-todo-toggle"
           onClick={() => {
-            setExpanded((current) => !current);
+            setExpanded(!expanded);
+            rememberTodoDockExpanded(!expanded);
           }}
           title={
             expanded

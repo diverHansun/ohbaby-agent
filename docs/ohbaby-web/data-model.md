@@ -102,7 +102,8 @@
 | slash query/选中索引、IME/keydown、编辑 revision | `ui/composer/Composer.tsx` | query 从唯一 draft 派生；一次按键只触发一个动作；异步写回校验 scope 与编辑 revision |
 | 命令表单与 pending、结果展示 | `ui/commands/` | SessionScreen 组合打开/关闭与请求；commands 不拥有草稿副本；迟到结果不能改写另一 scope 或用户新稿 |
 | permission 确认、焦点、当前卡片选择 | `ui/permissions/` | 权限事实来自独立 permissionSync；局部确认不复制 registry，不用消息 live 代替审批 ready |
-| 阅读位置、工具展开、TodoDock 展开 | `ui/conversation/` | 按稳定消息/call/todo 身份保留；history 分页保护锚点，scope 切换按现有语义重置 |
+| 阅读位置、工具展开 | `ui/conversation/` | 按稳定消息/call 身份保留；history 分页保护锚点，scope 切换按现有语义重置 |
+| TodoDock 展开 | `ui/conversation/todo-dock-preference.ts` | 默认展开；记住用户最后一次选择，存 localStorage，对所有会话生效 |
 
 `ComposerPrefill` 定义于 Composer，携带 `scopeKey`、`editRevision`、`nonce` 和 `text`。nonce 区分回填请求；scope/revision 判定是否仍可应用，不能只比较草稿字符串。异步命令清空也受发起 scope 与编辑 revision 约束。这些 guard 只让过时的本地结果失效，不是新的服务端 revision 或全局 store。
 
