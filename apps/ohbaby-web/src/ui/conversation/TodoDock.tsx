@@ -46,11 +46,10 @@ export function TodoDock(props: {
   const completedCount = todos.filter(
     (todo) => todo.status === "completed",
   ).length;
-  const preview = selectTodoDockPreview(todos);
-  const moreInProgress =
-    preview?.status === "in_progress"
-      ? todos.filter((todo) => todo.status === "in_progress").length - 1
-      : 0;
+  // Collapsed, the header is the whole dock: it names the task in progress and
+  // leaves motion to the run status row in the conversation.
+  const currentTask =
+    !expanded && firstActiveIndex >= 0 ? todos[firstActiveIndex] : undefined;
 
   return (
     <section
@@ -59,7 +58,7 @@ export function TodoDock(props: {
     >
       <header>
         <button
-          aria-controls="ohb-todo-items"
+          aria-controls={expanded ? "ohb-todo-items" : undefined}
           aria-expanded={expanded}
           className="ohb-todo-toggle"
           onClick={() => {
@@ -74,6 +73,9 @@ export function TodoDock(props: {
           type="button"
         >
           <span className="ohb-todo-title">{t("conversation.tasks")}</span>
+          {currentTask ? (
+            <span className="ohb-todo-current">{currentTask.content}</span>
+          ) : null}
           <span className="ohb-todo-progress">
             {t("conversation.progress", {
               completed: completedCount,
@@ -103,34 +105,15 @@ export function TodoDock(props: {
             />
           ))}
         </div>
-      ) : (
-        <div
-          aria-label={t("conversation.current")}
-          className="ohb-todo-preview"
-          id="ohb-todo-items"
-          role="list"
-        >
-          {preview ? (
-            <TodoDockItem moreInProgress={moreInProgress} todo={preview} />
-          ) : null}
-        </div>
-      )}
+      ) : null}
     </section>
   );
 }
 
-function TodoDockItem(props: {
-  readonly todo: TodoItem;
-  readonly moreInProgress?: number;
-}): ReactElement {
-  const { t } = useI18n();
-  const more = props.moreInProgress ?? 0;
-  const label = `${todoStatusLabel(props.todo.status)}: ${props.todo.content}`;
+function TodoDockItem(props: { readonly todo: TodoItem }): ReactElement {
   return (
     <div
-      aria-label={
-        more > 0 ? t("conversation.additional", { label, count: more }) : label
-      }
+      aria-label={`${todoStatusLabel(props.todo.status)}: ${props.todo.content}`}
       className={`ohb-todo-item ohb-todo-${props.todo.status}`}
       role="listitem"
     >
@@ -138,11 +121,6 @@ function TodoDockItem(props: {
         <TodoStatusMarker status={props.todo.status} />
       </span>
       <span className="ohb-todo-text">{props.todo.content}</span>
-      {more > 0 ? (
-        <span aria-hidden="true" className="ohb-todo-more">
-          +{String(more)}
-        </span>
-      ) : null}
     </div>
   );
 }
@@ -158,16 +136,6 @@ function TodoStatusMarker(props: {
     case "completed":
       return <Check size={14} strokeWidth={1.6} />;
   }
-}
-
-function selectTodoDockPreview(
-  todos: UiSessionTodoList["todos"],
-): TodoItem | undefined {
-  return (
-    todos.find((todo) => todo.status === "in_progress") ??
-    todos.find((todo) => todo.status === "pending") ??
-    todos.at(-1)
-  );
 }
 
 function todoStatusLabel(status: UiTodoStatus): string {

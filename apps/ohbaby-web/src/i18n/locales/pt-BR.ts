@@ -357,7 +357,6 @@ export const ptBR = {
   "conversation.activity.webSearch.one": "{count} busca na web",
   "conversation.activity.webSearch.other": "{count} buscas na web",
   "conversation.actions": "Ações da mensagem",
-  "conversation.additional": "{label}, mais {count} em andamento",
   "conversation.askSide": "Perguntar na conversa paralela",
   "conversation.assistant": "Mensagem do assistente",
   "conversation.background": "Tarefa em segundo plano",
@@ -367,7 +366,6 @@ export const ptBR = {
   "conversation.completed": "Concluída",
   "conversation.copyAnswer": "Copiar resposta",
   "conversation.copyMessage": "Copiar mensagem",
-  "conversation.current": "Tarefa atual",
   "conversation.cutoff": "resposta truncada",
   "conversation.cutoffText": "resposta truncada, sem texto visível",
   "conversation.cutoffTools":

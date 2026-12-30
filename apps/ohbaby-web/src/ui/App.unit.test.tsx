@@ -1064,8 +1064,8 @@ describe("OhbabyWebApp slash command interactions", () => {
         .querySelector(".ohb-todo-toggle")
         ?.getAttribute("aria-expanded"),
     ).toBe("false");
-    expect(app.container.querySelectorAll(".ohb-todo-item")).toHaveLength(1);
-    expect(app.container.querySelector(".ohb-todo-item")?.textContent).toBe(
+    expect(app.container.querySelector(".ohb-todo-item")).toBeNull();
+    expect(app.container.querySelector(".ohb-todo-current")?.textContent).toBe(
       "task 2",
     );
 

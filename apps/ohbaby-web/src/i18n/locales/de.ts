@@ -365,7 +365,6 @@ export const de = {
   "conversation.activity.webSearch.one": "{count} Websuche",
   "conversation.activity.webSearch.other": "{count} Websuchen",
   "conversation.actions": "Nachrichtenaktionen",
-  "conversation.additional": "{label}, {count} weitere in Bearbeitung",
   "conversation.askSide": "Im Nebenchat fragen",
   "conversation.assistant": "Assistentennachricht",
   "conversation.background": "Hintergrundaufgabe",
@@ -375,7 +374,6 @@ export const de = {
   "conversation.completed": "Abgeschlossen",
   "conversation.copyAnswer": "Antwort kopieren",
   "conversation.copyMessage": "Nachricht kopieren",
-  "conversation.current": "Aktuelle Aufgabe",
   "conversation.cutoff": "Antwort abgeschnitten",
   "conversation.cutoffText": "Antwort abgeschnitten, kein sichtbarer Text",
   "conversation.cutoffTools":

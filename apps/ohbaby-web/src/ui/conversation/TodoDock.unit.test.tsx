@@ -39,8 +39,8 @@ function collapse(): void {
   });
 }
 
-function preview(): HTMLElement | null {
-  return container.querySelector(".ohb-todo-preview .ohb-todo-item");
+function currentTask(): string | null | undefined {
+  return container.querySelector(".ohb-todo-current")?.textContent;
 }
 
 beforeEach(() => {
@@ -80,35 +80,26 @@ describe("TodoDock status markers", () => {
 });
 
 describe("TodoDock collapsed summary", () => {
-  it("shows the first task in progress and counts the others apart", () => {
+  it("is one still line: the first task in progress and the progress", () => {
     render(todoList("completed", "in_progress", "pending", "in_progress"));
+    expect(currentTask()).toBeUndefined();
     collapse();
 
-    expect(preview()?.querySelector(".ohb-todo-text")?.textContent).toBe(
-      "task 2",
+    expect(currentTask()).toBe("task 2");
+    expect(container.querySelector(".ohb-todo-progress")?.textContent).toMatch(
+      /1.*4/u,
     );
-    expect(preview()?.querySelector(".ohb-todo-more")?.textContent).toBe("+1");
-    expect(preview()?.getAttribute("aria-label")).toBe(
-      "In progress: task 2, 1 more in progress",
-    );
+    expect(container.querySelector(".ohb-spinner")).toBeNull();
+    expect(container.querySelector(".ohb-todo-item")).toBeNull();
   });
 
-  it("shows no count for a single task in progress", () => {
-    render(todoList("completed", "in_progress", "pending"));
-    collapse();
-
-    expect(preview()?.textContent).toBe("task 2");
-    expect(preview()?.querySelector(".ohb-todo-more")).toBeNull();
-  });
-
-  it("falls back to the first pending task, then the last task, without a count", () => {
+  it("names no task when none is in progress", () => {
     render(todoList("completed", "pending", "pending"));
     collapse();
-    expect(preview()?.textContent).toBe("task 2");
+    expect(currentTask()).toBeUndefined();
 
     render(todoList("completed", "completed"));
-    expect(preview()?.textContent).toBe("task 2");
-    expect(container.querySelector(".ohb-todo-more")).toBeNull();
+    expect(currentTask()).toBeUndefined();
   });
 });
 
