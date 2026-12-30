@@ -326,51 +326,25 @@
   font-size: 13px;
 }
 
-/* Todo dock: a floating glass panel above the composer card (D21). It is as
-   wide as the card and the message column, so no text peeks out at its sides. */
+/* Todo dock: a grey drawer tucked behind the input card, the same shape as the
+   queue and goal strips it may sit on (composer.css). The card's own top
+   border is the only line between the two. */
 .ohb-todo-dock {
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  background: var(--bg-glass);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-dock);
-  margin: 0 auto 8px;
-  max-width: var(--content-width);
-  /* An outline, not a shadow ring: outlines paint above the strip below. */
-  outline: 0.5px solid var(--border-strong);
-  padding: 9px 10px 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  border-radius: 10px 10px 0 0;
+  margin: 0 auto -6px;
+  max-width: 784px;
+  padding: 7px 9px 12px;
   position: relative;
-  width: 100%;
+  width: calc(100% - 16px);
   z-index: 1;
 }
 
-/* The 8px gap under the dock, and the card's rounded top corners below it,
-   stay plain canvas whatever height the card grows to, so no cut-off text
-   shows between the two panels. The card sits above this strip. */
-.ohb-todo-dock::after {
-  background: var(--bg);
-  content: "";
-  height: calc(var(--radius-xl) + 8px + var(--radius-2xl));
-  left: 0;
-  position: absolute;
-  right: 0;
-  top: calc(100% - var(--radius-xl));
-  z-index: -1;
-}
-
-/* With a dock showing, only the strip under the card stays opaque, so the
-   messages behind the glass show through. */
+/* Scrolled text fades out above the dock, not behind it. */
 .ohb-main-body.has-todos .ohb-composer:not(.ohb-composer-hero) {
-  background: linear-gradient(to top, var(--bg) 52px, transparent 132px);
-}
-
-/* Layers between the dock and the card turn to glass too, or scrolled text
-   would show through their faint tint. */
-.ohb-main-body.has-todos
-  :is(.ohb-prompt-queue, .ohb-goal-strip, .ohb-steer-recovery) {
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  background: var(--bg-glass);
+  background: linear-gradient(to top, var(--bg) calc(100% - 20px), transparent);
 }
 
 .ohb-todo-dock > header {
@@ -487,6 +461,11 @@
 }
 
 @media (max-width: 720px) {
+  .ohb-todo-dock {
+    max-width: none;
+    width: calc(100% - 8px);
+  }
+
   .ohb-composer {
     padding: 16px 12px 12px;
   }

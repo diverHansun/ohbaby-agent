@@ -226,9 +226,28 @@
 
 /* Only the last strip goes under the card; two see-through ones overlapping
    would show a darker band. */
+.ohb-prompt-queue:has(+ .ohb-goal-strip),
 :is(.ohb-prompt-queue, .ohb-goal-strip):has(+ .ohb-occupied-strip) {
   margin-bottom: 0;
   padding-bottom: 5px;
+}
+
+/* Under the todo dock the strips carry its sides on down, as one stack. */
+.ohb-todo-dock:has(
+  ~ :is(.ohb-prompt-queue, .ohb-goal-strip, .ohb-occupied-strip),
+  + .ohb-steer-recovery > *
+) {
+  margin-bottom: 0;
+  padding-bottom: 5px;
+}
+
+.ohb-todo-dock ~ :is(.ohb-prompt-queue, .ohb-goal-strip, .ohb-occupied-strip) {
+  border-radius: 0;
+}
+
+.ohb-todo-dock ~ .ohb-prompt-queue {
+  max-width: 784px;
+  width: calc(100% - 16px);
 }
 
 .ohb-occupied-strip-body {
@@ -793,6 +812,7 @@ details.ohb-unsent-steer[open] > summary .ohb-unsent-steer-chevron {
 
   .ohb-prompt-queue:has(+ .ohb-goal-strip),
   .ohb-prompt-queue:has(+ .ohb-occupied-strip),
+  .ohb-todo-dock ~ .ohb-prompt-queue,
   .ohb-unsent-steer,
   .ohb-occupied-strip,
   .ohb-goal-strip {
