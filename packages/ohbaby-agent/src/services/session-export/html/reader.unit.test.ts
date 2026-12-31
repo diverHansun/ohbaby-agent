@@ -190,6 +190,21 @@ describe("prepareReaderPage", () => {
       { failure: "Bad gateway" },
     ],
     [
+      {
+        name: "Unknown",
+        message:
+          '400 {"type":"error","error":{"message":"prompt is too long"},"request_id":"req_1"} [prompt-cache strategy=explicit]',
+      },
+      { failure: "prompt is too long" },
+    ],
+    [
+      {
+        name: "Unknown",
+        message: '500 {"detail":"down","request_id":"req_1"}',
+      },
+      { failure: '500 {"detail":"down"}' },
+    ],
+    [
       { name: "Unknown", message: "[prompt-cache strategy=auto]" },
       { failure: "The request failed." },
     ],
@@ -291,7 +306,7 @@ describe("prepareReaderPage", () => {
     const [prompt, reply] = page.document.messages;
     expect(prompt.parts[0]).toMatchObject({ media: [{ image: 0 }] });
     expect(reply.parts[0]).toMatchObject({
-      output: "before\n[Media: /media/lost.png]",
+      output: "before",
       media: [{ image: 1 }, lost],
     });
     expect(reply.parts[1]).not.toHaveProperty("output");

@@ -68,6 +68,18 @@ function isInterruption(name: string): name is keyof typeof INTERRUPTION_TEXT {
   return Object.hasOwn(INTERRUPTION_SENTENCES, name);
 }
 
+/** Older versions stored some provider errors as "<status> <JSON body>". */
+function providerMessage(text: string): string {
+  const body = /^\d{3} (\{.*\})$/s.exec(text)?.[1];
+  if (body === undefined) return text;
+  try {
+    const { error } = JSON.parse(body) as { error?: { message?: unknown } };
+    return typeof error?.message === "string" ? error.message : text;
+  } catch {
+    return text;
+  }
+}
+
 function errorSentence({
   name,
   message = "",
@@ -75,12 +87,12 @@ function errorSentence({
   if (isInterruption(name)) return INTERRUPTION_SENTENCES[name];
   // Older versions stored a user's stop as an unknown error with this text.
   if (message === "Lifecycle aborted") return STOPPED;
-  return (
-    message
-      .replace(/\s*\(request[_ ]?id[:=][^)]*\)/gi, "")
-      .replace(/\s*\[prompt-cache [^\]]*\]/g, "")
-      .trim() || "The request failed."
-  );
+  const text = message
+    .replace(/\s*\(request[_ ]?id[:=][^)]*\)/gi, "")
+    .replace(/,?\s*"request_?id"\s*:\s*"[^"]*"/gi, "")
+    .replace(/\s*\[prompt-cache [^\]]*\]/g, "")
+    .trim();
+  return providerMessage(text) || "The request failed.";
 }
 
 function noticeSentence(text: string): string {
@@ -157,21 +169,19 @@ export async function prepareReaderPage(
   const preparePart = async (part: ExportPart): Promise<ReaderPart> => {
     if (part.type === "reasoning" || !part.media) return part;
     const media: ReaderMedia[] = [];
-    const embeddedLines = new Set<string>();
+    const pathLines = new Set<string>();
     for (const item of part.media) {
-      const prepared = await embed(item);
-      media.push(prepared);
+      media.push(await embed(item));
       const path = mediaRefs.get(item)?.path;
-      if (prepared.image !== undefined && path !== undefined)
-        embeddedLines.add(`[Media: ${path}]`);
+      if (path !== undefined) pathLines.add(`[Media: ${path}]`);
     }
     if (part.type !== "tool" || part.output === undefined)
       return { ...part, media };
     const { output, ...rest } = part;
-    // The local path means nothing to a reader who can see the image.
+    // The page shows or names each item, so a reader never needs its local path.
     const text = output
       .split("\n")
-      .filter((line) => !embeddedLines.has(line))
+      .filter((line) => !pathLines.has(line))
       .join("\n");
     return { ...rest, ...(text === "" ? {} : { output: text }), media };
   };

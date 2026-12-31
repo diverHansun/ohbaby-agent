@@ -194,11 +194,6 @@ a:focus-visible {
   font-weight: 500;
   letter-spacing: 0.01em;
 }
-.summary-note {
-  font-size: 0.8rem;
-  color: var(--muted);
-}
-
 /* ---- Messages ------------------------------------------------------------ */
 
 .message {
@@ -239,12 +234,6 @@ a:focus-visible {
   font-family: var(--mono);
   font-size: 0.72rem;
 }
-.meta-states {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-}
-
 /* A prompt sits on a light block, which replaces the rules around it. */
 .role-user {
   margin: 1.75rem 0 0;
@@ -738,6 +727,9 @@ noscript {
   }
   summary::before {
     display: none;
+  }
+  .context-break > summary::before {
+    display: block;
   }
   .tool-hint {
     white-space: normal;

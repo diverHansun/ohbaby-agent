@@ -66,7 +66,7 @@
    - 只内嵌 png、jpeg、gif、webp，逐张读取。音频和视频只显示文件类型。
    - 分支会话继承的图片会读取失败。这是[会话存储](../../session-storage/architecture.md)有意的限制，本轮不放开。
    - 读取失败、格式不支持或没有传入 `readImage` 时，标记为缺失，导出继续。
-   - MCP 工具成功时，output 中有一行 `[Media: <路径>]`。图片内嵌后，按引用中的路径精确删除这一行。工具失败时，这段文字在 JSON 格式的 `error` 里，不做处理。
+   - MCP 工具成功时，output 中有一行 `[Media: <路径>]`。HTML 按引用中的路径精确删除这一行，读不到的图片和音视频也一样：页面已经显示了文件名或类型，不应再暴露本机路径。JSONL 保留原文。工具失败时，这段文字在 JSON 格式的 `error` 里，不做处理。
 5. 重新计算 HTML 的消息数，`ExportResult.messageCount` 也使用这个数。token 仍按整个会话统计。筛选后没有消息时，同样报 `EMPTY_SESSION`。
 
 `collect.ts` 需要额外交给 `reader.ts` 两份对应关系：媒体记录对应的原始引用，以及每条消息的 `runId`。它们只在内存中使用，不写入任何文件。页面需要按运行分段，所以 `reader.ts` 把 `runId` 换算成段落序号，只把序号写进 HTML 数据。
@@ -79,7 +79,7 @@
 | `MessageOutputLengthError` | `Response incomplete: output limit reached.` |
 | `MessageContentFilterError` | `Response incomplete: content was filtered.` |
 | `MessageStreamInterruptedError` | `Response interrupted. The text may be incomplete.` |
-| `APIError`、`ProviderAuthError`、`Unknown` | 原文去掉 `(request_id: …)` 和 `[prompt-cache …]`。去掉后为空时，显示 `The request failed.` |
+| `APIError`、`ProviderAuthError`、`Unknown` | 原文去掉 `(request_id: …)` 和 `[prompt-cache …]`；旧数据中的 `400 {JSON}` 只取其中的 `error.message`。去掉后为空时，显示 `The request failed.` |
 
 同一条消息既有错误又有中断提示时，只显示一次。只有中断提示、没有错误时，显示提示文字，并去掉两端的方括号；用户取消的提示统一显示为 `Stopped by you`。
 
