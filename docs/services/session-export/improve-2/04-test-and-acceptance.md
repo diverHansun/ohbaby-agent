@@ -18,6 +18,7 @@
 | A10 | 一条助手消息只有 `todo_read` | 消息不导出，用量和覆盖率都计入 | P8 |
 | A11 | 失败消息没有用量；先失败后成功；仍在运行 | 三种情况的 `unknown` 都不增加 | P8 |
 | A12 | 成功的请求没有用量 | `unknown` 增加 1 | P8 |
+| A14 | 有请求记录但都没有用量，用量在 part 上 | 用量计入总数，消息算作完整 | P8 |
 | A13 | JSONL 的 `app.name`、HTML 版本行和浏览器标题 | 都是 `ohbaby-agent` | P9 |
 
 A5 和 A6 要用真实的 `positionedForTranscript` 做一次集成测试，不能只替换成固定返回值。

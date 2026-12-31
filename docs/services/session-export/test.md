@@ -32,12 +32,13 @@
 | S3b | 同一个会话里有 compact 摘要（synthetic）和中断类系统消息 | 两者都**保留**，没有因为过滤规则被误删 |
 | S4 | 有 `todo_write`、`subagent_run` 工具调用 | 照常导出 |
 | S5 | 用户消息带 `metadata.displayText` | 导出的是 displayText |
-| S6 | 子代理结果回填（`runtimeInput.kind = subagent-result`） | 导出为 `role: "system"`，带 `runtimeInput` |
+| S6 | 子代理结果回填（`runtimeInput.kind = subagent-result`） | JSONL 导出为 `role: "system"`，带 `runtimeInput`；HTML 文件里没有这条消息 |
 | S7 | 会话还在运行，有 `running` 状态的工具、没写完的助手消息 | 正常导出，工具 `status` 是 `running` |
 | S8 | 会话不存在、是子代理会话、过滤后为空、format 不合法 | 分别抛出 `SESSION_NOT_FOUND`、`SUBAGENT_SESSION`、`EMPTY_SESSION`、`INVALID_FORMAT` |
 | S9 | JSONL 结构 | 每一行都能被 `JSON.parse` 解析。第 1 行 `type` 是 `session`、`format` 是 `ohbaby.session-export`、`version` 是 1。中文没有被转义。文件以 `\n` 结尾。可选字段不出现 `null` |
-| S10 | token 统计 | 和 `modelRequests[].usage` 手工相加的结果一致。没有 modelRequests 时，回退到原始 part（包含 model-state carrier）上的 `tokenUsage`；缺失 usage 不伪造为零，reasoning 不重复计入 total |
+| S10 | token 统计 | 和 `modelRequests[].usage` 手工相加的结果一致。modelRequests 不存在或都没有 usage 时，回退到原始 part（包含 model-state carrier）上的 `tokenUsage`；缺失 usage 不伪造为零，reasoning 不重复计入 total |
 | S11 | 文件名 | 固定 `now` 后，`session_1760000000000_k3x9ab1` 生成 `ohbaby-<YYYYMMDD-HHmmss>-k3x9ab1.html` 或 `.jsonl`，mimeType 对应。同一秒内导出**不同会话**，文件名也不同。id 里有特殊字符或没有 `_` 时，按 dfd §2.1 第 7 步的规则处理 |
+| S12 | 数据遗漏、HTML 筛选和版式（improve-2） | 见 [improve-2/04](./improve-2/04-test-and-acceptance.md) 的 A、B、C 三组 |
 
 ### HTML 安全与正确性（G5，最高优先级）
 
@@ -49,7 +50,7 @@
 | H4 | 正文里有 `$&`、`$$`、`` $` `` | 页面上原样显示，用来验证模板拼接没有被 `$` 替换语法破坏（pi 的 bug） |
 | H5 | 中文、emoji | 解码后和原文一字不差 |
 | H6 | 模板里没有内联事件属性，并且有 CSP meta | 对生成的 HTML 做静态检查：没有 `on\w+=` 属性，`<meta http-equiv="Content-Security-Policy">` 存在，CSP 里包含 `base-uri 'none'` 和 `form-action 'none'` |
-| H7 | 工具输出里有 MCP 返回的 png、jpeg、gif、webp data URI 图片，前后夹着普通文字 | 图片渲染成 `<img>`，`src` 就是这个 data URI。前后的文字照常转义显示 |
+| H7 | 旧会话的工具输出里有 MCP 返回的 png、jpeg、gif、webp data URI 图片，前后夹着普通文字 | 图片渲染成 `<img>`，`src` 就是这个 data URI。前后的文字照常转义显示 |
 | H8 | 工具输出里有 `data:image/svg+xml` 图片、`data:text/html` 链接、base64 段里混入非法字符 | 都**不**渲染成 `<img>`，按纯文本显示 |
 | H9 | Markdown 正文里有 `![](data:image/png;base64,…)` 或 `![](https://…)` | 都不渲染成 `<img>`，只显示 alt 文字 |
 

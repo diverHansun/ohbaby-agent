@@ -47,6 +47,7 @@
    - 有请求记录时，只看成功的请求。成功的请求都有用量，才算完整。
    - 没有成功的请求，或者消息仍在运行时，不计入覆盖率，也不写 `usageComplete`。否则每个出过错的会话都会提示统计不全。
    - 没有请求记录的旧消息，沿用 part 上的用量；带错误的不计入。
+   - 有请求记录但都没有用量时，同样沿用 part 上的用量。2026-09-27 至 10-10 的消息属于这种情况，实施时在真实数据中发现。
    - 失败的请求如果带有用量，仍计入 token 总数。
 5. **中断提示的顺序**：用现有的 `isInterruptionFactPart` 识别，始终排在该消息的最后，和界面的 `compareMessagePartOrder` 一致。
 
@@ -74,7 +75,7 @@
 
 | 错误类型 | HTML 显示 |
 |---|---|
-| `MessageAbortedError` | `Stopped by you`，灰色小字。原文 `Lifecycle aborted` 不显示 |
+| `MessageAbortedError`，以及旧数据中内容为 `Lifecycle aborted` 的 `Unknown` | `Stopped by you`，灰色小字。原文不显示 |
 | `MessageOutputLengthError` | `Response incomplete: output limit reached.` |
 | `MessageContentFilterError` | `Response incomplete: content was filtered.` |
 | `MessageStreamInterruptedError` | `Response interrupted. The text may be incomplete.` |
