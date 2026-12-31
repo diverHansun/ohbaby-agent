@@ -7737,6 +7737,7 @@ export function createInProcessUiBackendClient(
           messageManager,
           appVersion: getAgentPackageVersion(),
           now: options.now,
+          isPositioned: sourceProjection.positionedForTranscript,
         },
         input,
       );

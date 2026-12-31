@@ -20,7 +20,7 @@ function fixture(
       format: "ohbaby.session-export",
       version: 1,
       exportedAt: "2026-10-17T12:00:00.000Z",
-      app: { name: "ohbaby", version: "0.1.14" },
+      app: { name: "ohbaby-agent", version: "0.1.14" },
       session: {
         id: "session_1_demo",
         title: "中文 🐳 $& $$ $`",

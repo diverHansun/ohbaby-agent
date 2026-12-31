@@ -84,7 +84,7 @@ describe("exportSession", () => {
       type: "session",
       format: "ohbaby.session-export",
       version: 1,
-      app: { name: "ohbaby", version: "1.2.3" },
+      app: { name: "ohbaby-agent", version: "1.2.3" },
       stats: { messageCount: 1 },
     });
     expect(lines[1].parts[0]).toMatchObject({

@@ -363,7 +363,7 @@
   }
   // Every interpolated value above passes through escapeHtml or the hardened
   // Markdown renderer; render.unit.test.ts executes the final page against XSS input.
-  document.title = `${session.header.session.title || "Untitled session"} · ohbaby`;
+  document.title = `${session.header.session.title || "Untitled session"} · ohbaby-agent`;
   setHtml(
     document.getElementById("session-header"),
     renderHeader(session.header),

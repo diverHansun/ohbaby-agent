@@ -1,4 +1,4 @@
-import type { MessageManager } from "../../core/message/types.js";
+import type { Message, MessageManager } from "../../core/message/types.js";
 import type { SessionManager } from "../session/types.js";
 
 export type ExportFormat = "html" | "jsonl";
@@ -19,6 +19,8 @@ export interface ExportDependencies {
   readonly sessionManager: Pick<SessionManager, "get">;
   readonly messageManager: Pick<MessageManager, "listBySession">;
   readonly appVersion: string;
+  /** False for queued input that no model request has used. Same rule as the UI. */
+  readonly isPositioned?: (message: Message) => boolean;
   readonly now?: () => Date;
 }
 
@@ -27,10 +29,26 @@ export interface ExportUsage {
   readonly output: number;
   readonly reasoning?: number;
   readonly total: number;
+  /** Present only when a provider reported it. Already included in `input`. */
+  readonly cacheRead?: number;
+  readonly cacheWrite?: number;
+}
+
+/** A stored image, audio or video file. Its bytes and path are not exported. */
+export interface ExportMedia {
+  readonly name?: string;
+  readonly mimeType: string;
+  readonly byteLength: number;
 }
 
 export type ExportPart = (
-  | { readonly type: "text"; readonly text: string }
+  | {
+      readonly type: "text";
+      readonly text: string;
+      /** Written by ohbaby when a reply was cut short, not by the model. */
+      readonly notice?: "interruption";
+      readonly media?: readonly ExportMedia[];
+    }
   | {
       readonly type: "reasoning";
       readonly text: string;
@@ -49,6 +67,9 @@ export type ExportPart = (
       readonly input: Record<string, unknown>;
       readonly output?: string;
       readonly error?: string;
+      /** What `write` changed in an existing file. */
+      readonly diff?: string;
+      readonly media?: readonly ExportMedia[];
     }
 ) & { readonly compacted?: true };
 
@@ -66,8 +87,14 @@ export interface ExportMessage {
   readonly model?: { readonly providerId?: string; readonly modelId?: string };
   readonly status?: "running" | "completed" | "error" | "aborted";
   readonly finish?: string;
-  readonly error?: { readonly name: string; readonly message?: string };
+  readonly error?: {
+    readonly name: string;
+    readonly message?: string;
+    /** An automatic retry was scheduled after this failure. */
+    readonly retried?: true;
+  };
   readonly usage?: ExportUsage;
+  /** Absent when no request succeeded or the reply is still running. */
   readonly usageComplete?: boolean;
   readonly parts: readonly ExportPart[];
 }
@@ -77,7 +104,7 @@ export interface ExportHeader {
   readonly format: "ohbaby.session-export";
   readonly version: 1;
   readonly exportedAt: string;
-  readonly app: { readonly name: "ohbaby"; readonly version: string };
+  readonly app: { readonly name: "ohbaby-agent"; readonly version: string };
   readonly session: {
     readonly id: string;
     readonly title: string;
@@ -90,7 +117,10 @@ export interface ExportHeader {
   readonly stats: {
     readonly messageCount: number;
     readonly models: readonly string[];
-    readonly tokens?: ExportUsage;
+    readonly tokens?: ExportUsage & {
+      /** Input of the requests that reported cache reads. */
+      readonly cacheReportedInput?: number;
+    };
     readonly usageCoverage: {
       readonly known: number;
       readonly unknown: number;

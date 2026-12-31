@@ -259,6 +259,73 @@ describe("persistent session export", () => {
     ]);
   });
 
+  it("exports queued input only once the run has used it or ended", async () => {
+    const { direct } = await client();
+    const manager = createMessageManager({
+      bus: createBus(),
+      store: createDatabaseMessageStore(),
+    });
+    const db = getDatabase();
+    db.prepare(
+      "INSERT INTO run_ledger(run_id,session_id,trigger,status,created_at) VALUES ('run',?,'user','running',1)",
+    ).run(session.id);
+    for (const source of ["user-steer", "subagent-result"] as const) {
+      const queued = await manager.createMessage({
+        sessionId: session.id,
+        role: "user",
+        agent: "build",
+        runtimeInput: {
+          kind: source,
+          inputId: source,
+          targetRunId: "run",
+          sourceId: source,
+        },
+      });
+      await manager.appendPart(queued.id, { type: "text", text: source });
+      db.prepare(
+        "INSERT INTO current_run_input(input_id,run_id,session_id,source,source_id,message_id,accepted_at,data) VALUES (?,'run',?,?,?,?,1,?)",
+      ).run(
+        source,
+        session.id,
+        source,
+        source,
+        queued.id,
+        JSON.stringify({
+          inputId: source,
+          runId: "run",
+          sessionId: session.id,
+          source,
+          sourceId: source,
+          messageId: queued.id,
+          acceptedAt: 1,
+        }),
+      );
+    }
+    const sent = await manager.createMessage({
+      sessionId: session.id,
+      role: "user",
+      agent: "build",
+    });
+    await manager.appendPart(sent.id, { type: "text", text: "sent" });
+    const texts = async (): Promise<unknown[]> => {
+      const { content } = await direct.exportSession({
+        sessionId: session.id,
+        format: "jsonl",
+      });
+      return content
+        .trimEnd()
+        .split("\n")
+        .slice(1)
+        .flatMap((line) => (JSON.parse(line) as ExportMessage).parts)
+        .map((part) => ("text" in part ? part.text : part.type));
+    };
+    expect(await texts()).toEqual(["sent"]);
+    db.prepare(
+      "UPDATE run_ledger SET status='succeeded', ended_at=2 WHERE run_id='run'",
+    ).run();
+    expect(await texts()).toEqual(["user-steer", "sent"]);
+  });
+
   it("keeps stable failures across the in-process RPC boundary", async () => {
     await createDatabaseSessionStore().insert({
       ...session,

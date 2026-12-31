@@ -6,18 +6,39 @@ import {
   isSystemReminderPart,
   isSkillBodyPart,
 } from "../../core/message/origin.js";
+import { isInterruptionFactPart } from "../../core/message/interruption.js";
 import { readTokenUsageMetadata } from "../../core/message/token-usage-metadata.js";
-import type { MessageWithParts, Part } from "../../core/message/types.js";
+import type {
+  MessageWithParts,
+  Part,
+  SessionMediaRef,
+  ToolPart,
+} from "../../core/message/types.js";
 import { SessionExportError } from "./errors.js";
 import type {
   ExportDependencies,
   ExportDocument,
+  ExportHeader,
+  ExportMedia,
   ExportMessage,
   ExportPart,
   ExportUsage,
 } from "./types.js";
 
-function sumUsage(values: readonly ExportUsage[]): ExportUsage | undefined {
+type UsageTotals = NonNullable<ExportHeader["stats"]["tokens"]>;
+
+/** Sum a figure over the requests that reported it, or omit it entirely. */
+function sumReported(
+  values: readonly UsageTotals[],
+  key: "cacheRead" | "cacheWrite" | "cacheReportedInput",
+): Partial<UsageTotals> {
+  const reported = values.flatMap((usage) => usage[key] ?? []);
+  return reported.length === 0
+    ? {}
+    : { [key]: reported.reduce((sum, value) => sum + value, 0) };
+}
+
+function sumUsage(values: readonly UsageTotals[]): UsageTotals | undefined {
   if (values.length === 0) return undefined;
   const input = values.reduce((sum, usage) => sum + usage.input, 0);
   const output = values.reduce((sum, usage) => sum + usage.output, 0);
@@ -33,43 +54,111 @@ function sumUsage(values: readonly ExportUsage[]): ExportUsage | undefined {
           ),
         }
       : {}),
+    ...sumReported(values, "cacheRead"),
+    ...sumReported(values, "cacheWrite"),
+    ...sumReported(values, "cacheReportedInput"),
   };
 }
 
-function readUsage(value: unknown): ExportUsage | undefined {
+function readUsage(value: unknown): UsageTotals | undefined {
   const usage = readTokenUsageMetadata({ tokenUsage: value });
-  return (
-    usage && {
-      input: usage.inputTokens,
-      output: usage.outputTokens,
-      total: usage.totalTokens,
-      ...(usage.reasoningTokens === undefined
+  if (!usage) return undefined;
+  const cache = usage.inputBreakdown;
+  return {
+    input: usage.inputTokens,
+    output: usage.outputTokens,
+    total: usage.totalTokens,
+    ...(usage.reasoningTokens === undefined
+      ? {}
+      : { reasoning: usage.reasoningTokens }),
+    ...(cache?.observed.cacheRead
+      ? { cacheRead: cache.cacheRead, cacheReportedInput: usage.inputTokens }
+      : {}),
+    ...(cache?.observed.cacheWrite ? { cacheWrite: cache.cacheWrite } : {}),
+  };
+}
+
+interface MessageUsage {
+  /** One entry per model request that reported usage. */
+  readonly requests: readonly UsageTotals[];
+  /** Undefined when missing usage would not mean anything. */
+  readonly complete?: boolean;
+}
+
+function messageUsage({ info, parts }: MessageWithParts): MessageUsage {
+  if (info.role !== "assistant") return { requests: [] };
+  const isKnown = (value?: UsageTotals): value is UsageTotals =>
+    value !== undefined;
+  const running = assistantStatus({ info, parts }) === "running";
+  if (info.modelRequests?.length) {
+    const succeeded = info.modelRequests.filter(
+      (request) => request.outcome === "success",
+    );
+    return {
+      requests: info.modelRequests
+        .map((request) => readUsage(request.usage))
+        .filter(isKnown),
+      ...(running || succeeded.length === 0
         ? {}
-        : { reasoning: usage.reasoningTokens }),
-    }
+        : {
+            complete: succeeded.every((request) =>
+              isKnown(readUsage(request.usage)),
+            ),
+          }),
+    };
+  }
+  // Messages from before request records carry usage on one of their parts.
+  const usage = parts
+    .map((part) => readUsage(part.metadata?.tokenUsage))
+    .find(isKnown);
+  return {
+    requests: usage ? [usage] : [],
+    ...(running || info.error ? {} : { complete: usage !== undefined }),
+  };
+}
+
+function isCompactionSummary({ info, parts }: MessageWithParts): boolean {
+  return (
+    info.role === "assistant" &&
+    info.agent === SUMMARY_AGENT_NAME &&
+    parts.some(isContextSummaryPart)
   );
 }
 
-function messageUsage(message: MessageWithParts): {
-  usage?: ExportUsage;
-  usageComplete: boolean;
+function assistantStatus(
+  message: MessageWithParts,
+): NonNullable<ExportMessage["status"]> {
+  const info = message.info;
+  if (info.role === "assistant" && info.error)
+    return info.error.name === "MessageAbortedError" ? "aborted" : "error";
+  return info.time.completed !== undefined || isCompactionSummary(message)
+    ? "completed"
+    : "running";
+}
+
+function exportMedia(refs: readonly SessionMediaRef[] | undefined): {
+  media?: readonly ExportMedia[];
 } {
-  const requests =
-    message.info.role === "assistant" ? message.info.modelRequests : undefined;
-  const values = requests?.length
-    ? requests.map((request) => readUsage(request.usage))
-    : [
-        message.parts
-          .map((part) => readUsage(part.metadata?.tokenUsage))
-          .find((value) => value !== undefined),
-      ];
-  const usage = sumUsage(
-    values.filter((value): value is ExportUsage => value !== undefined),
-  );
+  if (!refs?.length) return {};
   return {
-    ...(usage ? { usage } : {}),
-    usageComplete: values.every((value) => value !== undefined),
+    media: refs.map((ref) => ({
+      ...(ref.name === undefined ? {} : { name: ref.name }),
+      mimeType: ref.mimeType,
+      byteLength: ref.byteLength,
+    })),
   };
+}
+
+/** `edit` prints its diff in the output; `write` keeps it only in metadata. */
+function writeDiff({ tool, state }: ToolPart): string | undefined {
+  if (tool !== "write" || state.status !== "completed") return undefined;
+  const { created, dryRun, diff } = state.metadata ?? {};
+  return created === false &&
+    dryRun !== true &&
+    typeof diff === "string" &&
+    /^@@/m.test(diff)
+    ? diff
+    : undefined;
 }
 
 function exportPart(part: Part): ExportPart | undefined {
@@ -89,6 +178,10 @@ function exportPart(part: Part): ExportPart | undefined {
           typeof part.metadata?.displayText === "string"
             ? part.metadata.displayText
             : part.text,
+        ...(isInterruptionFactPart(part)
+          ? { notice: "interruption" as const }
+          : {}),
+        ...exportMedia(part.media),
         ...compacted,
       };
     case "reasoning":
@@ -102,6 +195,7 @@ function exportPart(part: Part): ExportPart | undefined {
       if (part.tool === "select_tools" || part.tool === "todo_read")
         return undefined;
       const state = part.state;
+      const diff = writeDiff(part);
       return {
         type: "tool",
         tool: part.tool,
@@ -112,6 +206,8 @@ function exportPart(part: Part): ExportPart | undefined {
           ? { output: state.output }
           : {}),
         ...("error" in state ? { error: state.error } : {}),
+        ...(diff === undefined ? {} : { diff }),
+        ...("media" in state ? exportMedia(state.media) : {}),
         ...compacted,
       };
     }
@@ -121,32 +217,46 @@ function exportPart(part: Part): ExportPart | undefined {
 }
 
 function sourceOrder(part: Part): number {
+  // The notice has no source position of its own; it follows what it describes.
+  if (isInterruptionFactPart(part)) return Infinity;
   const value = part.metadata?.sourceOrder;
   return typeof value === "number" && Number.isFinite(value)
     ? value
     : part.orderIndex;
 }
 
+function comparePartOrder(left: Part, right: Part): number {
+  const a = sourceOrder(left);
+  const b = sourceOrder(right);
+  return a === b ? 0 : a - b;
+}
+
+/** The share of cached input only makes sense for the whole session. */
+function withoutCacheBase(totals: UsageTotals): ExportUsage {
+  const { cacheReportedInput: _, ...usage } = totals;
+  return usage;
+}
+
 function exportMessage(message: MessageWithParts): ExportMessage | undefined {
   const parts = [...message.parts]
-    .sort((a, b) => sourceOrder(a) - sourceOrder(b))
+    .sort(comparePartOrder)
     .map(exportPart)
     .filter((part): part is ExportPart => part !== undefined);
-  if (parts.length === 0) return undefined;
   const info = message.info;
+  const assistant = info.role === "assistant";
+  if (parts.length === 0 && !(assistant && info.error)) return undefined;
   const runtimeInput =
     info.runtimeInput?.kind === "user-steer"
       ? undefined
       : info.runtimeInput?.kind;
-  const assistant = info.role === "assistant";
   const kind =
     info.role === "system"
       ? info.kind
-      : assistant &&
-          info.agent === SUMMARY_AGENT_NAME &&
-          message.parts.some(isContextSummaryPart)
+      : isCompactionSummary(message)
         ? "compaction-summary"
         : undefined;
+  const { requests, complete } = messageUsage(message);
+  const total = sumUsage(requests);
   return {
     type: "message",
     id: info.id,
@@ -173,15 +283,7 @@ function exportMessage(message: MessageWithParts): ExportMessage | undefined {
                     : { modelId: info.modelId }),
                 },
               }),
-          status:
-            info.error?.name === "MessageAbortedError"
-              ? ("aborted" as const)
-              : info.error
-                ? ("error" as const)
-                : info.time.completed !== undefined ||
-                    kind === "compaction-summary"
-                  ? ("completed" as const)
-                  : ("running" as const),
+          status: assistantStatus(message),
           ...(info.finish === undefined ? {} : { finish: info.finish }),
           ...(info.error === undefined
             ? {}
@@ -191,9 +293,13 @@ function exportMessage(message: MessageWithParts): ExportMessage | undefined {
                   ...("message" in info.error
                     ? { message: info.error.message }
                     : {}),
+                  ...("retried" in info.error && info.error.retried
+                    ? { retried: true as const }
+                    : {}),
                 },
               }),
-          ...messageUsage(message),
+          ...(total ? { usage: withoutCacheBase(total) } : {}),
+          ...(complete === undefined ? {} : { usageComplete: complete }),
         }
       : {}),
     parts,
@@ -217,25 +323,24 @@ export async function collectExportDocument(
   const source = await deps.messageManager.listBySession(sessionId, {
     contextScopeId: undefined,
   });
-  const messages = [...source]
-    .sort((a, b) => a.info.time.created - b.info.time.created)
+  const positioned = [...source]
+    .filter((message) => deps.isPositioned?.(message.info) ?? true)
+    .sort((a, b) => a.info.time.created - b.info.time.created);
+  const messages = positioned
     .map(exportMessage)
     .filter((message): message is ExportMessage => message !== undefined);
   if (messages.length === 0)
     throw new SessionExportError("EMPTY_SESSION", "Nothing to export");
-  const assistants = messages.filter(
-    (message) => message.usageComplete !== undefined,
-  );
-  const tokens = sumUsage(
-    assistants.flatMap((message) => (message.usage ? [message.usage] : [])),
-  );
+  // A step that only used hidden tools has no message here, but it did cost tokens.
+  const usage = positioned.map(messageUsage);
+  const tokens = sumUsage(usage.flatMap(({ requests }) => requests));
   return {
     header: {
       type: "session",
       format: "ohbaby.session-export",
       version: 1,
       exportedAt: now.toISOString(),
-      app: { name: "ohbaby", version: deps.appVersion },
+      app: { name: "ohbaby-agent", version: deps.appVersion },
       session: {
         id: session.id,
         title: session.title,
@@ -249,18 +354,17 @@ export async function collectExportDocument(
         messageCount: messages.length,
         models: [
           ...new Set(
-            messages.flatMap((message) =>
-              message.model?.providerId && message.model.modelId
-                ? [`${message.model.providerId}/${message.model.modelId}`]
+            positioned.flatMap(({ info }) =>
+              info.role === "assistant" && info.providerId && info.modelId
+                ? [`${info.providerId}/${info.modelId}`]
                 : [],
             ),
           ),
         ],
         ...(tokens ? { tokens } : {}),
         usageCoverage: {
-          known: assistants.filter((message) => message.usageComplete).length,
-          unknown: assistants.filter((message) => !message.usageComplete)
-            .length,
+          known: usage.filter(({ complete }) => complete === true).length,
+          unknown: usage.filter(({ complete }) => complete === false).length,
         },
       },
     },

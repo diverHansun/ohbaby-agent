@@ -3,7 +3,9 @@ import type {
   MessageWithParts,
   Part,
   CreatePartInput,
+  ModelRequestRecord,
 } from "../../core/message/types.js";
+import type { TokenUsage } from "ohbaby-llm";
 import type { Session } from "../session/types.js";
 import { collectExportDocument } from "./collect.js";
 import type { ExportDependencies } from "./types.js";
@@ -41,7 +43,7 @@ function message(
       sessionId: session.id,
       role: "assistant",
       agent: "build",
-      time: { created: 2000 },
+      time: { created: 2000, completed: 3000 },
       providerId: "provider",
       modelId: "model",
       ...overrides,
@@ -63,6 +65,22 @@ function deps(
       },
     },
     appVersion: "1.2.3",
+  };
+}
+function request(
+  outcome: ModelRequestRecord["outcome"],
+  usage?: TokenUsage,
+): ModelRequestRecord {
+  return {
+    requestId: "request",
+    runId: "run",
+    messageId: "assistant",
+    step: 1,
+    attempt: 1,
+    purpose: "agent-step",
+    startedAt: 1,
+    outcome,
+    ...(usage ? { usage } : {}),
   };
 }
 const nativePart = part({
@@ -241,7 +259,7 @@ describe("collectExportDocument", () => {
     expect(result.header.session.status).toBe("archived");
   });
 
-  it("sums request usage once, ignores the legacy carrier when requests exist and marks unknown usage", async () => {
+  it("sums request usage once, ignores the legacy carrier when requests exist and does not judge a running reply", async () => {
     const requests = [
       {
         requestId: "r1",
@@ -292,6 +310,7 @@ describe("collectExportDocument", () => {
           ],
           {
             id: "unknown",
+            time: { created: 2000 },
             modelRequests: [
               { ...requests[0], usage: undefined, outcome: "running" },
             ],
@@ -309,7 +328,8 @@ describe("collectExportDocument", () => {
     });
     expect(result.messages[1].usage).toBeUndefined();
     expect(result.messages[1].status).toBe("running");
-    expect(result.header.stats.usageCoverage).toEqual({ known: 1, unknown: 1 });
+    expect(result.messages[1]).not.toHaveProperty("usageComplete");
+    expect(result.header.stats.usageCoverage).toEqual({ known: 1, unknown: 0 });
   });
 
   it("marks a partially metered message incomplete while retaining its known usage", async () => {
@@ -349,7 +369,7 @@ describe("collectExportDocument", () => {
     expect(result.header.stats.tokens).not.toHaveProperty("reasoning");
   });
 
-  it("does not present missing usage as zero and excludes messages with only hidden parts", async () => {
+  it("counts the usage of messages with only hidden parts without exporting them", async () => {
     const result = await collectExportDocument(
       deps([
         message([nativePart]),
@@ -359,8 +379,285 @@ describe("collectExportDocument", () => {
       now,
     );
     expect(result.header.stats.messageCount).toBe(1);
+    expect(result.header.stats.tokens).toEqual({
+      input: 10,
+      output: 8,
+      reasoning: 3,
+      total: 18,
+    });
+    expect(result.header.stats.usageCoverage).toEqual({ known: 1, unknown: 1 });
+  });
+
+  it("does not present missing usage as zero", async () => {
+    const result = await collectExportDocument(
+      deps([message([part({ type: "text", text: "visible" })])]),
+      session.id,
+      now,
+    );
     expect(result.header.stats.tokens).toBeUndefined();
     expect(result.header.stats.usageCoverage).toEqual({ known: 0, unknown: 1 });
+  });
+
+  it("leaves out queued input that the transcript has not placed", async () => {
+    const positioned: string[] = [];
+    const result = await collectExportDocument(
+      {
+        ...deps([
+          message([part({ type: "text", text: "sent" })], {
+            id: "sent",
+            role: "user",
+          }),
+          message([nativePart, part({ type: "text", text: "queued" })], {
+            id: "queued",
+          }),
+        ]),
+        isPositioned: (info) => {
+          positioned.push(info.id);
+          return info.id !== "queued";
+        },
+      },
+      session.id,
+      now,
+    );
+    expect(positioned).toEqual(["sent", "queued"]);
+    expect(result.messages.map(({ id }) => id)).toEqual(["sent"]);
+    expect(result.header.stats).toEqual({
+      messageCount: 1,
+      models: [],
+      usageCoverage: { known: 0, unknown: 0 },
+    });
+  });
+
+  it.each([
+    [{ name: "APIError", message: "Bad gateway", isRetryable: true }],
+    [{ name: "MessageStreamInterruptedError", retried: true }],
+    [{ name: "MessageOutputLengthError", kind: "no_text" }],
+  ] as const)(
+    "keeps a failed reply without parts and does not call its usage missing (%s)",
+    async (error) => {
+      const result = await collectExportDocument(
+        deps([
+          message([], { error, modelRequests: [request("error")] }),
+          message([], { id: "legacy", error }),
+        ]),
+        session.id,
+        now,
+      );
+      expect(result.messages).toHaveLength(2);
+      expect(result.messages[0]).toMatchObject({
+        status: "error",
+        parts: [],
+        error: {
+          name: error.name,
+          ...("message" in error ? { message: error.message } : {}),
+          ...("retried" in error ? { retried: true } : {}),
+        },
+      });
+      expect(result.messages[0]).not.toHaveProperty("usageComplete");
+      expect(result.header.stats.usageCoverage).toEqual({
+        known: 0,
+        unknown: 0,
+      });
+    },
+  );
+
+  it("judges usage by the successful requests and still adds what failed ones reported", async () => {
+    const usage = { inputTokens: 5, outputTokens: 1, totalTokens: 6 };
+    const text = [part({ type: "text", text: "answer" })];
+    const result = await collectExportDocument(
+      deps([
+        message(text, {
+          id: "recovered",
+          modelRequests: [request("error"), request("success", usage)],
+        }),
+        message(text, {
+          id: "metered-failure",
+          modelRequests: [request("error", usage), request("success", usage)],
+        }),
+        message(text, { id: "gap", modelRequests: [request("success")] }),
+      ]),
+      session.id,
+      now,
+    );
+    expect(result.messages.map((item) => item.usageComplete)).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    expect(result.header.stats).toMatchObject({
+      tokens: { input: 15, output: 3, total: 18 },
+      usageCoverage: { known: 2, unknown: 1 },
+    });
+  });
+
+  it("adds cache tokens only from requests that reported them", async () => {
+    const usage = (
+      inputTokens: number,
+      cacheRead: number,
+      observed: boolean,
+    ): TokenUsage => ({
+      inputTokens,
+      outputTokens: 1,
+      totalTokens: inputTokens + 1,
+      inputBreakdown: {
+        uncached: inputTokens - cacheRead,
+        cacheRead,
+        cacheWrite: 0,
+        observed: { cacheRead: observed, cacheWrite: false },
+      },
+    });
+    const text = [part({ type: "text", text: "answer" })];
+    const result = await collectExportDocument(
+      deps([
+        message(text, {
+          modelRequests: [
+            request("success", usage(100, 90, true)),
+            request("success", usage(50, 0, false)),
+          ],
+        }),
+        message(text, {
+          id: "none",
+          modelRequests: [request("success", usage(10, 0, false))],
+        }),
+      ]),
+      session.id,
+      now,
+    );
+    expect(result.messages.map((item) => item.usage)).toEqual([
+      { input: 150, output: 2, total: 152, cacheRead: 90 },
+      { input: 10, output: 1, total: 11 },
+    ]);
+    expect(result.header.stats.tokens).toEqual({
+      input: 160,
+      output: 3,
+      total: 163,
+      cacheRead: 90,
+      cacheReportedInput: 100,
+    });
+  });
+
+  it("describes stored media without its path or bytes", async () => {
+    const ref = {
+      name: "shot.png",
+      path: "/home/__PATH_SECRET__/a.png",
+      mimeType: "image/png",
+      byteLength: 12,
+    };
+    const { name: _, ...unnamed } = ref;
+    const result = await collectExportDocument(
+      deps([
+        message([
+          part({ type: "text", text: "look", media: [ref] }, 0),
+          part(
+            {
+              type: "tool",
+              tool: "view_image",
+              callId: "ok",
+              state: {
+                status: "completed",
+                input: {},
+                output: "done",
+                media: [unnamed],
+              },
+            },
+            1,
+          ),
+          part(
+            {
+              type: "tool",
+              tool: "view_image",
+              callId: "failed",
+              state: {
+                status: "error",
+                input: {},
+                error: "failed",
+                media: [unnamed],
+              },
+            },
+            2,
+          ),
+          part({ type: "text", text: "plain" }, 3),
+        ]),
+      ]),
+      session.id,
+      now,
+    );
+    const media = { mimeType: "image/png", byteLength: 12 };
+    expect(
+      result.messages[0].parts.map((item) =>
+        "media" in item ? item.media : undefined,
+      ),
+    ).toEqual([[{ name: "shot.png", ...media }], [media], [media], undefined]);
+    expect(JSON.stringify(result)).not.toContain("SECRET");
+  });
+
+  it("exports a diff only when write changed an existing file", async () => {
+    const diff = "--- a\n+++ b\n@@ -1 +1 @@\n-old\n+new";
+    const write = (
+      metadata: Record<string, unknown>,
+      index: number,
+      tool = "write",
+    ): Part =>
+      part(
+        {
+          type: "tool",
+          tool,
+          callId: `call_${String(index)}`,
+          state: { status: "completed", input: {}, output: "ok", metadata },
+        },
+        index,
+      );
+    const result = await collectExportDocument(
+      deps([
+        message([
+          write({ created: false, diff }, 0),
+          write({ created: true, diff }, 1),
+          write({ created: false, dryRun: true, diff }, 2),
+          write({ created: false, diff: "--- a\n+++ b\n" }, 3),
+          write({ created: false, diff: "", diffOmitted: true }, 4),
+          write({ created: false, diff }, 5, "edit"),
+        ]),
+      ]),
+      session.id,
+      now,
+    );
+    expect(
+      result.messages[0].parts.map((item) =>
+        "diff" in item ? item.diff : undefined,
+      ),
+    ).toEqual([diff, ...Array<undefined>(5).fill(undefined)]);
+  });
+
+  it("marks the interruption notice and keeps it after the reply it describes", async () => {
+    const result = await collectExportDocument(
+      deps([
+        message([
+          part(
+            {
+              type: "text",
+              text: "[Response cancelled by the user.]",
+              synthetic: true,
+              metadata: { kind: "lifecycle-interruption" },
+            },
+            1,
+          ),
+          part(
+            { type: "text", text: "partial", metadata: { sourceOrder: 40 } },
+            0,
+          ),
+        ]),
+      ]),
+      session.id,
+      now,
+    );
+    expect(result.messages[0].parts).toEqual([
+      { type: "text", text: "partial" },
+      {
+        type: "text",
+        text: "[Response cancelled by the user.]",
+        notice: "interruption",
+      },
+    ]);
   });
 
   it.each([
