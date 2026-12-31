@@ -212,13 +212,31 @@
     return "";
   }
 
+  // ---- Media ------------------------------------------------------------
+
+  let images = [];
+
+  function renderMedia(media) {
+    return (media ?? [])
+      .map((item) => {
+        const label = item.name ?? item.mimeType;
+        if (item.image !== undefined)
+          return `<img class="attachment" src="data:${escapeHtml(item.mimeType)};base64,${escapeHtml(images[item.image])}" alt="${escapeHtml(label)}">`;
+        const missing = item.mimeType.startsWith("image/")
+          ? " · image unavailable"
+          : "";
+        return `<p class="message-note">${escapeHtml(label)}${missing}</p>`;
+      })
+      .join("");
+  }
+
   // ---- Parts ------------------------------------------------------------
 
   function renderPart(part) {
     let content;
     switch (part.type) {
       case "text":
-        content = `<div class="markdown">${markdown.parse(part.text)}</div>`;
+        content = `<div class="markdown">${markdown.parse(part.text)}</div>${renderMedia(part.media)}`;
         break;
       case "reasoning": {
         const ending =
@@ -240,7 +258,7 @@
           part.error === undefined
             ? ""
             : `<div class="part-label">Error</div><pre class="error"><code>${escapeHtml(part.error)}</code></pre>`;
-        content = `<details class="tool"><summary><span class="tool-name">${escapeHtml(part.tool.trim() ? part.tool : "(Unnamed tool)")}</span>${hint ? `<span class="tool-hint">${escapeHtml(hint)}</span>` : ""}${status}</summary><div class="tool-body"><div class="part-label">Input</div><pre><code>${escapeHtml(JSON.stringify(part.input, null, 2))}</code></pre>${output}${error}<div class="call-id">Call ID <span>${escapeHtml(part.callId)}</span></div></div></details>`;
+        content = `<details class="tool"><summary><span class="tool-name">${escapeHtml(part.tool.trim() ? part.tool : "(Unnamed tool)")}</span>${hint ? `<span class="tool-hint">${escapeHtml(hint)}</span>` : ""}${status}</summary><div class="tool-body"><div class="part-label">Input</div><pre><code>${escapeHtml(JSON.stringify(part.input, null, 2))}</code></pre>${output}${renderMedia(part.media)}${error}<div class="call-id">Call ID <span>${escapeHtml(part.callId)}</span></div></div></details>`;
         break;
       }
       default:
@@ -293,8 +311,11 @@
 
     const meta = `<div class="message-meta"><span class="role">${escapeHtml(message.role)}</span>${showDay ? `<span class="meta-day">${escapeHtml(day)}</span>` : ""}<span class="meta-time">${timeElement(message.time.created, timeFormat)}${duration ? `<span class="meta-duration" title="Completed ${escapeHtml(message.time.completed)}">${escapeHtml(duration)}</span>` : ""}</span>${model ? `<span class="meta-model">${escapeHtml(model)}</span>` : ""}${states.length ? `<span class="meta-states">${states.join("")}</span>` : ""}</div>`;
 
-    const error = message.error
-      ? `<div class="message-error" role="note"><span class="error-name">${escapeHtml(message.error.name)}</span>${message.error.message === undefined ? "" : `<span class="error-text">${escapeHtml(message.error.message)}</span>`}</div>`
+    const failure = message.failure
+      ? `<div class="message-error" role="note"><span class="error-text">${escapeHtml(message.failure)}</span></div>`
+      : "";
+    const note = message.note
+      ? `<p class="message-note">${escapeHtml(message.note)}</p>`
       : "";
     const parts = message.parts.map(renderPart).join("");
     const summary = message.kind === "compaction-summary";
@@ -305,7 +326,7 @@
     const alert =
       message.status === "error" ||
       message.status === "aborted" ||
-      message.error !== undefined;
+      message.failure !== undefined;
     const classes = [
       "message",
       `role-${roleClass(message.role)}`,
@@ -315,7 +336,7 @@
     ]
       .filter(Boolean)
       .join(" ");
-    return `<article class="${classes}">${meta}<div class="message-body">${error}${content}</div></article>`;
+    return `<article class="${classes}">${meta}<div class="message-body">${content}${failure}${note}</div></article>`;
   }
 
   // ---- Header -----------------------------------------------------------
@@ -356,6 +377,7 @@
       (character) => character.charCodeAt(0),
     );
     session = JSON.parse(new TextDecoder("utf-8").decode(bytes));
+    images = JSON.parse(document.getElementById("session-images").textContent);
   } catch {
     document.getElementById("messages").textContent =
       "The embedded conversation could not be read. The file may be incomplete or damaged.";

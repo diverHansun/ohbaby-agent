@@ -1,5 +1,6 @@
-import { collectExportDocument } from "./collect.js";
+import { collectExport } from "./collect.js";
 import { SessionExportError } from "./errors.js";
+import { prepareReaderPage } from "./html/reader.js";
 import { renderHtml } from "./html/render.js";
 import { renderJsonl } from "./jsonl.js";
 import type { ExportDependencies, ExportInput, ExportResult } from "./types.js";
@@ -35,11 +36,20 @@ export async function exportSession(
 ): Promise<ExportResult> {
   validateInput(input);
   const now = deps.now?.() ?? new Date();
-  const document = await collectExportDocument(deps, input.sessionId, now);
+  const collected = await collectExport(deps, input.sessionId, now);
+  let content: string;
+  let { messageCount } = collected.document.header.stats;
+  if (input.format === "html") {
+    const page = await prepareReaderPage(collected, deps.readImage);
+    content = renderHtml(page);
+    messageCount = page.document.header.stats.messageCount;
+  } else {
+    content = renderJsonl(collected.document);
+  }
   const pad = (value: number): string => String(value).padStart(2, "0");
   const date = `${String(now.getFullYear())}${pad(now.getMonth() + 1)}${pad(now.getDate())}`;
   const time = `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-  const id = document.header.session.id;
+  const id = collected.document.header.session.id;
   const suffix =
     (id.includes("_")
       ? id.slice(id.lastIndexOf("_") + 1)
@@ -51,8 +61,7 @@ export async function exportSession(
       input.format === "html"
         ? "text/html; charset=utf-8"
         : "application/x-ndjson; charset=utf-8",
-    content:
-      input.format === "html" ? renderHtml(document) : renderJsonl(document),
-    messageCount: document.header.stats.messageCount,
+    content,
+    messageCount,
   };
 }

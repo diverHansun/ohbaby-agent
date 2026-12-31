@@ -30,7 +30,11 @@ import { createDatabaseSessionStore } from "../session/database-store.js";
 import { getAgentPackageVersion } from "../../package-version.js";
 import type { Session } from "../session/types.js";
 import { SYSTEM_REMINDER_KIND } from "../../core/message/origin.js";
-import type { ExportDocument, ExportHeader, ExportMessage } from "./types.js";
+import type { SessionMediaRef } from "../../core/message/types.js";
+import { readSessionMedia, writeSessionMedia } from "../session-media.js";
+import { ensureSessionStorage } from "../../paths/session-storage.js";
+import type { ExportHeader, ExportMessage } from "./types.js";
+import type { ReaderDocument } from "./html/reader.js";
 
 let directory: string;
 let dbPath: string;
@@ -246,8 +250,13 @@ describe("persistent session export", () => {
     assert(embedded?.[1], "HTML export must include the session payload");
     const document = JSON.parse(
       Buffer.from(embedded[1], "base64").toString("utf8"),
-    ) as ExportDocument;
-    expect(document).toEqual({ header, messages });
+    ) as ReaderDocument;
+    expect(document.header).toEqual(header);
+    expect(document.messages).toEqual(
+      messages.map((message) =>
+        message.role === "assistant" ? { ...message, segment: 1 } : message,
+      ),
+    );
     expect([
       jsonl.messageCount,
       html.messageCount,
@@ -257,6 +266,64 @@ describe("persistent session export", () => {
       { role: "user", parts: [{ type: "text", text: visible }] },
       { role: "assistant", parts: [{ type: "text", text: visible }] },
     ]);
+  });
+
+  it("embeds images the session owns and only names the ones it may not read", async () => {
+    vi.stubEnv("OHBABY_HOME", directory);
+    try {
+      const store = async (
+        id: string,
+        content: string,
+      ): Promise<SessionMediaRef> => {
+        const path = await ensureSessionStorage(id);
+        const ref = await writeSessionMedia(
+          { trustedRoots: () => [{ kind: "session-storage", path }] },
+          Buffer.from(content),
+          "image/png",
+        );
+        return { ...ref, name: `${content}.png` };
+      };
+      const own = await store(session.id, "own");
+      const inherited = await store("session_origin", "inherited");
+      await expect(readSessionMedia(inherited, session.id)).rejects.toThrow();
+      const manager = createMessageManager({
+        bus: createBus(),
+        store: createDatabaseMessageStore(),
+      });
+      const user = await manager.createMessage({
+        sessionId: session.id,
+        role: "user",
+        agent: "build",
+      });
+      await manager.appendPart(user.id, {
+        type: "text",
+        text: "look",
+        media: [inherited, own],
+      });
+      const { direct } = await client();
+      const html = await direct.exportSession({
+        sessionId: session.id,
+        format: "html",
+      });
+      const images =
+        /<script id="session-images" type="application\/json">([^<]*)<\/script>/.exec(
+          html.content,
+        )?.[1];
+      expect(JSON.parse(images ?? "null")).toEqual([
+        Buffer.from("own").toString("base64"),
+      ]);
+      const jsonl = await direct.exportSession({
+        sessionId: session.id,
+        format: "jsonl",
+      });
+      expect(jsonl.content).toContain(
+        '"media":[{"name":"inherited.png","mimeType":"image/png","byteLength":9},{"name":"own.png","mimeType":"image/png","byteLength":3}]',
+      );
+      for (const { content } of [html, jsonl])
+        expect(content).not.toContain(own.path);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("exports queued input only once the run has used it or ended", async () => {

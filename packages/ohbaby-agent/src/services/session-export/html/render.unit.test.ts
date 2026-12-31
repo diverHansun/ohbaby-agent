@@ -1,8 +1,8 @@
 import { TextDecoder } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { ExportDocument, ExportMessage, ExportPart } from "../types.js";
-import { renderHtml } from "./render.js";
+import type { ReaderDocument, ReaderMessage, ReaderPart } from "./reader.js";
+import { renderHtml as renderPage } from "./render.js";
 import { transformMcpResult } from "../../../mcp/integration/tool-adapter.js";
 
 const doms: JSDOM[] = [];
@@ -10,10 +10,17 @@ afterEach(() => {
   for (const dom of doms.splice(0)) dom.window.close();
 });
 
+function renderHtml(
+  document: ReaderDocument,
+  images: readonly string[] = [],
+): string {
+  return renderPage({ document, images });
+}
+
 function fixture(
-  parts: readonly ExportPart[] = [],
-  messages?: readonly ExportMessage[],
-): ExportDocument {
+  parts: readonly ReaderPart[] = [],
+  messages?: readonly ReaderMessage[],
+): ReaderDocument {
   return {
     header: {
       type: "session",
@@ -48,11 +55,14 @@ function fixture(
     ],
   };
 }
-function viewer(document: ExportDocument): Document {
+function viewer(
+  document: ReaderDocument,
+  images: readonly string[] = [],
+): Document {
   const errors: Error[] = [];
   const console = new VirtualConsole();
   console.on("jsdomError", (error: Error) => errors.push(error));
-  const dom = new JSDOM(renderHtml(document), {
+  const dom = new JSDOM(renderHtml(document, images), {
     runScripts: "dangerously",
     virtualConsole: console,
     beforeParse(window): void {
@@ -68,7 +78,7 @@ function element(page: Document, selector: string): Element {
   if (!selected) throw new Error(`Missing viewer element: ${selector}`);
   return selected;
 }
-function tool(output: string): Extract<ExportPart, { type: "tool" }> {
+function tool(output: string): Extract<ReaderPart, { type: "tool" }> {
   return {
     type: "tool",
     tool: "mcp_image",
@@ -377,7 +387,7 @@ describe("standalone session export HTML", () => {
           status: "aborted",
           finish: "interrupted",
           time: { created: "2026-10-17T12:00:00Z" },
-          error: { name: "AbortError", message: "Stopped <now>" },
+          failure: "Stopped <now>",
           model: { providerId: "provider", modelId: "model" },
           parts: [
             { type: "text", text: "historical", compacted: true },
@@ -401,7 +411,6 @@ describe("standalone session export HTML", () => {
       "2 unknown",
       "aborted",
       "interrupted",
-      "AbortError",
       "Stopped <now>",
       "Compacted",
       "historical",
@@ -462,7 +471,7 @@ describe("standalone session export HTML", () => {
             role: "assistant",
             status: "error",
             time: { created: "2026-10-17T12:02:00.000Z" },
-            error: { name: "APIError", message: "rate <limited>" },
+            failure: "rate <limited>",
             parts: [{ ...tool(""), status: "error", error: "boom" }],
           },
         ],
@@ -482,7 +491,7 @@ describe("standalone session export HTML", () => {
     ).toEqual(["running", "running"]);
     expect(broken.classList.contains("has-alert")).toBe(true);
     expect(broken.querySelector(".message-error")?.textContent).toBe(
-      "APIErrorrate <limited>",
+      "rate <limited>",
     );
     expect(broken.querySelectorAll(".state-alert")).toHaveLength(2);
     expect(broken.querySelector("pre.error")?.textContent).toBe("boom");
@@ -541,7 +550,7 @@ describe("standalone session export HTML", () => {
       { length: 23 },
       (_, i) => `line ${String(i + 1)}`,
     ).join("\n");
-    const message: ExportMessage = {
+    const message: ReaderMessage = {
       type: "message",
       id: "summary",
       role: "system",

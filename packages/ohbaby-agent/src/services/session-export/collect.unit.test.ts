@@ -7,8 +7,8 @@ import type {
 } from "../../core/message/types.js";
 import type { TokenUsage } from "ohbaby-llm";
 import type { Session } from "../session/types.js";
-import { collectExportDocument } from "./collect.js";
-import type { ExportDependencies } from "./types.js";
+import { collectExport } from "./collect.js";
+import type { ExportDependencies, ExportDocument } from "./types.js";
 
 const session: Session = {
   id: "session_1_abc",
@@ -115,7 +115,13 @@ const nativePart = part({
   },
 });
 
-describe("collectExportDocument", () => {
+async function collectExportDocument(
+  ...input: Parameters<typeof collectExport>
+): Promise<ExportDocument> {
+  return (await collectExport(...input)).document;
+}
+
+describe("collectExport", () => {
   it("keeps visible history and compacted parts while excluding hidden fields", async () => {
     const input = [
       message([

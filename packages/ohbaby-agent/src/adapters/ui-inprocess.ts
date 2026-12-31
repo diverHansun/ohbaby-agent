@@ -7738,6 +7738,8 @@ export function createInProcessUiBackendClient(
           appVersion: getAgentPackageVersion(),
           now: options.now,
           isPositioned: sourceProjection.positionedForTranscript,
+          readImage: async (ref) =>
+            readSessionMedia(ref, await promptImageOwner(input.sessionId)),
         },
         input,
       );

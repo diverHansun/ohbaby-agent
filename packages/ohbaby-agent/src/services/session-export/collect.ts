@@ -16,8 +16,8 @@ import type {
 } from "../../core/message/types.js";
 import { SessionExportError } from "./errors.js";
 import type {
+  CollectedExport,
   ExportDependencies,
-  ExportDocument,
   ExportHeader,
   ExportMedia,
   ExportMessage,
@@ -136,16 +136,23 @@ function assistantStatus(
     : "running";
 }
 
-function exportMedia(refs: readonly SessionMediaRef[] | undefined): {
-  media?: readonly ExportMedia[];
-} {
+type MediaRefs = Map<ExportMedia, SessionMediaRef>;
+
+function exportMedia(
+  refs: readonly SessionMediaRef[] | undefined,
+  mediaRefs: MediaRefs,
+): { media?: readonly ExportMedia[] } {
   if (!refs?.length) return {};
   return {
-    media: refs.map((ref) => ({
-      ...(ref.name === undefined ? {} : { name: ref.name }),
-      mimeType: ref.mimeType,
-      byteLength: ref.byteLength,
-    })),
+    media: refs.map((ref) => {
+      const media: ExportMedia = {
+        ...(ref.name === undefined ? {} : { name: ref.name }),
+        mimeType: ref.mimeType,
+        byteLength: ref.byteLength,
+      };
+      mediaRefs.set(media, ref);
+      return media;
+    }),
   };
 }
 
@@ -161,7 +168,7 @@ function writeDiff({ tool, state }: ToolPart): string | undefined {
     : undefined;
 }
 
-function exportPart(part: Part): ExportPart | undefined {
+function exportPart(part: Part, mediaRefs: MediaRefs): ExportPart | undefined {
   if (
     isModelContextPart(part) ||
     isSystemReminderPart(part) ||
@@ -181,7 +188,7 @@ function exportPart(part: Part): ExportPart | undefined {
         ...(isInterruptionFactPart(part)
           ? { notice: "interruption" as const }
           : {}),
-        ...exportMedia(part.media),
+        ...exportMedia(part.media, mediaRefs),
         ...compacted,
       };
     case "reasoning":
@@ -207,7 +214,7 @@ function exportPart(part: Part): ExportPart | undefined {
           : {}),
         ...("error" in state ? { error: state.error } : {}),
         ...(diff === undefined ? {} : { diff }),
-        ...("media" in state ? exportMedia(state.media) : {}),
+        ...("media" in state ? exportMedia(state.media, mediaRefs) : {}),
         ...compacted,
       };
     }
@@ -237,10 +244,13 @@ function withoutCacheBase(totals: UsageTotals): ExportUsage {
   return usage;
 }
 
-function exportMessage(message: MessageWithParts): ExportMessage | undefined {
+function exportMessage(
+  message: MessageWithParts,
+  mediaRefs: MediaRefs,
+): ExportMessage | undefined {
   const parts = [...message.parts]
     .sort(comparePartOrder)
-    .map(exportPart)
+    .map((part) => exportPart(part, mediaRefs))
     .filter((part): part is ExportPart => part !== undefined);
   const info = message.info;
   const assistant = info.role === "assistant";
@@ -306,11 +316,11 @@ function exportMessage(message: MessageWithParts): ExportMessage | undefined {
   };
 }
 
-export async function collectExportDocument(
+export async function collectExport(
   deps: ExportDependencies,
   sessionId: string,
   now: Date,
-): Promise<ExportDocument> {
+): Promise<CollectedExport> {
   const session = await deps.sessionManager.get(sessionId);
   if (!session)
     throw new SessionExportError("SESSION_NOT_FOUND", "Session not found");
@@ -326,21 +336,22 @@ export async function collectExportDocument(
   const positioned = [...source]
     .filter((message) => deps.isPositioned?.(message.info) ?? true)
     .sort((a, b) => a.info.time.created - b.info.time.created);
+  const mediaRefs: MediaRefs = new Map();
   const messages = positioned
-    .map(exportMessage)
+    .map((message) => exportMessage(message, mediaRefs))
     .filter((message): message is ExportMessage => message !== undefined);
   if (messages.length === 0)
     throw new SessionExportError("EMPTY_SESSION", "Nothing to export");
   // A step that only used hidden tools has no message here, but it did cost tokens.
   const usage = positioned.map(messageUsage);
   const tokens = sumUsage(usage.flatMap(({ requests }) => requests));
-  return {
+  const document = {
     header: {
-      type: "session",
-      format: "ohbaby.session-export",
-      version: 1,
+      type: "session" as const,
+      format: "ohbaby.session-export" as const,
+      version: 1 as const,
       exportedAt: now.toISOString(),
-      app: { name: "ohbaby-agent", version: deps.appVersion },
+      app: { name: "ohbaby-agent" as const, version: deps.appVersion },
       session: {
         id: session.id,
         title: session.title,
@@ -369,5 +380,14 @@ export async function collectExportDocument(
       },
     },
     messages,
+  };
+  return {
+    document,
+    mediaRefs,
+    runIds: new Map(
+      positioned.flatMap(({ info }) =>
+        info.runId === undefined ? [] : [[info.id, info.runId] as const],
+      ),
+    ),
   };
 }

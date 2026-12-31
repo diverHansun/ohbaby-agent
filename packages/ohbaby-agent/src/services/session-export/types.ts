@@ -1,4 +1,8 @@
-import type { Message, MessageManager } from "../../core/message/types.js";
+import type {
+  Message,
+  MessageManager,
+  SessionMediaRef,
+} from "../../core/message/types.js";
 import type { SessionManager } from "../session/types.js";
 
 export type ExportFormat = "html" | "jsonl";
@@ -21,6 +25,8 @@ export interface ExportDependencies {
   readonly appVersion: string;
   /** False for queued input that no model request has used. Same rule as the UI. */
   readonly isPositioned?: (message: Message) => boolean;
+  /** Reads a stored image for the HTML page. Rejects when it is unavailable. */
+  readonly readImage?: (ref: SessionMediaRef) => Promise<Uint8Array>;
   readonly now?: () => Date;
 }
 
@@ -131,4 +137,12 @@ export interface ExportHeader {
 export interface ExportDocument {
   readonly header: ExportHeader;
   readonly messages: readonly ExportMessage[];
+}
+
+/** The document plus facts the page needs but no exported file may contain. */
+export interface CollectedExport {
+  readonly document: ExportDocument;
+  readonly mediaRefs: ReadonlyMap<ExportMedia, SessionMediaRef>;
+  /** Run of each message, by message ID. */
+  readonly runIds: ReadonlyMap<string, string>;
 }
