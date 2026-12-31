@@ -23,7 +23,7 @@ use-case 和 non-functional 两份可选文档没有写。用例只有"导出一
 
 ### 接入改造（plan-code-improvement）
 
-**轮次地图**：目前只有一轮，improve-1，开始于 2026-10-17，已完成源码复核、后端与前端接入，以及 macOS TUI / Chromium Web 的端到端和视觉验收。
+**轮次地图**：共两轮。improve-2 开始于 2026-12-30，处理 improve-1 之后暴露的数据遗漏和 HTML 阅读体验，目前规划完成，用户已确认，实施中，尚未实施。improve-1 开始于 2026-10-17，已完成源码复核、后端与前端接入，以及 macOS TUI / Chromium Web 的端到端和视觉验收。
 
 | 文档 | 内容 |
 |---|---|
@@ -34,6 +34,18 @@ use-case 和 non-functional 两份可选文档没有写。用例只有"导出一
 | [improve-1/04-test-and-acceptance.md](./improve-1/04-test-and-acceptance.md) | 接入层测试和发布门 |
 | [improve-1/05-implementation-acceptance.md](./improve-1/05-implementation-acceptance.md) | 后端批次实施、测试、审查与已知限制 |
 | [improve-1/06-frontend-acceptance.md](./improve-1/06-frontend-acceptance.md) | TUI / Web 端到端、HTML 视觉优化、最终检查与证据 |
+
+improve-2 的文档：
+
+| 文档 | 内容 |
+|---|---|
+| [improve-2/00-discussion.md](./improve-2/00-discussion.md) | 已确认的讨论结论 |
+| [improve-2/01-problem-analysis-and-current-state.md](./improve-2/01-problem-analysis-and-current-state.md) | 数据遗漏和阅读问题，附真实数据 |
+| [improve-2/02-optimization-plan-and-change-scope.md](./improve-2/02-optimization-plan-and-change-scope.md) | 方案、3 个 Stage、改动面 |
+| [improve-2/04-test-and-acceptance.md](./improve-2/04-test-and-acceptance.md) | 测试与验收标准 |
+| [improve-2/style-preview.html](./improve-2/style-preview.html) | HTML 新版式的视觉参考，内容是虚构的 |
+
+03 跳过：参考项目沿用 improve-1/03，本轮没有新增调研。05 在实施后的验收阶段产出。
 
 **阅读顺序**：先看 00 了解结论，再按 goals-duty、architecture、data-model、dfd-interface 的顺序理解模块，最后看 02 和 04 动手。
 
