@@ -622,6 +622,67 @@ function imageContentType(bytes: Buffer): string | undefined {
   return undefined;
 }
 
+/**
+ * An image an answer shows by path. Exports embed it in a file that may be
+ * shared, so it must really be an image and lie, with links resolved, in the
+ * session's own storage or in one of its local `workspaces`. The first
+ * workspace, or else the session's scratch folder, is the base of relative
+ * paths.
+ */
+export async function readLinkedImage(
+  href: string,
+  ownerSessionId: string,
+  workspaces: readonly string[],
+): Promise<{ readonly mimeType: string; readonly bytes: Uint8Array }> {
+  try {
+    const target = decodeURIComponent(href);
+    // Two letters or more: a single one is a Windows drive.
+    if (/^(?:[a-z][a-z0-9+.-]+:|~|\/\/|\\\\)/iu.test(target)) invalidPath();
+    const storage = resolveSessionStorageDir(ownerSessionId);
+    const file = await fs.realpath(
+      path.resolve(workspaces.at(0) ?? path.join(storage, SCRATCH_DIR), target),
+    );
+    const roots = await Promise.all(
+      [storage, ...workspaces].map((root) =>
+        fs.realpath(root).catch(() => undefined),
+      ),
+    );
+    const isInside = (root: string | undefined): boolean => {
+      if (root === undefined) return false;
+      const relative = path.relative(root, file);
+      return (
+        relative !== "" &&
+        relative.split(path.sep)[0] !== ".." &&
+        !path.isAbsolute(relative)
+      );
+    };
+    if (!roots.some(isInside)) invalidPath();
+    const flags =
+      process.platform === "win32"
+        ? constants.O_RDONLY
+        : constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW;
+    const handle = await fs.open(file, flags);
+    try {
+      const stats = await handle.stat();
+      if (!stats.isFile()) invalidPath();
+      if (stats.size > SESSION_IMAGE_FILE_MAX_BYTES)
+        throw new SessionFileError("FILE_TOO_LARGE", "Image is too large");
+      const bytes = await handle.readFile();
+      const mimeType = imageContentType(bytes);
+      if (mimeType === undefined)
+        throw new SessionFileError(
+          "UNSUPPORTED_FILE_TYPE",
+          "File is not a supported image",
+        );
+      return { mimeType, bytes };
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    fileError(error);
+  }
+}
+
 export async function readSessionFile(
   ownerSessionId: string,
   relativePath: string,

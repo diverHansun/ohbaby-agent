@@ -9,6 +9,7 @@ import type {
   ExportMessage,
   ExportPart,
 } from "../types.js";
+import { drawVisuals, formulaStyles, type Visual } from "./visuals.js";
 
 /** `image` is the position in the page's image list; absent when not shown. */
 export type ReaderMedia = ExportMedia & { readonly image?: number };
@@ -16,7 +17,10 @@ export type ReaderMedia = ExportMedia & { readonly image?: number };
 type WithReaderMedia<P> = P extends { readonly media?: unknown }
   ? Omit<P, "media"> & { readonly media?: readonly ReaderMedia[] }
   : P;
-export type ReaderPart = WithReaderMedia<ExportPart>;
+export type ReaderPart = WithReaderMedia<ExportPart> & {
+  /** What an answer's Markdown shows as a picture. */
+  readonly visuals?: readonly Visual[];
+};
 
 export interface ReaderMessage extends Omit<ExportMessage, "error" | "parts"> {
   readonly parts: readonly ReaderPart[];
@@ -37,6 +41,8 @@ export interface ReaderPage {
   readonly document: ReaderDocument;
   /** Base64 images, kept apart so they are not encoded twice. */
   readonly images: readonly string[];
+  /** Styles the page needs only when it shows formulas. */
+  readonly formulaStyles?: string;
 }
 
 /** Messages the agent runtime writes to the model; the UI never shows them. */
@@ -147,23 +153,42 @@ function isSuperseded(
 /** Decide what a person reading the page gets to see. */
 export async function prepareReaderPage(
   { document, mediaRefs, runIds }: CollectedExport,
-  readImage: ExportDependencies["readImage"],
+  {
+    readImage,
+    readLinkedImage,
+  }: Pick<ExportDependencies, "readImage" | "readLinkedImage"> = {},
 ): Promise<ReaderPage> {
   const images: string[] = [];
+  const addImage = (bytes: Uint8Array): number =>
+    images.push(Buffer.from(bytes).toString("base64")) - 1;
 
   const embed = async (media: ExportMedia): Promise<ReaderMedia> => {
     const ref = mediaRefs.get(media);
     if (!ref || !readImage || !IMAGE_TYPES.has(media.mimeType)) return media;
     try {
-      const bytes = await readImage(ref);
-      return {
-        ...media,
-        image: images.push(Buffer.from(bytes).toString("base64")) - 1,
-      };
+      return { ...media, image: addImage(await readImage(ref)) };
     } catch {
       // A missing file, or one a forked session may not read, is only a gap.
       return media;
     }
+  };
+
+  type LinkedImage = { image: number; mimeType: string } | undefined;
+  const linked = new Map<string, LinkedImage>();
+  const linkImage = async (href: string): Promise<LinkedImage> => {
+    if (!readLinkedImage) return undefined;
+    if (!linked.has(href)) {
+      const image = await readLinkedImage(href).then(
+        ({ bytes, mimeType }) =>
+          IMAGE_TYPES.has(mimeType)
+            ? { image: addImage(bytes), mimeType }
+            : undefined,
+        // The page falls back to the image's description.
+        () => undefined,
+      );
+      linked.set(href, image);
+    }
+    return linked.get(href);
   };
 
   const preparePart = async (part: ExportPart): Promise<ReaderPart> => {
@@ -208,8 +233,16 @@ export async function prepareReaderPage(
       previousRun = run;
     }
     const prepared: ReaderPart[] = [];
-    for (const part of parts)
-      if (!isNotice(part)) prepared.push(await preparePart(part));
+    for (const part of parts) {
+      if (isNotice(part)) continue;
+      const ready = await preparePart(part);
+      // Like the app, only answers draw; a prompt shows what was typed.
+      const visuals =
+        message.role === "assistant" && part.type === "text"
+          ? await drawVisuals(part.text, { addImage, linkImage })
+          : [];
+      prepared.push(visuals.length > 0 ? { ...ready, visuals } : ready);
+    }
     messages.push({
       ...rest,
       ...(isReply ? { segment } : {}),
@@ -218,7 +251,11 @@ export async function prepareReaderPage(
     });
   }
   const { header } = document;
+  const hasFormula = messages.some(({ parts }) =>
+    parts.some(({ visuals }) => visuals?.some((visual) => "html" in visual)),
+  );
   return {
+    ...(hasFormula ? { formulaStyles: await formulaStyles() } : {}),
     document: {
       header: {
         ...header,

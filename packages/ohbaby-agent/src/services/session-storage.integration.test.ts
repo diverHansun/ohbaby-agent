@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   listSessionFiles,
   listSessionScratchManifest,
+  readLinkedImage,
   readSessionFile,
   writeToolOutput,
 } from "./session-storage.js";
@@ -611,5 +612,59 @@ describe("bounded scratch manifest", () => {
       aborted: true,
     });
     expect(closed).toHaveBeenCalledOnce();
+  });
+});
+
+describe("images linked from an answer", () => {
+  const png = Buffer.from("89504e470d0a1a0a00", "hex");
+  let workspace: string;
+  beforeEach(async () => {
+    workspace = path.join(home, "workspace");
+    await fs.mkdir(workspace);
+    await put("图 1.png", png);
+    await fs.writeFile(path.join(workspace, "w.png"), png);
+    await fs.writeFile(path.join(home, "outside.png"), png);
+  });
+
+  it("reads the session's own files and its workspace", async () => {
+    const image = { mimeType: "image/png", bytes: png };
+    const own = encodeURI(path.join(scratch, "图 1.png"));
+    expect(await readLinkedImage(own, "root", [])).toEqual(image);
+    expect(await readLinkedImage("图%201.png", "root", [])).toEqual(image);
+    expect(await readLinkedImage("./w.png", "root", [workspace])).toEqual(
+      image,
+    );
+  });
+
+  it("refuses files outside, links to them and anything not an image", async () => {
+    await fs.symlink(
+      path.join(home, "outside.png"),
+      path.join(workspace, "link.png"),
+    );
+    await fs.writeFile(path.join(workspace, "secret.png"), "API_KEY=1");
+    await fs.mkdir(path.join(workspace, "dir.png"));
+    for (const href of [
+      path.join(home, "outside.png"),
+      "../outside.png",
+      "link.png",
+      "secret.png",
+      "dir.png",
+      "gone.png",
+      "https://example.com/w.png",
+      `file://${path.join(workspace, "w.png")}`,
+      "//host/w.png",
+      "%E0%A4%A",
+    ])
+      await expect(
+        readLinkedImage(href, "root", [workspace]),
+        href,
+      ).rejects.toThrow();
+    // Another session's files are outside too, and so is an unlisted workspace.
+    await expect(
+      readLinkedImage(path.join(scratch, "图 1.png"), "other", []),
+    ).rejects.toThrow();
+    await expect(
+      readLinkedImage(path.join(workspace, "w.png"), "root", []),
+    ).rejects.toThrow();
   });
 });

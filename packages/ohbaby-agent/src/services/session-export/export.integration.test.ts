@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -321,6 +321,56 @@ describe("persistent session export", () => {
       );
       for (const { content } of [html, jsonl])
         expect(content).not.toContain(own.path);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("embeds images an answer links to from the session or its workspace", async () => {
+    vi.stubEnv("OHBABY_HOME", join(directory, "home"));
+    try {
+      const png = Buffer.from("89504e470d0a1a0a", "hex");
+      const image = async (folder: string, extra: string): Promise<string> => {
+        await mkdir(folder, { recursive: true });
+        const path = join(folder, "图 1.png");
+        await writeFile(path, Buffer.concat([png, Buffer.from(extra)]));
+        return path;
+      };
+      const workspaceDirectory = join(directory, "workspace");
+      const own = await image(
+        join(await ensureSessionStorage(session.id), "scratch"),
+        "own",
+      );
+      await image(workspaceDirectory, "workspace");
+      const outside = await image(join(directory, "elsewhere"), "outside");
+      await createDatabaseSessionStore().update(session.id, {
+        workspaceDirectory,
+      });
+      const manager = createMessageManager({
+        bus: createBus(),
+        store: createDatabaseMessageStore(),
+      });
+      const answer = await manager.createMessage({
+        sessionId: session.id,
+        role: "assistant",
+        agent: "build",
+      });
+      const text = `![a](<${own}>) ![b](<图 1.png>) ![c](<${outside}>)`;
+      await manager.appendPart(answer.id, { type: "text", text });
+      const { direct } = await client();
+      const html = await direct.exportSession({
+        sessionId: session.id,
+        format: "html",
+      });
+      const images =
+        /<script id="session-images" type="application\/json">([^<]*)<\/script>/.exec(
+          html.content,
+        )?.[1];
+      expect(
+        (JSON.parse(images ?? "null") as string[]).map((data) =>
+          Buffer.from(data, "base64").subarray(png.length).toString(),
+        ),
+      ).toEqual(["own", "workspace"]);
     } finally {
       vi.unstubAllEnvs();
     }

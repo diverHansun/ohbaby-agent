@@ -295,10 +295,12 @@ describe("prepareReaderPage", () => {
           ]),
         },
       ),
-      (ref) =>
-        ref === lostRef
-          ? Promise.reject(new Error("outside this session"))
-          : Promise.resolve(Buffer.from(ref.path)),
+      {
+        readImage: (ref) =>
+          ref === lostRef
+            ? Promise.reject(new Error("outside this session"))
+            : Promise.resolve(Buffer.from(ref.path)),
+      },
     );
     expect(
       page.images.map((data) => Buffer.from(data, "base64").toString()),
@@ -328,7 +330,7 @@ describe("prepareReaderPage", () => {
         ],
         { mediaRefs: new Map(refs) },
       ),
-      read,
+      { readImage: read },
     );
     expect(read).not.toHaveBeenCalled();
     expect(page.images).toEqual([]);
@@ -366,5 +368,38 @@ describe("prepareReaderPage", () => {
       2,
     ]);
     expect(JSON.stringify(page)).not.toContain("run-a");
+  });
+
+  it("draws only what an answer shows, reading each linked image once", async () => {
+    const text =
+      "![图](/s/a.png) ![图二](/s/a.png) ![缺](/s/gone.png)\n\n```mermaid\nflowchart TD\nA --> B\n```";
+    const read = vi.fn((href: string) =>
+      href === "/s/a.png"
+        ? Promise.resolve({
+            mimeType: "image/png",
+            bytes: Buffer.from("png"),
+          })
+        : Promise.reject(new Error("missing")),
+    );
+    const page = await prepareReaderPage(
+      collected([
+        message("prompt", { role: "user", parts: [{ type: "text", text }] }),
+        message("answer", { parts: [{ type: "text", text }] }),
+      ]),
+      { readLinkedImage: read },
+    );
+    expect(read.mock.calls).toEqual([["/s/a.png"], ["/s/gone.png"]]);
+    const [prompt, answer] = page.document.messages;
+    expect(prompt.parts[0]).not.toHaveProperty("visuals");
+    expect(answer.parts[0].visuals).toEqual([
+      { raw: "![图](/s/a.png)", image: 0, mimeType: "image/png" },
+      { raw: "![图二](/s/a.png)", image: 0, mimeType: "image/png" },
+      {
+        raw: "```mermaid\nflowchart TD\nA --> B\n```",
+        image: 1,
+        mimeType: "image/svg+xml",
+      },
+    ]);
+    expect(page).not.toHaveProperty("formulaStyles");
   });
 });

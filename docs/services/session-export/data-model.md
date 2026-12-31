@@ -155,7 +155,8 @@ JSONL 保留完整记录。HTML 给人看，生成文件前先由 `html/reader.t
 | 已被自动重试取代的失败回答 | 去掉。重试没有真正开始时保留 |
 | 错误 | 只留一句能看懂的话，去掉错误名称、`request_id` 和 `[prompt-cache …]` |
 | 用户停止、中断提示 | 合并成一句灰色小字，例如 `Stopped by you` |
-| 图片 | 内嵌 png、jpeg、gif、webp。读不到时显示文件名和 `image unavailable` |
+| 助手正文中的流程图、公式、本地图片 | 导出时画好或内嵌，见 [architecture.md §4.4](./architecture.md)。JSONL 保留原文 |
+| 上传和工具返回的图片 | 内嵌 png、jpeg、gif、webp。读不到时显示文件名和 `image unavailable` |
 
 筛选后一条消息都不剩时，报 `EMPTY_SESSION`。消息数按筛选后计算，token 仍按整个会话统计。
 

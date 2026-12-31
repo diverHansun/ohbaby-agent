@@ -53,6 +53,8 @@
 | H7 | 旧会话的工具输出里有 MCP 返回的 png、jpeg、gif、webp data URI 图片，前后夹着普通文字 | 图片渲染成 `<img>`，`src` 就是这个 data URI。前后的文字照常转义显示 |
 | H8 | 工具输出里有 `data:image/svg+xml` 图片、`data:text/html` 链接、base64 段里混入非法字符 | 都**不**渲染成 `<img>`，按纯文本显示 |
 | H9 | Markdown 正文里有 `![](data:image/png;base64,…)` 或 `![](https://…)` | 都不渲染成 `<img>`，只显示 alt 文字 |
+| H10 | 助手正文里有流程图、公式和本地图片 | 都直接显示；画不出或读不到时显示源码或 alt 文字。用例见 `html/visuals.unit.test.ts` |
+| H11 | 正文引用工作区外的图片、指向外面的符号链接、改了扩展名的文本文件 | 都不读取。用例见 `session-storage.integration.test.ts` |
 
 ---
 

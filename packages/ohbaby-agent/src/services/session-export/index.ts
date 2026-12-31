@@ -40,7 +40,7 @@ export async function exportSession(
   let content: string;
   let { messageCount } = collected.document.header.stats;
   if (input.format === "html") {
-    const page = await prepareReaderPage(collected, deps.readImage);
+    const page = await prepareReaderPage(collected, deps);
     content = renderHtml(page);
     messageCount = page.document.header.stats.messageCount;
   } else {

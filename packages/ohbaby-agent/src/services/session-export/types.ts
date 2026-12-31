@@ -27,6 +27,10 @@ export interface ExportDependencies {
   readonly isPositioned?: (message: Message) => boolean;
   /** Reads a stored image for the HTML page. Rejects when it is unavailable. */
   readonly readImage?: (ref: SessionMediaRef) => Promise<Uint8Array>;
+  /** Reads a local image an answer shows by path. Rejects when it may not. */
+  readonly readLinkedImage?: (
+    href: string,
+  ) => Promise<{ readonly mimeType: string; readonly bytes: Uint8Array }>;
   readonly now?: () => Date;
 }
 

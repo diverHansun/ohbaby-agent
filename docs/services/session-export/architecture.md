@@ -38,7 +38,7 @@
 | **入口（index）** | 校验参数，按格式选渲染器，生成建议文件名，返回 ExportResult | Collector、两个 Renderer |
 | **Collector** | 读会话和消息，转成 ExportDocument。过滤规则见 [data-model.md §二](./data-model.md) | 注入的 `SessionManager.get`、`MessageManager.listBySession` |
 | **JSONL Renderer** | ExportDocument → JSONL 字符串 | 无 |
-| **Reader** | 决定 HTML 的读者能看到什么：去掉内部通知，简化错误，读取图片。规则见 [data-model.md §四](./data-model.md) | 注入的 `readImage` |
+| **Reader** | 决定 HTML 的读者能看到什么：去掉内部通知，简化错误，读取图片。规则见 [data-model.md §四](./data-model.md) | 注入的 `readImage`、`readLinkedImage` |
 | **HTML Renderer** | ReaderPage → 单文件 HTML 字符串 | 生成好的模板资源 |
 | **HTML Viewer（模板）** | 在浏览器里运行：解码嵌入的数据，渲染页面，处理折叠 | 内联的 marked |
 
@@ -75,6 +75,7 @@ packages/ohbaby-agent/src/services/session-export/
 ├── jsonl.ts                 JSONL Renderer
 └── html/
     ├── reader.ts            Reader：筛选消息、简化错误、读取图片
+    ├── visuals.ts           导出时画好流程图和公式，找出正文引用的本地图片
     ├── render.ts            HTML Renderer：把数据填进模板
     ├── template.html        页面骨架（源文件）
     ├── template.css         样式（源文件）
@@ -88,7 +89,7 @@ packages/ohbaby-agent/scripts/generate-session-export-assets.mjs
 - **模板资源的处理方式照搬 `system-prompt` 的做法**：`template.*` 和 marked 的 UMD 文件由 `generate-session-export-assets.mjs` 生成为 TS 字符串常量（`assets.generated.ts`）。构建脚本里加上 `--check`，确认生成结果没有过期。这样做的好处：
   - 运行时不需要读文件，tsup 打包、npm 发布都不用额外拷贝资源。pi 用的是"运行时 readFileSync，打包时拷贝资源"，它自己在打包上就出过错。
   - 模板仍然是正常的 `.html`、`.css`、`.js` 文件，编辑器能高亮，能 lint。
-- **marked 的来源**：给 ohbaby-agent 加一个 devDependency `marked`，版本和 web 用的保持一致（`^15`）。生成脚本从 `marked/lib/marked.umd.js` 读出代码，写进 `assets.generated.ts`。运行时不依赖 marked 这个包。
+- **marked 的来源**：版本和 web 用的保持一致（`^15`）。生成脚本从 `marked/lib/marked.umd.js` 读出代码，写进 `assets.generated.ts`，供页面使用。`visuals.ts` 在后端也用同一个包解析正文，所以它是运行时依赖。
 
 ---
 
@@ -111,6 +112,7 @@ packages/ohbaby-agent/scripts/generate-session-export-assets.mjs
 - 思考过程可以折叠，默认折叠。
 - 连续的工具调用合并成一行，可以展开。输出超过 20 行时先显示预览，提示"还有 N 行"。
 - 用户上传和工具返回的图片直接显示，规则见 §4.3。
+- 助手正文里的 Mermaid 流程图、LaTeX 公式和本地图片直接显示，规则见 §4.4。
 - 上下文压缩的分界线和摘要。
 - 错误和中断的提示。
 - 打印时展开全部详情，结束后恢复原状态；隐藏“还有 N 行”的操作提示，让长代码和输出自然跨页。
@@ -141,13 +143,30 @@ packages/ohbaby-agent/scripts/generate-session-export-assets.mjs
 | 风险 | 防护 |
 |---|---|
 | 消息里的 `<script>`、`<img onerror>` 等原始 HTML | marked 的 `tokenizer.html` 和 `tag` 都返回 `undefined`，HTML 一律当纯文本转义。参考 pi 的配置；pi 当前内嵌 marked 18，ohbaby 使用 15，因此必须执行最终 HTML 的安全测试 |
-| `javascript:` 链接 | 链接和图片用两套规则。**链接**：先去掉控制字符，只允许 `https?`、`mailto` 和相对路径，被拒绝的链接只显示文字。**Markdown 正文里的图片**：一律不渲染成 `<img>`，只显示 alt 文字 |
+| `javascript:` 链接 | 链接和图片用两套规则。**链接**：先去掉控制字符，只允许 `https?`、`mailto` 和相对路径，被拒绝的链接只显示文字。**Markdown 正文里的图片**：页面自己从不加载，只显示导出时已经内嵌的本地图片，其余只显示 alt 文字 |
 | 插进页面的其他字段，比如工具名、模型名、数字 | 统一经过 `escapeHtml`。思考过程和工具输入输出按纯文本显示，不走 Markdown |
 | 单独存放的图片 | 只内嵌 png、jpeg、gif、webp，由后端按原有的会话归属检查读取。base64 不含 `<`，不会提前结束 script 标签。分支会话不能读取原会话的图片，显示为缺失 |
+| Mermaid 流程图 | 作为 `<img>` 里的 SVG 显示。浏览器不会执行图片里的脚本，也不会加载外部资源 |
+| 公式 | KaTeX 使用 `trust: false`，不生成链接、图片和自定义 HTML |
+| 正文引用的本地图片会进入分享出去的文件 | 只读本会话的存储目录和本机工作区，先解析符号链接再判断位置；按文件内容确认是 png、jpeg、gif、webp，单张不超过 10 MB。远程工作区的图片不读取 |
 | 旧会话写在工具输出里的 MCP 图片 | 工具输出是纯文本，所以在转义之前，先单独提取 `![…](data:image/(png\|jpeg\|gif\|webp);base64,<只含 base64 字符>)` 这种片段，渲染成 `<img>`，剩下的文字照常转义。**SVG（`image/svg+xml`）和其他 MIME 类型一律不渲染**，因为 SVG 可以夹带脚本 |
-| 打开页面时请求远程资源，等于给追踪服务器报信（pi 没防） | CSP 写成 `default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'`。效果是**页面不会自动加载任何外部资源**，图片只能是内嵌的 data URI。但用户点击允许的链接时仍然会跳转，这是正常行为。另外要注意：`'unsafe-inline'` 也会放行被注入的内联脚本，所以 CSP **不能**当作防脚本注入的第二道防线，防注入只靠前面几行。这一版不做脚本 hash |
+| 打开页面时请求远程资源，等于给追踪服务器报信（pi 没防） | CSP 写成 `default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'`。效果是**页面不会自动加载任何外部资源**，图片只能是内嵌的 data URI。但用户点击允许的链接时仍然会跳转，这是正常行为。另外要注意：`'unsafe-inline'` 也会放行被注入的内联脚本，所以 CSP **不能**当作防脚本注入的第二道防线，防注入只靠前面几行。这一版不做脚本 hash |
 | 内联事件属性 | 模板里不写 `onclick=` 这类属性，统一用 `addEventListener` |
 | 模板拼接时 `$` 被当成替换语法（pi 的 bug：花费金额丢了 `$`） | `render.ts` 调用 `String.replace` 时传函数，不传字符串 |
+
+### 4.4 流程图、公式和本地图片
+
+Web 端会画出这三种内容，导出页面也一样。它们在导出时由 `visuals.ts` 处理好，页面只负责放到原来的位置：
+
+1. 后端用同一版本的 marked 解析助手正文，找到流程图、公式和图片。
+2. 画好的结果和原文片段（`raw`）一起写入数据。页面再次解析正文，遇到相同的片段就换成结果。公式的识别规则因此只在后端有一份。
+3. 语法错误、图表类型不支持、源码过长或图片读不到时，不写入结果，页面照常显示源码或 alt 文字。
+
+为什么不在页面里画：流程图库约 730 KB，KaTeX 约 270 KB，会进入每个用到它们的文件。画好的流程图通常只有几 KB。
+
+公式需要 KaTeX 的样式和字体，约 400 KB，只在页面有公式时加入。没有用浏览器自带的 MathML，是因为 Chrome 不支持多行公式的列对齐。
+
+公式的识别规则和 Web 的 `markdown-math-syntax.ts` 相同，修改时要同步。用户的提问不画图，和 Web 一致。
 
 ---
 

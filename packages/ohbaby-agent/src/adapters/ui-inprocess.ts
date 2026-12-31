@@ -16,6 +16,7 @@ import {
   type PromptImageRef,
 } from "../services/prompt-images.js";
 import { readSessionMedia } from "../services/session-media.js";
+import { readLinkedImage } from "../services/session-storage.js";
 import { overlayShellJobFacts } from "./ui-state/persistent-store.js";
 import { ShellJobProjection } from "./ui-inprocess/shell-jobs.js";
 import { ShellJobReader } from "../shell-jobs/reader.js";
@@ -7740,6 +7741,19 @@ export function createInProcessUiBackendClient(
           isPositioned: sourceProjection.positionedForTranscript,
           readImage: async (ref) =>
             readSessionMedia(ref, await promptImageOwner(input.sessionId)),
+          readLinkedImage: async (href) => {
+            const session = await options.sessionManager?.get(input.sessionId);
+            const { workspaceDirectory, additionalWorkspaceDirectories = [] } =
+              // The paths of a remote workspace are not on this machine.
+              session?.remoteWorkspace ? {} : (session ?? {});
+            return readLinkedImage(
+              href,
+              input.sessionId,
+              workspaceDirectory
+                ? [workspaceDirectory, ...additionalWorkspaceDirectories]
+                : [],
+            );
+          },
         },
         input,
       );

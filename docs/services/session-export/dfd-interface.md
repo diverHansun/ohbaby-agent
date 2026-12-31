@@ -14,6 +14,7 @@
 | 输入 | `core/message` 的 `MessageManager` | 读主上下文里的全部消息和 part |
 | 输入 | `ui-inprocess` 传入的 `isPositioned` | 判断一条输入是否已经发给模型，和 UI 共用 |
 | 输入 | `ui-inprocess` 传入的 `readImage` | 读取会话保存的图片，仅 HTML 使用 |
+| 输入 | `ui-inprocess` 传入的 `readLinkedImage` | 读取助手正文引用的本地图片，仅 HTML 使用 |
 | 输入 | `package-version.ts` | 应用版本号，写进 JSONL 头部 |
 | 输出 | `adapters/ui-inprocess.ts` | ExportResult，再经 SDK 的 `exportSession` 交给 TUI 或网页端 |
 
@@ -42,7 +43,7 @@
    - 去掉之后如果是空的，就用 `session` 代替。
 8. 【模块 → 外】返回 ExportResult：`filename`、`mimeType`、`content`、`messageCount`。`messageCount` 是该文件实际包含的消息数，两种格式可能不同。
 
-整个过程**只读**，不写数据库，不写文件，不发事件。HTML 会读取会话保存的图片文件。消息读取使用一次主上下文持久化快照；运行中的会话保留已持久化片段与状态，不等待任务结束，不承诺尚未落库的流式尾部。
+整个过程**只读**，不写数据库，不写文件，不发事件。HTML 会读取会话保存的图片，以及助手正文引用的本地图片。消息读取使用一次主上下文持久化快照；运行中的会话保留已持久化片段与状态，不等待任务结束，不承诺尚未落库的流式尾部。
 
 ### 2.2 调用流 A：TUI 的 `/export [html|jsonl]`（模块外）
 
@@ -116,7 +117,7 @@ sequenceDiagram
 
 | 接口 | 输入 | 输出 | 特性 |
 |---|---|---|---|
-| `exportSession(deps, input)` | `deps`：`{ sessionManager.get, messageManager.listBySession, appVersion, isPositioned?, readImage?, now? }`<br>`input`：`{ sessionId, format: "html" \| "jsonl" }` | `Promise<ExportResult>` | 异步，只读，可以重复调用 |
+| `exportSession(deps, input)` | `deps`：`{ sessionManager.get, messageManager.listBySession, appVersion, isPositioned?, readImage?, readLinkedImage?, now? }`<br>`input`：`{ sessionId, format: "html" \| "jsonl" }` | `Promise<ExportResult>` | 异步，只读，可以重复调用 |
 | `SessionExportError` | — | 带 `code` 的错误：`INVALID_FORMAT`、`INVALID_ARGUMENT`、`SESSION_NOT_FOUND`、`SUBAGENT_SESSION`、`EMPTY_SESSION` | `code` 是稳定的，调用方据此显示提示 |
 
 `now` 用来在测试里固定时间，影响 `exportedAt` 和文件名。

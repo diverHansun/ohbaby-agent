@@ -365,6 +365,30 @@ div.context-break::after {
   border-radius: 4px;
 }
 
+.markdown img {
+  max-width: 100%;
+  height: auto;
+}
+.diagram,
+.formula {
+  margin: 1rem 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+/* A diagram keeps its own size, so its labels stay readable, and scrolls. */
+.diagram > img {
+  display: block;
+  max-width: none;
+  margin: 0 auto;
+}
+.markdown .katex {
+  font-size: 1.1em;
+}
+.formula > .katex-display {
+  margin: 0;
+  padding: 0.25rem 0;
+}
+
 /* ---- Parts --------------------------------------------------------------- */
 
 .part {
@@ -750,6 +774,9 @@ noscript {
   /* Long output flows across pages as one continuous block. */
   pre {
     break-inside: auto;
+  }
+  .diagram > img {
+    max-width: 100%;
   }
   img,
   tr {

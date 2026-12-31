@@ -38,6 +38,51 @@
     return url.replace(/ /g, "%20");
   }
 
+  /** What the export drew for the answer being rendered, by its source. */
+  let visuals = new Map();
+
+  function renderVisual(visual, alt) {
+    if (visual.html !== undefined)
+      return visual.display
+        ? `<div class="formula">${visual.html}</div>`
+        : visual.html;
+    // As an image, a diagram cannot run scripts or load anything.
+    const image = `<img src="data:${escapeHtml(visual.mimeType)};base64,${escapeHtml(images[visual.image])}" alt="${escapeHtml(alt)}">`;
+    return visual.mimeType === "image/svg+xml"
+      ? `<div class="diagram">${image}</div>`
+      : image;
+  }
+
+  // The export already decided what is a formula; the page only finds it again.
+  function formulaExtension(name, level, display) {
+    const sources = () =>
+      [...visuals.values()]
+        .filter((visual) => visual.html !== undefined)
+        .filter((visual) => visual.display === display)
+        .map((visual) => visual.raw);
+    return {
+      name,
+      level,
+      start(src) {
+        const starts = sources()
+          .map((raw) =>
+            level === "block" && !src.startsWith(raw)
+              ? src.indexOf(`\n${raw}`) + 1 || -1
+              : src.indexOf(raw),
+          )
+          .filter((index) => index >= 0);
+        return starts.length ? Math.min(...starts) : undefined;
+      },
+      tokenizer(src) {
+        const raw = sources().find((source) => src.startsWith(source));
+        return raw === undefined ? undefined : { type: name, raw };
+      },
+      renderer({ raw }) {
+        return renderVisual(visuals.get(raw));
+      },
+    };
+  }
+
   const markdown = new marked.Marked({
     gfm: true,
     breaks: true,
@@ -49,7 +94,15 @@
         return undefined;
       },
     },
+    extensions: [
+      formulaExtension("formulaBlock", "block", true),
+      formulaExtension("formulaInline", "inline", false),
+    ],
     renderer: {
+      code({ raw }) {
+        const visual = visuals.get(raw);
+        return visual ? renderVisual(visual, "Diagram") : false;
+      },
       html({ text }) {
         return escapeHtml(text);
       },
@@ -60,8 +113,9 @@
         const titleAttribute = title ? ` title="${escapeHtml(title)}"` : "";
         return `<a href="${escapeHtml(url)}" rel="noopener noreferrer"${titleAttribute}>${label}</a>`;
       },
-      image({ text }) {
-        return escapeHtml(text);
+      image({ raw, text }) {
+        const visual = visuals.get(raw);
+        return visual ? renderVisual(visual, text) : escapeHtml(text);
       },
     },
   });
@@ -377,6 +431,9 @@
   function renderPart(part) {
     switch (part.type) {
       case "text":
+        visuals = new Map(
+          (part.visuals ?? []).map((visual) => [visual.raw, visual]),
+        );
         return `<div class="part"><div class="markdown">${markdown.parse(part.text)}</div>${renderMedia(part.media)}</div>`;
       case "reasoning": {
         const ending =
