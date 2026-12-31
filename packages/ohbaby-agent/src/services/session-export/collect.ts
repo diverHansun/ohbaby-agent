@@ -85,35 +85,36 @@ interface MessageUsage {
   readonly complete?: boolean;
 }
 
-function messageUsage({ info, parts }: MessageWithParts): MessageUsage {
+function messageUsage(message: MessageWithParts): MessageUsage {
+  const { info, parts } = message;
   if (info.role !== "assistant") return { requests: [] };
   const isKnown = (value?: UsageTotals): value is UsageTotals =>
     value !== undefined;
-  const running = assistantStatus({ info, parts }) === "running";
-  if (info.modelRequests?.length) {
-    const succeeded = info.modelRequests.filter(
-      (request) => request.outcome === "success",
-    );
+  const running = assistantStatus(message) === "running";
+  const records = (info.modelRequests ?? []).map(({ outcome, usage }) => ({
+    succeeded: outcome === "success",
+    usage: readUsage(usage),
+  }));
+  const succeeded = records.filter((record) => record.succeeded);
+  const requests = records.map(({ usage }) => usage).filter(isKnown);
+  if (requests.length > 0)
     return {
-      requests: info.modelRequests
-        .map((request) => readUsage(request.usage))
-        .filter(isKnown),
+      requests,
       ...(running || succeeded.length === 0
         ? {}
-        : {
-            complete: succeeded.every((request) =>
-              isKnown(readUsage(request.usage)),
-            ),
-          }),
+        : { complete: succeeded.every(({ usage }) => isKnown(usage)) }),
     };
-  }
-  // Messages from before request records carry usage on one of their parts.
+  // Older messages, some of them with request records, carry the usage of a
+  // single request on one of their parts instead.
   const usage = parts
     .map((part) => readUsage(part.metadata?.tokenUsage))
     .find(isKnown);
+  const answered = records.length > 0 ? succeeded.length > 0 : !info.error;
   return {
     requests: usage ? [usage] : [],
-    ...(running || info.error ? {} : { complete: usage !== undefined }),
+    ...(running || !answered
+      ? {}
+      : { complete: usage !== undefined && succeeded.length <= 1 }),
   };
 }
 

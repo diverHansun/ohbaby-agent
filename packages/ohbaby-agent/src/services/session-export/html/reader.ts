@@ -13,9 +13,10 @@ import type {
 /** `image` is the position in the page's image list; absent when not shown. */
 export type ReaderMedia = ExportMedia & { readonly image?: number };
 
-export type ReaderPart = ExportPart & {
-  readonly media?: readonly ReaderMedia[];
-};
+type WithReaderMedia<P> = P extends { readonly media?: unknown }
+  ? Omit<P, "media"> & { readonly media?: readonly ReaderMedia[] }
+  : P;
+export type ReaderPart = WithReaderMedia<ExportPart>;
 
 export interface ReaderMessage extends Omit<ExportMessage, "error" | "parts"> {
   readonly parts: readonly ReaderPart[];
@@ -72,6 +73,8 @@ function errorSentence({
   message = "",
 }: NonNullable<ExportMessage["error"]>): string {
   if (isInterruption(name)) return INTERRUPTION_SENTENCES[name];
+  // Older versions stored a user's stop as an unknown error with this text.
+  if (message === "Lifecycle aborted") return STOPPED;
   return (
     message
       .replace(/\s*\(request[_ ]?id[:=][^)]*\)/gi, "")
@@ -96,6 +99,7 @@ function isNotice(part: ExportPart): boolean {
 /** An error already explains the interruption, so only one sentence remains. */
 function explain({
   error,
+  finish,
   parts,
 }: ExportMessage): Pick<ReaderMessage, "failure" | "note"> {
   if (error) {
@@ -103,7 +107,13 @@ function explain({
     return sentence === STOPPED ? { note: sentence } : { failure: sentence };
   }
   const notice = parts.find(isNotice);
-  return notice?.type === "text" ? { note: noticeSentence(notice.text) } : {};
+  if (notice?.type === "text") return { note: noticeSentence(notice.text) };
+  // Older replies recorded a cut-off only as their finish reason.
+  if (finish === "length")
+    return { note: INTERRUPTION_SENTENCES.MessageOutputLengthError };
+  if (finish === "content_filter" || finish === "content-filter")
+    return { note: INTERRUPTION_SENTENCES.MessageContentFilterError };
+  return {};
 }
 
 /** A failed attempt disappears once its retry has produced a message. */

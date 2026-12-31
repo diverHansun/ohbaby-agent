@@ -496,6 +496,25 @@ describe("collectExport", () => {
     });
   });
 
+  it("reads usage from a part when the request records have none", async () => {
+    const result = await collectExportDocument(
+      deps([
+        message([nativePart], { modelRequests: [request("success")] }),
+        message([nativePart, part({ type: "text", text: "two" })], {
+          id: "two",
+          modelRequests: [request("success"), request("success")],
+        }),
+      ]),
+      session.id,
+      now,
+    );
+    // One part describes one request, so the second message stays incomplete.
+    expect(result.header.stats).toMatchObject({
+      tokens: { input: 20, output: 16, total: 36 },
+      usageCoverage: { known: 1, unknown: 1 },
+    });
+  });
+
   it("adds cache tokens only from requests that reported them", async () => {
     const usage = (
       inputTokens: number,

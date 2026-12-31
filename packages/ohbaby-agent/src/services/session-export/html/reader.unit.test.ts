@@ -166,6 +166,10 @@ describe("prepareReaderPage", () => {
       { note: "Stopped by you" },
     ],
     [
+      { name: "Unknown", message: "Lifecycle aborted" },
+      { note: "Stopped by you" },
+    ],
+    [
       { name: "MessageOutputLengthError" },
       { failure: "Response incomplete: output limit reached." },
     ],
@@ -232,6 +236,18 @@ describe("prepareReaderPage", () => {
       undefined,
     );
     expect(page.document.messages[0]).toMatchObject({ note, parts: [] });
+  });
+
+  it.each([
+    ["length", "Response incomplete: output limit reached."],
+    ["content_filter", "Response incomplete: content was filtered."],
+    ["stop", undefined],
+  ])("explains an older reply that ended with %s", async (finish, note) => {
+    const page = await prepareReaderPage(
+      collected([message("old", { finish })]),
+      undefined,
+    );
+    expect(page.document.messages[0].note).toBe(note);
   });
 
   it("embeds images and drops only the path lines they replace", async () => {

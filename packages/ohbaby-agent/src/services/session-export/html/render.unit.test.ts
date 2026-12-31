@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { ReaderDocument, ReaderMessage, ReaderPart } from "./reader.js";
 import { renderHtml as renderPage } from "./render.js";
+import { localToolName } from "../../../mcp/tool-name.js";
 import { transformMcpResult } from "../../../mcp/integration/tool-adapter.js";
 
 const doms: JSDOM[] = [];
@@ -77,6 +78,22 @@ function element(page: Document, selector: string): Element {
   const selected = page.querySelector(selector);
   if (!selected) throw new Error(`Missing viewer element: ${selector}`);
   return selected;
+}
+function reply(
+  id: string,
+  parts: readonly ReaderPart[],
+  overrides: Partial<ReaderMessage> = {},
+): ReaderMessage {
+  return {
+    type: "message",
+    id,
+    role: "assistant",
+    segment: 1,
+    status: "completed",
+    time: { created: "2026-12-30T12:00:00.000Z" },
+    parts,
+    ...overrides,
+  };
 }
 function tool(output: string): Extract<ReaderPart, { type: "tool" }> {
   return {
@@ -376,125 +393,380 @@ describe("standalone session export HTML", () => {
     ).toBeNull();
   });
 
-  it("shows header stats, incomplete usage coverage, status, errors and compacted content", () => {
-    const document = fixture(
-      [],
-      [
-        {
-          type: "message",
-          id: "m2",
-          role: "assistant",
-          status: "aborted",
-          finish: "interrupted",
-          time: { created: "2026-10-17T12:00:00Z" },
-          failure: "Stopped <now>",
-          model: { providerId: "provider", modelId: "model" },
-          parts: [
-            { type: "text", text: "historical", compacted: true },
-            { type: "reasoning", text: "thinking", endReason: "interrupted" },
-            { ...tool("working"), status: "running" },
-          ],
-        },
-      ],
-    );
-    const page = viewer(document);
-    const text = page.body.textContent;
-    for (const value of [
-      "archived",
-      "provider/model",
-      "100",
-      "25",
-      "125",
-      "Reasoning tokens",
-      "8",
-      "1 known",
-      "2 unknown",
-      "aborted",
-      "interrupted",
-      "Stopped <now>",
-      "Compacted",
-      "historical",
-      "running",
-    ])
-      expect(text).toContain(value);
-    const unknown = fixture();
-    const withoutUsage = {
-      ...unknown,
-      header: {
-        ...unknown.header,
-        stats: {
-          messageCount: 1,
-          models: [],
-          usageCoverage: { known: 0, unknown: 1 },
-        },
+  it("keeps the header to prompts and tokens and mentions usage only when some is missing", () => {
+    const base = fixture([]);
+    const withStats = (
+      stats: Partial<ReaderDocument["header"]["stats"]>,
+    ): Document =>
+      viewer({
+        ...base,
+        header: { ...base.header, stats: { ...base.header.stats, ...stats } },
+        messages: [
+          reply("prompt", [{ type: "text", text: "hi" }], { role: "user" }),
+          ...base.messages,
+        ],
+      });
+    const stats = (page: Document): string[] =>
+      [...page.querySelectorAll(".stat")].map((item) => item.textContent);
+
+    const complete = withStats({
+      tokens: {
+        input: 1200,
+        output: 25,
+        reasoning: 8,
+        total: 1225,
+        cacheRead: 940,
+        cacheReportedInput: 1000,
       },
-    };
-    expect(viewer(withoutUsage).querySelector("header")?.textContent).toContain(
-      "Unknown",
+      usageCoverage: { known: 66, unknown: 0 },
+    });
+    expect(stats(complete)).toEqual([
+      "Prompts1",
+      "Input tokens1,20094% cached",
+      "Output tokens25",
+    ]);
+    expect(complete.querySelector(".usage-note")).toBeNull();
+    expect(element(complete, "header").textContent).not.toMatch(/coverage/i);
+    const details = element(complete, ".session-details").textContent;
+    for (const value of ["archived", "provider/model", "940", "1,225", "8"])
+      expect(details).toContain(value);
+
+    const partial = withStats({
+      tokens: { input: 100, output: 25, total: 125 },
+      usageCoverage: { known: 1, unknown: 2 },
+    });
+    expect(element(partial, ".usage-note").textContent).toBe(
+      "2 replies reported no usage",
+    );
+    expect(element(partial, "header").textContent).not.toContain("cached");
+
+    const unknown = withStats({
+      tokens: undefined,
+      usageCoverage: { known: 0, unknown: 1 },
+    });
+    expect(stats(unknown)).toEqual(["Prompts1", "TokensUnknown"]);
+    expect(element(unknown, ".usage-note").textContent).toBe(
+      "1 reply reported no usage",
     );
   });
 
-  it("marks running and failed states distinctly while keeping routine completion quiet", () => {
+  it("names the assistant once per run and again when the model or the run changes", () => {
+    const at = (minute: number, seconds = 0): string =>
+      new Date(Date.UTC(2026, 11, 30, 12, minute, seconds)).toISOString();
+    const text = (value: string): ReaderPart[] => [
+      { type: "text", text: value },
+    ];
+    const model = (modelId: string): Partial<ReaderMessage> => ({
+      model: { providerId: "p", modelId },
+    });
+    const page = viewer(
+      fixture(
+        [],
+        [
+          reply("prompt", text("go"), {
+            role: "user",
+            time: { created: at(0) },
+          }),
+          reply("one", text("one"), {
+            ...model("a"),
+            segment: 1,
+            time: { created: at(1), completed: at(1, 10) },
+          }),
+          reply("two", text("two"), {
+            ...model("a"),
+            segment: 1,
+            time: { created: at(1, 10), completed: at(1, 30) },
+          }),
+          reply("three", text("three"), {
+            ...model("b"),
+            segment: 1,
+            time: { created: at(1, 30), completed: at(2) },
+          }),
+          reply("woken", text("woken"), {
+            ...model("b"),
+            segment: 2,
+            time: { created: at(59), completed: at(59, 5) },
+          }),
+        ],
+      ),
+    );
+    const articles = [...page.querySelectorAll("article")];
+    expect(articles).toHaveLength(3);
+    expect(articles[0].classList.contains("role-user")).toBe(true);
+    const seen = (selector: string): string[][] =>
+      articles
+        .slice(1)
+        .map((article) =>
+          [...article.querySelectorAll(selector)].map(
+            (item) => item.textContent,
+          ),
+        );
+    expect(seen(".meta-model")).toEqual([["p/a", "p/b"], ["p/b"]]);
+    expect(seen(".role")).toEqual([["assistant", "assistant"], ["assistant"]]);
+    expect(seen(".meta-duration")).toEqual([["1 m 00 s"], ["5.0 s"]]);
+  });
+
+  it("folds two or more consecutive calls with their reasoning and counts failures", () => {
+    const step = (
+      name: string,
+      extra: Partial<Extract<ReaderPart, { type: "tool" }>> = {},
+    ): ReaderPart => ({ ...tool("ok"), tool: name, ...extra });
+    const page = viewer(
+      fixture(
+        [],
+        [
+          reply("a", [
+            { type: "text", text: "start" },
+            step("read"),
+            { type: "reasoning", text: "why" },
+          ]),
+          reply("b", [
+            step("read"),
+            step("bash", { status: "error", error: "boom" }),
+            step("grep"),
+            step("edit", { status: "aborted" }),
+            step("web_fetch"),
+            step("todo_write"),
+          ]),
+          reply("c", [{ type: "text", text: "middle" }, step("read")]),
+          reply("d", [
+            { type: "text", text: "end" },
+            step("read"),
+            step("agent", {
+              input: { action: "spawn", name: "reviewer", prompt: "Check it" },
+            }),
+            step("read"),
+            step("bash", {
+              input: { command: "serve", run_in_background: true },
+            }),
+            step("read"),
+          ]),
+        ],
+      ),
+    );
+    const groups = [...page.querySelectorAll(".steps")];
+    expect(groups).toHaveLength(1);
+    expect(groups[0].querySelector("summary")?.textContent).toBe(
+      "2 reads · 1 command · 1 code search · 3 other · 2 failed",
+    );
+    expect(groups[0].querySelectorAll(".tool")).toHaveLength(7);
+    expect(groups[0].querySelector(".reasoning")).not.toBeNull();
+    const single = [...page.querySelectorAll(".message-body > .tool")];
+    expect(
+      single.map((item) => item.querySelector(".tool-name")?.textContent),
+    ).toEqual(["read", "read", "subagent", "read", "bash", "read"]);
+    expect(single[2].querySelector(".tool-hint")?.textContent).toBe(
+      "reviewer · Check it",
+    );
+  });
+
+  it("shows commands as typed and keeps their other options", () => {
+    const command = 'cat <<"EOF"\nline <b>\nEOF';
+    const page = viewer(
+      fixture([
+        { ...tool("done"), tool: "bash", input: { command, timeout: 5 } },
+      ]),
+    );
+    const body = element(page, ".tool-body");
+    expect(body.querySelector(".command")?.textContent).toBe(command);
+    expect(body.textContent).toContain('"timeout": 5');
+    expect(body.textContent).not.toContain("\\n");
+    expect(body.querySelector("b")).toBeNull();
+    const bare = viewer(
+      fixture([{ ...tool("done"), tool: "bash", input: { command: "ls" } }]),
+    );
+    expect(element(bare, ".tool-body").textContent).not.toContain("Input");
+  });
+
+  it("colours changes in edit output and write diffs but not the file header", () => {
+    const diff =
+      "--- before\n+++ after\n@@ -1,3 +1,3 @@\n same\n\n--- <old>\n+new";
+    const kinds = (page: Document): string[] =>
+      [...page.querySelectorAll(".diff span")].map((line) => line.className);
+    const edit = viewer(
+      fixture([{ ...tool(`Replacements: 1\n${diff}`), tool: "edit" }]),
+    );
+    expect(kinds(edit)).toEqual(["", "", "", "hunk", "", "", "del", "add"]);
+    expect(element(edit, ".diff").textContent).toBe(
+      `Replacements: 1\n${diff}\n`,
+    );
+    expect(element(edit, ".tool-input").textContent).toContain("{");
+    const write = viewer(
+      fixture([{ ...tool("Wrote 3 bytes"), tool: "write", diff }]),
+    );
+    expect(kinds(write)).toEqual(["", "", "hunk", "", "", "del", "add"]);
+    expect(element(write, ".tool-body").textContent).toContain("Wrote 3 bytes");
+    const plain = viewer(fixture([{ ...tool("+ not a diff"), tool: "edit" }]));
+    expect(plain.querySelector(".diff")).toBeNull();
+  });
+
+  it("splits long diffs without losing their colours", () => {
+    const diff = `@@ -0,0 +1,25 @@\n${Array.from({ length: 25 }, (_, i) => `+${String(i)}`).join("\n")}`;
+    const page = viewer(fixture([{ ...tool("ok"), tool: "write", diff }]));
+    expect(page.querySelectorAll(".tool-output-preview .add")).toHaveLength(19);
+    expect(page.querySelectorAll(".tool-output-more .add")).toHaveLength(6);
+  });
+
+  it("shows readable MCP names and leaves unreadable ones alone", () => {
+    const long = localToolName("server", "very_long_".repeat(8));
+    const names = [
+      localToolName("chrome", "take_screenshot"),
+      localToolName("飞书", "发送-消息 now"),
+      long,
+      "mcp_s4_oops",
+      "mcp_s1_a_t10__xffffffff_",
+      "<img src=x>",
+    ];
+    const page = viewer(
+      fixture(names.map((name) => ({ ...tool("ok"), tool: name }))),
+    );
+    expect(
+      [...page.querySelectorAll(".tool-name")].map((item) => item.textContent),
+    ).toEqual([
+      "chrome · take_screenshot",
+      "飞书 · 发送-消息 now",
+      long,
+      "mcp_s4_oops",
+      "mcp_s1_a_t10__xffffffff_",
+      "<img src=x>",
+    ]);
+  });
+
+  it("marks condensed context once, with the summary when there is one", () => {
+    const old = (id: string): ReaderMessage =>
+      reply(id, [
+        { type: "text", text: id, compacted: true },
+        { ...tool("x"), compacted: true },
+      ]);
+    const text = (id: string): ReaderMessage =>
+      reply(id, [{ type: "text", text: id }]);
+    const summary = reply(
+      "summary",
+      [{ type: "text", text: "complete **summary**" }],
+      { kind: "compaction-summary", segment: undefined },
+    );
+    const withSummary = viewer(
+      fixture([], [old("one"), old("two"), summary, text("three")]),
+    );
+    const breaks = withSummary.querySelectorAll(".context-break");
+    expect(breaks).toHaveLength(1);
+    expect(breaks[0].tagName).toBe("DETAILS");
+    expect(breaks[0].querySelector("strong")?.textContent).toBe("summary");
+    expect(breaks[0].previousElementSibling?.textContent).toContain("two");
+    expect(breaks[0].nextElementSibling?.textContent).toContain("three");
+
+    const without = viewer(
+      fixture([], [old("one"), old("two"), text("three")]),
+    );
+    const plain = without.querySelectorAll(".context-break");
+    expect(plain).toHaveLength(1);
+    expect(plain[0].tagName).toBe("DIV");
+    expect(plain[0].previousElementSibling?.textContent).toContain("two");
+  });
+
+  it("shows failures, notes and running replies distinctly and routine ones quietly", () => {
     const hint = "ls -la " + "x".repeat(232);
     const page = viewer(
       fixture(
         [],
         [
-          {
-            type: "message",
-            id: "done",
-            role: "assistant",
-            status: "completed",
-            finish: "stop",
-            time: {
-              created: "2026-10-17T12:00:00.000Z",
-              completed: "2026-10-17T12:00:04.000Z",
-            },
-            parts: [
+          reply(
+            "done",
+            [
               {
                 ...tool("ok"),
                 input: { command: hint.replace("ls ", "ls  ") + "🚀" },
               },
             ],
-          },
-          {
-            type: "message",
-            id: "live",
-            role: "assistant",
-            status: "running",
-            time: { created: "2026-10-17T12:01:00.000Z" },
-            parts: [{ ...tool("partial"), status: "running" }],
-          },
-          {
-            type: "message",
-            id: "broken",
-            role: "assistant",
-            status: "error",
-            time: { created: "2026-10-17T12:02:00.000Z" },
+            { finish: "stop", segment: 1 },
+          ),
+          reply("broken", [{ ...tool(""), status: "error", error: "boom" }], {
             failure: "rate <limited>",
-            parts: [{ ...tool(""), status: "error", error: "boom" }],
-          },
+            segment: 2,
+            status: "error",
+          }),
+          reply("stopped", [], {
+            note: "Stopped by you",
+            segment: 3,
+            status: "aborted",
+          }),
+          reply("live", [{ ...tool("partial"), status: "running" }], {
+            segment: 4,
+            status: "running",
+          }),
+          reply("blank", [{ type: "reasoning", text: " \n" }], { segment: 5 }),
         ],
       ),
     );
-    const [done, live, broken] = [...page.querySelectorAll("article")];
+    const [done, broken, stopped, live, ...rest] = [
+      ...page.querySelectorAll("article"),
+    ];
+    expect(rest).toEqual([]);
     expect(done.querySelector(".state")).toBeNull();
     expect(done.querySelector(".tool-hint")?.textContent).toBe(hint);
     expect(done.querySelector("pre code")?.textContent).toContain("ls  -la");
-    expect(done.querySelector("time")?.getAttribute("datetime")).toBe(
-      "2026-10-17T12:00:00.000Z",
+    expect(broken.querySelector(".message-error")?.textContent).toBe(
+      "rate <limited>",
     );
-    expect(done.textContent).toContain("4.0 s");
+    expect(broken.querySelectorAll(".state-alert")).toHaveLength(1);
+    expect(broken.querySelector("pre.error")?.textContent).toBe("boom");
+    expect(stopped.querySelector(".message-note")?.textContent).toBe(
+      "Stopped by you",
+    );
     expect(live.classList.contains("is-running")).toBe(true);
     expect(
       [...live.querySelectorAll(".state-active")].map((s) => s.textContent),
     ).toEqual(["running", "running"]);
-    expect(broken.classList.contains("has-alert")).toBe(true);
-    expect(broken.querySelector(".message-error")?.textContent).toBe(
-      "rate <limited>",
+  });
+
+  it("shows embedded images and names the files it cannot show", () => {
+    const image = {
+      name: '"><script>x</script>.png',
+      mimeType: "image/png",
+      byteLength: 3,
+    };
+    const page = viewer(
+      fixture(
+        [],
+        [
+          reply(
+            "prompt",
+            [
+              {
+                type: "text",
+                text: "look",
+                media: [
+                  { ...image, image: 0 },
+                  image,
+                  { mimeType: "audio/mpeg", byteLength: 3 },
+                ],
+              },
+            ],
+            { role: "user" },
+          ),
+          reply("reply", [
+            { ...tool("ok"), media: [{ ...image, image: 1 }] },
+            tool("ok"),
+          ]),
+        ],
+      ),
+      ["QUFB", "QkJC"],
     );
-    expect(broken.querySelectorAll(".state-alert")).toHaveLength(2);
-    expect(broken.querySelector("pre.error")?.textContent).toBe("boom");
+    const images = [...page.querySelectorAll("img")];
+    expect(images.map((item) => item.getAttribute("src"))).toEqual([
+      "data:image/png;base64,QUFB",
+      "data:image/png;base64,QkJC",
+    ]);
+    expect(images[0].alt).toBe(image.name);
+    expect(
+      [...page.querySelectorAll(".message-note")].map(
+        (item) => item.textContent,
+      ),
+    ).toEqual([`${image.name} · image unavailable`, "audio/mpeg"]);
+    expect(element(page, ".steps summary").textContent).toBe(
+      "2 other · 1 image",
+    );
+    expect(page.querySelectorAll("main script")).toHaveLength(0);
   });
 
   it.each([
@@ -553,7 +825,7 @@ describe("standalone session export HTML", () => {
     const message: ReaderMessage = {
       type: "message",
       id: "summary",
-      role: "system",
+      role: "assistant",
       kind: "compaction-summary",
       time: { created: "2026-10-17T12:00:00Z" },
       parts: [{ type: "text", text: "complete summary" }],
@@ -582,7 +854,7 @@ describe("standalone session export HTML", () => {
     );
     longOutput.open = true;
     expect(longOutput.open).toBe(true);
-    expect(page.querySelector(".compaction-summary")?.textContent).toContain(
+    expect(page.querySelector(".context-break")?.textContent).toContain(
       "complete summary",
     );
   });
