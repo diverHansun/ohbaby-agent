@@ -64,6 +64,8 @@ export function guardVisualLoops(html: string): string {
   for (const node of nodes) {
     if (!("tagName" in node)) continue;
     nodes.push(...node.childNodes);
+    // A page can clone a template's scripts into the document.
+    if ("content" in node) nodes.push(...node.content.childNodes);
     const loc = node.sourceCodeLocation;
 
     for (const { name, value } of node.attrs) {

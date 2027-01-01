@@ -4,7 +4,7 @@
  * the model's HTML comes last, so an unclosed tag cannot swallow the rest.
  */
 
-const POLICY = [
+export const VISUAL_POLICY = [
   "default-src 'none'",
   "script-src 'unsafe-inline'",
   "style-src 'unsafe-inline'",
@@ -15,39 +15,57 @@ const POLICY = [
 ].join("; ");
 
 /**
- * Reports `ready`, `height` and `error`. The height is the content's own, not
- * the viewport's, so the iframe can shrink again. `ready` measures directly:
- * a ResizeObserver does not fire in an iframe that is off screen. Failed
- * images and fonts do not bubble to `window`, so they are not errors here.
+ * Defines the check that `guardVisualLoops` puts in every loop. `onLoop` is
+ * the script to run once, when a loop has used up its time.
  */
-const RUNTIME = `(() => {
-  const send = (message) => parent.postMessage(message, "*");
+export function loopCheckScript(onLoop: string): string {
+  return `
   // The parent timer cannot interrupt a loop on a shared UI thread. Give
   // each synchronous turn its own budget, including clicks and animation frames.
-  let deadline, checks = 0;
+  let deadline, checks = 0, stopped = false;
   globalThis.__ohbabyCheckLoop = () => {
     // Reading the clock on every pixel is expensive. Sample every 16 steps.
-    if (checks++ % 16 !== 0) return;
-    const now = performance.now();
-    if (deadline === undefined) {
-      deadline = now + 250;
-      queueMicrotask(() => { deadline = undefined; checks = 0; });
-    } else if (now >= deadline) {
-      send({ type: "loop" });
-      throw new Error("Visual loop timed out");
+    if (!stopped) {
+      if (checks++ % 16 !== 0) return;
+      const now = performance.now();
+      if (deadline === undefined) {
+        deadline = now + 250;
+        queueMicrotask(() => { deadline = undefined; checks = 0; });
+      }
+      if (now < deadline) return;
+      stopped = true;
+      ${onLoop}
     }
-  };
-  const height = () => Math.ceil(Math.max(
-    document.documentElement.getBoundingClientRect().height,
-    document.body.scrollHeight,
-  ));
+    throw new Error("Visual loop timed out");
+  };`;
+}
+
+/**
+ * Reports to the host page through `send`. Failed images and fonts do not
+ * bubble to `window`, so they are not errors here.
+ */
+export const VISUAL_REPORTS = `
+  const send = (message) => parent.postMessage(message, "*");${loopCheckScript(
+    'send({ type: "loop" });',
+  )}
   addEventListener("error", (event) => {
     if (/^ResizeObserver loop/.test(event.message)) return;
     send({ type: "error", message: String(event.message) });
   });
   addEventListener("unhandledrejection", (event) => {
     send({ type: "error", message: String(event.reason?.message ?? event.reason) });
-  });
+  });`;
+
+/**
+ * Adds `ready` and `height` for the chat. The height is the content's own, not
+ * the viewport's, so the iframe can shrink again. `ready` measures directly:
+ * a ResizeObserver does not fire in an iframe that is off screen.
+ */
+const RUNTIME = `(() => {${VISUAL_REPORTS}
+  const height = () => Math.ceil(Math.max(
+    document.documentElement.getBoundingClientRect().height,
+    document.body.scrollHeight,
+  ));
   addEventListener("load", () => {
     send({ type: "ready", height: height() });
     const observer = new ResizeObserver(() => send({ type: "height", height: height() }));
@@ -79,7 +97,7 @@ export function buildVisualDocument({
 <html>
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="${POLICY}">
+<meta http-equiv="Content-Security-Policy" content="${VISUAL_POLICY}">
 <style>
 :root { --font-ui: ${theme.fontUi}; --text: ${theme.text}; }
 body { margin: 0; padding: 0; background: transparent; color: var(--text); font: 14px/1.5 var(--font-ui); }

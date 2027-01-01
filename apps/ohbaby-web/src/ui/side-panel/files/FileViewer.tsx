@@ -264,6 +264,18 @@ function resolveDocumentLink(
 
 export type ViewerAction = Pick<OpenFileRef, "root" | "path" | "workspace">;
 
+/** How the header works for a Visual, which runs on top of this viewer. */
+export interface ViewerVisual {
+  /** The source is on screen rather than the Visual. */
+  readonly source: boolean;
+  /** The Visual hides the body, so there is none. */
+  readonly covered: boolean;
+  /** Absent when there is no Visual to switch to. */
+  readonly onToggle?: () => void;
+  /** Absent unless the Visual that runs is the file as it is now. */
+  readonly onDownload?: () => void;
+}
+
 /**
  * The left column (03 §4.1): the file's path and a few icon actions above
  * its content. Markdown renders by default, code is highlighted, images fit
@@ -289,9 +301,12 @@ export function FileViewer(props: {
   readonly onMenu?: (button: HTMLButtonElement) => void;
   readonly menuTrigger?: RefObject<HTMLButtonElement | null>;
   readonly menuOpen?: boolean;
+  readonly visual?: ViewerVisual;
+  /** It came up by itself: the focus stays where the user is typing. */
+  readonly quiet?: boolean;
 }): ReactElement {
   const { t } = useI18n();
-  const { store, preview, rootPath } = props;
+  const { store, preview, rootPath, visual } = props;
   const host = preview.root === "host";
   const name = host ? folderName(preview.path) : baseName(preview.path);
   const state = store.preview(preview.root, preview.path, preview.workspace);
@@ -338,10 +353,11 @@ export function FileViewer(props: {
     if (ref) props.onOpenFile(ref);
   };
   const heading = useRef<HTMLHeadingElement>(null);
-  const { narrow } = props;
+  const { narrow, quiet } = props;
   // Only the single column moves focus here; the wide tree keeps it (04 §3).
   useLayoutEffect(() => {
-    if (narrow) heading.current?.focus({ preventScroll: true });
+    if (narrow && !quiet) heading.current?.focus({ preventScroll: true });
+    // Not on `quiet`: no longer being quiet is no reason to take the focus.
   }, [narrow, preview.root, preview.path]);
 
   const download = (): void => {
@@ -352,8 +368,9 @@ export function FileViewer(props: {
     size === undefined ? name : `${name} · ${formatFileSize(size)}`;
   const tooLargeToDownload =
     size !== undefined && size > FILE_DOWNLOAD_MAX_BYTES;
+  // A Visual is saved as a page that runs by itself, never as the raw file.
   const downloadAction =
-    tooLargeToDownload || store.remote
+    tooLargeToDownload || store.remote || visual
       ? []
       : [{ label: t("panel.download"), onClick: download }];
   const largeText = props.fileManager
@@ -452,8 +469,17 @@ export function FileViewer(props: {
     );
 
   const segments = preview.path.split("/");
-  const canDownload =
-    !store.remote && content !== undefined && !tooLargeToDownload;
+  const canDownload = visual
+    ? content?.kind === "text"
+    : !store.remote && content !== undefined && !tooLargeToDownload;
+  const showsSource = visual?.source ?? source;
+  const toggleSource = visual
+    ? visual.onToggle
+    : markdown && content?.kind === "text" && content.text.length > 0
+      ? (): void => {
+          setSource((value) => !value);
+        }
+      : undefined;
   return (
     <section className="ohb-file-viewer" aria-label={name}>
       <header className="ohb-file-viewer-header">
@@ -482,14 +508,12 @@ export function FileViewer(props: {
           )}
         </h2>
         <div className="ohb-file-viewer-actions">
-          {markdown && content?.kind === "text" && content.text.length > 0 ? (
+          {toggleSource ? (
             <IconButton
-              label={source ? t("panel.rendered") : t("panel.source")}
-              onClick={() => {
-                setSource((value) => !value);
-              }}
+              label={showsSource ? t("panel.rendered") : t("panel.source")}
+              onClick={toggleSource}
             >
-              {source ? (
+              {showsSource ? (
                 <Eye aria-hidden="true" size={14} />
               ) : (
                 <Code aria-hidden="true" size={14} />
@@ -500,7 +524,11 @@ export function FileViewer(props: {
             <CopyButton label={t("panel.contents")} text={content.text} />
           ) : null}
           {canDownload ? (
-            <IconButton label={t("panel.download")} onClick={download}>
+            <IconButton
+              label={t("panel.download")}
+              disabled={visual !== undefined && !visual.onDownload}
+              onClick={visual ? visual.onDownload : download}
+            >
               <Download aria-hidden="true" size={14} />
             </IconButton>
           ) : null}
@@ -534,7 +562,9 @@ export function FileViewer(props: {
           {preview.path}
         </code>
       ) : null}
-      <div className="ohb-file-viewer-body">{body}</div>
+      <div className="ohb-file-viewer-body">
+        {visual?.covered ? null : body}
+      </div>
     </section>
   );
 }

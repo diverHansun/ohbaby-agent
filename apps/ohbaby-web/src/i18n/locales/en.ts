@@ -1179,6 +1179,8 @@ export const en = {
   "shared.visualError": "Something in this drawing failed: {reason}",
   "shared.visualFailed": "Couldn't show this drawing: {reason}",
   "shared.visualThree": "Three.js failed to load",
+  "shared.visualInvalid": "Incomplete HTML document",
+  "panel.visualPrevious": "Showing the last successful preview",
   "shared.visualLoop": "Drawing stopped because a loop ran too long.",
   "shared.visualTimeout": "it didn't start within 5 seconds",
   "shared.visualTooLong": "the code is over 50,000 characters",

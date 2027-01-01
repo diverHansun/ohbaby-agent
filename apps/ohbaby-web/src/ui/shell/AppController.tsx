@@ -1,3 +1,4 @@
+import { VisualFrame } from "../shared/VisualFrame.js";
 import { latestTurnEnd } from "ohbaby-sdk";
 import { sessionActionErrorText } from "../shared/error-text.js";
 import { t, useI18n } from "../../i18n/index.js";
@@ -522,6 +523,7 @@ export function AppController(props: {
     backgroundTaskProbe,
     setTabState: sidePanel.setTabState,
     files: {
+      visualPreview: VisualFrame,
       ...(unavailable && !offline ? { unavailable: unavailable } : {}),
       ...(openRowId === null && !draft.remote && !draft.workspaceDirectory
         ? {

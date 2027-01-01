@@ -74,6 +74,14 @@
   padding: 6px 8px 6px 14px;
 }
 
+.ohb-visual-stage-note > span {
+  min-width: 0;
+}
+
+.ohb-visual-stage-note > button {
+  flex: none;
+}
+
 .ohb-files-tree-column {
   display: flex;
   flex: none;
@@ -435,6 +443,12 @@ button.ohb-root-picker:hover,
   flex: none;
   gap: 0;
   margin-left: 8px;
+}
+
+.ohb-file-viewer-actions .ohb-icon-button:disabled {
+  color: var(--text-dim);
+  cursor: default;
+  opacity: 0.4;
 }
 
 .ohb-file-viewer-body {
