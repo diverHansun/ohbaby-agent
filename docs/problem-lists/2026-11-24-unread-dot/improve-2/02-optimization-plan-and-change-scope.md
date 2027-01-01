@@ -28,7 +28,7 @@ Web / App 侧边栏 ◀── GET /v1/sessions 每项带 unread ◀── 最近
 | F1 本地记录 | `session-seen.ts` 改成只在内存里记本页刚看过的结束时间 | 上报和刷新交错时，旧的列表不会让蓝点闪回来（01 §1.5 第 4 条） | 继续写 localStorage：又有两份记录 | 无 |
 | F2 焦点 | `visibilityState === "visible" && document.hasFocus()`，监听 `focus`、`blur`、`visibilitychange`，上报前再现查一次 | iframe 失焦时外层收不到事件，所以不能只信缓存的状态（01 §1.5 第 6 条） | 只监听事件 | 无 |
 | F3 上报失败 | 忘掉这次上报；会话还开着时，下一次列表刷新后再报。重试由 `catalog.sessions` 换了新数组触发，不由内存记录的变化触发 | 每次刷新都会换新数组，正好当作重试时机。如果失败后改内存记录会立刻触发重报，daemon 报错时就会不停请求 | 退避重试 | 失败后马上切走，其他端会多亮一会儿，再打开一次就好 |
-| T1 终端焦点 | 开启 DECSET 1004，把现有的鼠标解析器扩展为同时识别 `ESC [ I` 和 `ESC [ O`；初始按有焦点处理；Ink 的 `useInput` 收到按键也算有焦点，滚轮不算 | 复用现有的旁听方式和粘贴保护；不支持的终端一直是有焦点（00 D3） | 另写一个解析器：粘贴和分段处理要重复一遍 | tmux 默认不转发焦点信号，这时可能误清 |
+| T1 终端焦点 | 开启 DECSET 1004，从现有的鼠标解析器抽出共用的序列识别，用它识别 `ESC [ I` 和 `ESC [ O`；初始按有焦点处理；Ink 的 `useInput` 收到按键也算有焦点，滚轮不算 | 复用现有的旁听方式和粘贴保护；不支持的终端一直是有焦点（00 D3） | 另写一个解析器：粘贴和分段处理要重复一遍 | tmux 默认不转发焦点信号，这时可能误清 |
 | T2 TUI 何时上报 | 主对话正显示在屏幕上、终端有焦点，并且有新的结束时间。打开会话、回答结束、重新获得焦点、从其他面板返回都会触发 | 和 Web 同一条规则。侧聊、后台任务和子代理面板会盖住主对话，这时不算看过 | 只看当前会话是哪个 | 无 |
 | T3 TUI 报什么 | 当前会话的 `runs` 和 `prompts` 里，`succeeded` / `failed` 的最大 `endedAt` | `runs` 会漏掉一开始就失败的轮次（01 §1.5 第 8 条），`prompts` 能补上；B3 会限制过大的值 | 只用 `runs`：用户看到了报错，蓝点却一直亮。让 TUI 也读全局列表：为少数情况多一条数据通道 | 少数情况仍会漏，见 §2.6 |
 
@@ -68,10 +68,10 @@ Web / App 侧边栏 ◀── GET /v1/sessions 每项带 unread ◀── 最近
 
 **`packages/ohbaby-server/src/`**
 
-- `protocols/global-sessions.ts`：`toUiGlobalSession` 输出 `unread`；新增请求体解析，`endedAt` 必须是合法的时间字符串，否则抛出带 `INVALID_QUERY` 错误码的错误（没有错误码会变成 500）。
+- `protocols/global-sessions.ts`：`toUiGlobalSession` 输出 `unread`；请求体用 SDK 的 `parseMarkSessionSeenInput` 解析，JSON-RPC 共用这一个函数；`endedAt` 必须是合法的时间字符串，否则抛出带 `INVALID_QUERY` 错误码的错误（没有错误码会变成 500）。
 - `coordination/session-workspace-move.ts` 的 `GlobalSessionCatalog` 加 `markSeen`，在 `runtime/daemon/main.ts` 接上。
 - `runtime/daemon/server.ts`：在 `/v1/*` 分发之前注册 `POST /v1/sessions/:sessionId/seen`。只用 `globalSessionCatalog(context)` 做鉴权，然后直接调用 `catalog.markSeen`，返回 `{ ok: true }`。不加载工作区，不拿会话锁，也不要求客户端绑定这个会话。
-- `protocols/jsonrpc/`：`protocol.ts` 加方法名，`rpc-route.ts` 加分支并校验参数，不合法时用 `INVALID_SESSION_QUERY`；`client.ts` 加实现。
+- `protocols/jsonrpc/`：`protocol.ts` 加方法名，`rpc-route.ts` 加分支，参数不合法时返回 400 和 `INVALID_QUERY`；`client.ts` 加实现。daemon 做空闲检查时也接受这个方法，和 HTTP 接口一致。
 - `app/openapi.ts`：补新接口和 `unread` 的说明。
 
 **会受影响的现有测试**：`protocol.unit.test.ts` 精确比对 RPC 方法列表，`database.integration.test.ts` 精确比对迁移列表；`session-workspace-move.unit.test.ts` 和 `global-server.integration.test.ts` 里的假 `GlobalSessionCatalog` 要补 `markSeen`。
@@ -82,7 +82,7 @@ Web / App 侧边栏 ◀── GET /v1/sessions 每项带 unread ◀── 最近
 
 - `api/daemon/global-sessions.ts`：加 `markSessionSeen(sessionId, endedAt)`。
 - `runtime/global-layer.ts`、`runtime/index.ts`：把它暴露给界面，和 `unarchiveSession` 同一层。不触发列表刷新。
-- `ui/sidebar/session-seen.ts`：删除 localStorage、`since` 和 `storage` 事件的代码，改成 F1 的内存记录。`latestTurnEnd` 移到 `packages/ohbaby-sdk/src/util/`，供 TUI 共用。
+- `ui/sidebar/session-seen.ts`：删除 localStorage、`since` 和 `storage` 事件的代码，改成 F1 的内存记录。`latestTurnEnd` 移到 `packages/ohbaby-sdk/src/util/turn.ts`，供 TUI 共用。
 - `ui/sidebar/Sidebar.tsx`
   - 未读判定改为：列表项 `unread` 为真、不是当前会话，并且本页没有记过同样或更晚的结束时间。
   - `pageVisible` 改为 F2 的焦点判断。
@@ -95,8 +95,8 @@ Web / App 侧边栏 ◀── GET /v1/sessions 每项带 unread ◀── 最近
 
 ### Stage 3：TUI
 
-- `hooks/use-transcript-mouse.ts`：解析器同时产出焦点事件；粘贴内容里的同样字节不算。
-- 新增终端焦点 hook，在 `app.tsx` 使用，和 `useTranscriptMouse` 各用一个解析器实例、各自旁听输入：进入时写 `ESC [ ? 1004 h`，退出时写 `ESC [ ? 1004 l`，返回当前是否有焦点。不是 TTY 时不写，始终视为有焦点。
+- `hooks/terminal-sequences.ts`：从 `use-transcript-mouse.ts` 抽出识别终端序列的部分，滚轮和焦点共用；粘贴内容里的同样字节不算。
+- 新增终端焦点 hook，在 `app.tsx` 使用，和 `useTranscriptMouse` 各用一个识别器实例、各自旁听输入：进入时写 `ESC [ ? 1004 h`，退出时写 `ESC [ ? 1004 l`，返回当前是否有焦点。不是 TTY 时不写，始终视为有焦点。
 - 新增上报 hook，在 `app.tsx` 使用：按 T2、T3 调用 `client.markSessionSeen`。同一个结束时间只报一次。必须接住失败并忘掉这次记录，不打扰用户：TUI 拿到的客户端是代理，缺少方法时表现为 Promise 被拒绝，`?.` 判断不出来。
 - 侧聊本身不上报，它不在全局列表里。
 

@@ -11,10 +11,11 @@
 | `GET /v1/scopes` | Sidebar（工作区分组）、WorkspacePicker、SessionMenu 的工作区列表 | 服务端已返回 `defaultDirectory.directory` 和可见工作区列表（隐藏工作区已过滤，默认目录不在其中），按服务端顺序显示。Web 的 `WorkspaceScopesResponse` 类型还没有 `defaultDirectory`，要补上 |
 | `POST /v1/scopes/open` | 打开文件夹 | 成功后刷新工作区列表；从草稿打开时，草稿选中新工作区 |
 | `POST /v1/scopes/hide` | 工作区菜单 › Hide workspace | 成功后刷新工作区和会话列表，清除该工作区已缓存的侧栏行；主区正在看的会话保持打开 |
-| `GET /v1/sessions?limit&cursor` | Sidebar 会话树 | 一页 100 条，跨所有工作区，按更新时间倒序；前端按 `workspaceDirectory` 分组。每条可带 `lastTurnEndedAt`（最近一次成功或失败的主对话轮次的结束时间，ISO 字符串；用户停止的轮次不算），侧栏蓝点用它判断有没有新回复；主对话轮次正在运行时还带 `running: true`，侧栏用它给没打开的会话显示运行点阵（§3.4） |
+| `GET /v1/sessions?limit&cursor` | Sidebar 会话树 | 一页 100 条，跨所有工作区，按更新时间倒序；前端按 `workspaceDirectory` 分组。每条可带 `lastTurnEndedAt`（最近一次成功或失败的主对话轮次的结束时间，ISO 字符串；用户停止的轮次不算），这次回复在各端都还没看过时带 `unread: true`，侧栏据此显示蓝点；主对话轮次正在运行时还带 `running: true`，侧栏用它给没打开的会话显示运行点阵（§3.4） |
 | `GET /v1/sessions/search?q&limit&cursor` | SidebarSearch | 直接渲染结果；分页用 `nextCursor` |
 | `GET /v1/sessions?status=archived&limit&cursor` | ArchivedSection | 一页 50 条，按归档时间（`updatedAt`）倒序，包括隐藏工作区里的会话；列表只存在分区组件里 |
 | `POST /v1/sessions/:id/unarchive` | ArchivedSection › Restore | 用返回的会话信息写入全局列表并刷新，被隐藏的工作区随之重新出现；`404` 或 `SESSION_NOT_ARCHIVED` 时直接移除这一行 |
+| `POST /v1/sessions/:id/seen` | Sidebar | 请求体 `{ endedAt }`，把这个时间及之前结束的回复记为已看，对所有端生效；不刷新列表，失败时不提示，下次列表刷新后再报（§3.4） |
 | `DELETE /v1/sessions/:id` | ArchivedSection › Delete | 只对已归档的根会话有效，子代理会话一起删除；错误处理同上 |
 | `POST /v1/sessions/:id/workspace` | SessionMenu › Move to workspace / Remove from workspace | 成功后用返回的会话信息替换列表里这一项；当前打开的会话只更新缓存的请求目录，顶栏在下一轮开始后更新 |
 
@@ -204,10 +205,9 @@ interface McpServerRow {
 - 当前打开的会话，从实时连接得到 `running` / `awaiting`，不看列表里的 `running`，免得列表晚一步时显示错。
 - 其他会话，列表带 `running: true` 就显示为 `running`。服务端从 `run_ledger` 取还没结束的主对话轮次，并确认运行它的进程还在；进程已退出或不明的不算。
 - 其他会话不在运行、但有没看过的新回复时，显示为 `unread`（unread-dot 议题）：
-  - 全局列表每条带 `lastTurnEndedAt`，页面可见时每 15 秒重拉一次列表（§3.2）。
-  - 浏览器 localStorage 按服务端地址记一份 `{ since, seen }`：`since` 是第一次使用的时间，`seen` 是每个会话已看过的回复结束时间。
-  - `lastTurnEndedAt` 晚于 `seen[id]`（没有记录时晚于 `since`），并且不是当前打开的会话，就是 `unread`。
-  - 当前打开的会话在页面可见时把回复结束时间记为已看，取列表值和该会话自己 runs 里最近一次成功或失败结束时间的较大者；后台标签页不记，免得替另一个标签页清掉蓝点。
+  - 已看到哪里由服务端记在数据库的会话行上，Web、App 和 TUI 共用；是否未读也由服务端判断，列表带 `unread: true`。页面可见时每 15 秒重拉一次列表（§3.2）。
+  - 当前打开的会话在窗口可见并且有焦点时上报，时间取列表值和该会话自己 runs 里最近一次成功或失败结束时间的较大者。没有焦点的窗口不上报，免得替别的端清掉蓝点。
+  - 页面在内存里记着刚上报的时间，上报之前读到的旧列表不会让蓝点再亮起来。
 
 已知限制：别的会话在等待审批时，仍显示为 `running`，看不到橙黄点（跨会话等待态议题）。别的会话结束运行后，点阵最多晚约 3 秒消失。
 

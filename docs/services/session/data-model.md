@@ -130,6 +130,7 @@ Session 在 TypeScript 中是一个完整领域对象，但落库时会按查询
 | `updatedAt` | `session.updated_at` | 最近会话排序 |
 | `stats.messageCount` | `session.message_count` | 列表快速展示和统计 |
 | `stats.lastMessageAt` | `session.last_message_at` | 最近活动排序和展示 |
+| （不在 Session 对象里） | `session.seen_turn_ended_at` | 用户在任意一端看过的最近一轮的结束时间，只增不减。由 `markSessionSeen` 单独写入，不改 `updated_at`；fork 时取复制来的最近一轮。全局列表用它得出 `unread` |
 | `childrenIds` | `session.data.childrenIds` | 不作为主查询条件，保留结构弹性 |
 | `isSubagent` | `session.data.isSubagent` | 派生/展示字段，暂不建立索引 |
 | `sideChat` | `session.data.sideChat` | 临时侧聊的主会话 ID、边界消息 ID、创建进程 PID 和进程实例 ID |

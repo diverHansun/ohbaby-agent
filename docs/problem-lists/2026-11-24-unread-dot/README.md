@@ -24,7 +24,7 @@
 | 轮次 | 开启日期 | 触发 | 范围 | 状态 |
 |---|---|---|---|---|
 | [improve-1](improve-1/00-discussion.md) | 2026-11-24 | 首轮 | 后端字段、未读点 | 已实施 |
-| [improve-2](improve-2/00-discussion.md) | 2027-01-01 | 首轮上线后发现各端蓝点不同步 | 已读状态在 Web、App、TUI 之间共用 | 规划完成，待实施 |
+| [improve-2](improve-2/00-discussion.md) | 2027-01-01 | 首轮上线后发现各端蓝点不同步 | 已读状态在 Web、App、TUI 之间共用 | 已实施，验收文档待写 |
 
 ## improve-1 文档地图
 

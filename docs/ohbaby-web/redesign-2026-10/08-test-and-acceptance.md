@@ -69,6 +69,7 @@
 - [ ] 审批出现在消息区内，不盖住整页；可以折叠；侧栏对应行标题左侧显示橙黄点。
 - [ ] 会话运行中切到别的会话，侧栏那一行（工作区和 Recents）继续显示运行点阵；它结束后几秒内点阵消失，换成蓝点。
 - [ ] 别的会话回复结束后，侧栏那一行在 15 秒内出现蓝点；打开它蓝点消失，切走后不再亮；当前打开的会话不出现蓝点（unread-dot 议题）。
+- [ ] 在 Web、App、TUI 任意一端看过回复，其他端的蓝点在 15 秒内或窗口获得焦点时消失；窗口没有焦点时不算看过（unread-dot improve-2）。
 - [ ] 模型、思考强度、权限模式都能在输入框卡片底部的控制行里找到并操作。
 - [ ] 第二批：模型菜单按 provider 列出配置完整的模型，最后一项 `Manage models…` 打开设置 › Models；Web 输入 `/connect`、`/connect-search` 不再有对应命令。2026-10-26 起：选中只改当前会话（草稿则随第一条消息保存），全局默认不变；默认模型旁有 `default` 标记；模型多时列表滚动（会话级模型 04 T18–T19c）。
 - [ ] 上下文用量在顶栏右侧，超过 70% 和 90% 时颜色变化。
@@ -116,7 +117,7 @@
 
 | 层 | 工具 | 覆盖 | 不覆盖 |
 |---|---|---|---|
-| unit | Vitest + Testing Library | `Menu` 的键盘和定位翻转；`SessionRow` 的状态位优先级（moving > running > awaiting > unread）；已看记录的读写与合并；侧栏分组选择器（06 §2 的规则）；草稿工作区选择的本地读写；搜索防抖和中止 | 真实网络 |
+| unit | Vitest + Testing Library | `Menu` 的键盘和定位翻转；`SessionRow` 的状态位优先级（moving > running > awaiting > unread）；已看上报的焦点条件、去重和重试；侧栏分组选择器（06 §2 的规则）；草稿工作区选择的本地读写；搜索防抖和中止 | 真实网络 |
 | integration | UI 用假 runtime；运行时用真实 runtime + 假 HTTP/SSE，关键链路再接真实 daemon | 草稿首发、目录切换、`SESSION_MOVED`、分页与刷新；不能用假 runtime 自证 runtime 行为 | 视觉 |
 | contract | Web HTTP 适配器与 SDK 类型的合同测试 | Web 新增全局列表、搜索、改归属、设置请求与服务端一致，错误保留 targetDirectory / fields | UI |
 | smoke | 现有起站冒烟 | 新外壳能起、能发一条消息 | 细节 |
