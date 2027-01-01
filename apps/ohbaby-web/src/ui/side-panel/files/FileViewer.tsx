@@ -27,7 +27,8 @@ import { IconButton } from "../../shared/IconButton.js";
 import type { MarkdownImageLoader } from "../../shared/markdown-images.js";
 import { MarkdownBlock } from "../../shared/MarkdownBlock.js";
 import { useDelayed } from "../../shared/use-delayed.js";
-import { fileIcon, formatFileSize, isMarkdown } from "./file-format.js";
+import { MermaidPreview, SvgPreview } from "./DrawingPreview.js";
+import { fileIcon, formatFileSize, renderedKind } from "./file-format.js";
 import {
   absolutePath,
   baseName,
@@ -62,7 +63,7 @@ function CodeView(props: {
   readonly path: string;
   readonly size: number;
   /** Highlight as this language instead of the one the name implies. */
-  readonly language?: "markdown";
+  readonly language?: "markdown" | "mermaid";
   /** 1-based line number to scroll to and briefly highlight. */
   readonly line?: number;
   /** Increments on each jump so clicking the same line again replays scroll & flash. */
@@ -278,8 +279,8 @@ export interface ViewerVisual {
 
 /**
  * The left column (03 §4.1): the file's path and a few icon actions above
- * its content. Markdown renders by default, code is highlighted, images fit
- * the column, and anything else explains itself.
+ * its content. Markdown, SVG and Mermaid files render by default, code is
+ * highlighted, images fit the column, and anything else explains itself.
  */
 export function FileViewer(props: {
   readonly store: FilesStore;
@@ -311,12 +312,12 @@ export function FileViewer(props: {
   const name = host ? folderName(preview.path) : baseName(preview.path);
   const state = store.preview(preview.root, preview.path, preview.workspace);
   const content = state?.content;
-  const markdown = isMarkdown(name);
-  const [source, setSource] = useState(markdown && preview.line !== undefined);
+  const rendered = renderedKind(name);
+  // A link to a line opens the source, where the line is.
+  const [source, setSource] = useState(preview.line !== undefined);
   useEffect(() => {
-    if (!markdown) return;
     setSource(preview.line !== undefined);
-  }, [markdown, preview.line, preview.jumpToken]);
+  }, [preview.line, preview.jumpToken]);
   const loadImage = useCallback<MarkdownImageLoader>(
     async (src, signal) => {
       const trimmed = src.trim();
@@ -427,9 +428,24 @@ export function FileViewer(props: {
         <img src={content.url} alt={name} />
       </div>
     );
-  else if (content?.kind === "text")
-    body =
-      markdown && !source && content.text.length > 0 ? (
+  else if (content?.kind === "text") {
+    const code = (
+      <CodeView
+        text={content.text}
+        path={preview.path}
+        size={content.size}
+        language={rendered === "svg" ? undefined : rendered}
+        line={preview.line}
+        jumpToken={preview.jumpToken}
+      />
+    );
+    if (!rendered || source || content.text.length === 0) body = code;
+    else if (rendered === "svg")
+      body = <SvgPreview text={content.text} name={name} source={code} />;
+    else if (rendered === "mermaid")
+      body = <MermaidPreview text={content.text} source={code} />;
+    else
+      body = (
         <div className="ohb-file-markdown" onClick={onMarkdownClick}>
           <MarkdownBlock
             text={content.text}
@@ -438,17 +454,8 @@ export function FileViewer(props: {
             loadImage={loadImage}
           />
         </div>
-      ) : (
-        <CodeView
-          text={content.text}
-          path={preview.path}
-          size={content.size}
-          language={markdown ? "markdown" : undefined}
-          line={preview.line}
-          jumpToken={preview.jumpToken}
-        />
       );
-  else if (content)
+  } else if (content)
     body = (
       <Explanation
         name={name}
@@ -475,7 +482,7 @@ export function FileViewer(props: {
   const showsSource = visual?.source ?? source;
   const toggleSource = visual
     ? visual.onToggle
-    : markdown && content?.kind === "text" && content.text.length > 0
+    : rendered && content?.kind === "text" && content.text.length > 0
       ? (): void => {
           setSource((value) => !value);
         }
