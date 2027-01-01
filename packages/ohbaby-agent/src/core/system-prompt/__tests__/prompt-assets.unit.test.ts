@@ -257,9 +257,18 @@ describe("system prompt template assets", () => {
         "- If the user wants the address rather than the picture, write a normal link.",
         "- Only use image URLs that came from the user or a tool result. Never guess one.",
         "",
-        "# Tool Use",
+        "## Visuals",
       ].join("\n"),
     );
     expect(SUBAGENT_BASE_PROMPT).not.toContain("## Images");
+  });
+
+  it("describes inline visuals only to the primary agent", () => {
+    const section =
+      PRIMARY_BASE_PROMPT.split("## Visuals\n")[1]?.split("\n# Tool Use\n");
+    expect(section).toHaveLength(2);
+    expect(section[0]).toContain("`visual`");
+    expect(section[0]).toContain("`visual three`");
+    expect(SUBAGENT_BASE_PROMPT).not.toContain("## Visuals");
   });
 });
