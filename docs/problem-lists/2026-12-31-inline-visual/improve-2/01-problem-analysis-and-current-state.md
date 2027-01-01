@@ -40,7 +40,7 @@ SSH 正式会话已支持远端 Session files。[v0.1.26 发布说明](../../../
 | `shared/visual-loops.ts` 使用 parse5、Acorn 插入循环检查。现有运行时每 16 次抽查，阈值 250 ms | 保留对模型脚本的检查。不要改写磁盘源码或 Three.js 库 |
 | `shared/interactive-visual.ts` 限制 50,000 字符、启动 5 秒、消息高度 720px、离屏 3D 实例数，依赖 IntersectionObserver | 保留启动失败处理，移除与消息滚动和占位有关的逻辑。文件大小边界见 02 |
 | [Three.js 打包](../../../../apps/ohbaby-web/vite.config.ts#L39) 与 `shared/visual-three.ts` | 按需取得带许可声明的全局 THREE 脚本。下载和预览共用 |
-| [Mermaid](../../../../apps/ohbaby-web/src/ui/shared/markdown-mermaid.ts#L32) | 复用 `renderDiagram` 的类型检测、主题、20,000 字符限制和 SVG 清洗。文件预览不需要复制 Markdown 围栏 |
+| [Mermaid](../../../../apps/ohbaby-web/src/ui/shared/markdown-mermaid.ts#L32) | 复用 `renderDiagram` 的类型检测、主题和 SVG 清洗。20,000 字符仅决定是否自动绘制 |
 | [TUI](../../../../packages/ohbaby-cli/src/tui/render/markdown.ts#L89) 和 [HTML 导出](../../../../packages/ohbaby-agent/src/services/session-export/html/template.js#L102) | TUI 的内联图提示将失效。导出仍可折叠显示历史块源码，新消息不再产生这类块 |
 
 ## 1.5 本轮要补的证据

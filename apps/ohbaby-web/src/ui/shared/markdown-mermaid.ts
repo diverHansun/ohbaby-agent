@@ -13,8 +13,15 @@ import { trackScrollRegion } from "./markdown-scroll-region.js";
  * `isMermaidLang` from here, and Pele only loads inside `renderDiagram`.
  */
 
-/** Longer sources stay as code; Pele draws 20,000 characters in under 90ms. */
-export const MERMAID_LIMIT = 20_000;
+// A closing newline belongs to the file or code fence, not the diagram.
+function diagramSource(text: string): string {
+  return text.replace(/\r?\n$/u, "");
+}
+
+/** Longer files open as source. Files can still draw them on request. */
+export function canAutoRenderMermaid(text: string): boolean {
+  return diagramSource(text).length <= 20_000;
+}
 
 /** The first word of a code fence's info string is `mermaid` or `mmd`. */
 export function isMermaidLang(lang: string | undefined): boolean {
@@ -25,17 +32,21 @@ export function isMermaidLang(lang: string | undefined): boolean {
 let sequence = 0;
 
 /**
- * The diagram for `source` as sanitized SVG, or undefined when it is too long
- * or not a diagram type Pele knows. Rejects on a syntax error or when Pele
- * fails to load.
+ * Only Files can opt into drawing a longer diagram at the user's request.
+ * Unknown types and skipped diagrams return undefined.
  */
 export async function renderDiagram(
-  source: string,
+  text: string,
+  options: { readonly allowLarge?: boolean } = {},
 ): Promise<string | undefined> {
-  if (source.length > MERMAID_LIMIT) return undefined;
+  if (!options.allowLarge && !canAutoRenderMermaid(text)) return undefined;
+  const source = diagramSource(text);
   const pele = await import("pele/lazy");
   if (!pele.detectType(source)) return undefined;
   const result = await pele.renderAsync(source, {
+    // A manually opened file can exceed Pele's default 50,000 input characters.
+    // Keep its edge and output limits.
+    ...(options.allowLarge && { limit: source.length }),
     idPrefix: `ohb-mermaid-${String(sequence++)}-`,
     // Pele sizes boxes from measured label widths: measure the font CSS uses.
     fontFamily: getComputedStyle(document.documentElement)
@@ -130,7 +141,7 @@ export function enhanceMermaidBlocks(
       if (!pre) continue;
       let svg: string | undefined;
       try {
-        svg = await renderDiagram(pre.textContent.replace(/\n$/u, ""));
+        svg = await renderDiagram(pre.textContent);
       } catch {
         // A syntax error or a failed load: the code stays as it is.
         continue;

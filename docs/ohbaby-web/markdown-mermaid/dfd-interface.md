@@ -70,7 +70,8 @@ flowchart TD
 |---|---|---|---|
 | `isMermaidLang(lang)` | 同步 | 取语言信息的第一个词，忽略大小写，判断是否为 `mermaid` 或 `mmd` | 2.1 第 2 步 |
 | 代码块标记 `data-mermaid` | DOM 约定 | 值等于本页随机标记的代码块才算真实的 Mermaid 代码块 | 2.1 第 2、3 步 |
-| `renderDiagram(source)` | 异步 | 返回清洗后的 SVG。超长或类型未知返回空；语法错误或加载失败时拒绝 | 2.1 第 4、5 步 |
+| `canAutoRenderMermaid(text)` | 同步 | 去掉末尾一个换行后，源码不超过 20,000 字符时允许自动绘制 | 2.1 第 4 步 |
+| `renderDiagram(text, options?)` | 异步 | 返回清洗后的 SVG。类型未知或超过自动绘制阈值时返回空。只有 Files 在用户选择长图预览后允许传入 `allowLarge` 绕过长度判断。语法错误或加载失败时拒绝 | 2.1 第 4、5 步 |
 | `enhanceMermaidBlocks(root, token)` | 启动同步，绘制异步 | `MarkdownBlock` 传入 `COPY_TOKEN`。增强 `root` 下未处理的真实代码块，返回 `{ cancel, done }`。`done` 不会因单块失败而拒绝；`cancel` 同时断开宽度跟踪 | 2.1 第 3 到 6 步 |
 | `MarkdownBlock` 的 `diagrams` 属性 | 同步 | 可选布尔值，默认关闭。打开后在内容写入页面后启动增强，内容变化或卸载时取消 | 2.1 第 1、3 步 |
 
@@ -80,6 +81,7 @@ flowchart TD
 
 | 选项 | 值 | 原因 |
 |---|---|---|
+| `limit` | Files 绘制独立文件时传入 `source.length` | 让用户可以手动绘制超过 Pele 默认 50,000 字符的源码。连线数量和 SVG 输出上限不变 |
 | `idPrefix` | 每次绘制唯一 | 同页多张图的内部 ID 不冲突 |
 | `fontFamily` | 读取 `--font-ui` 的计算值 | 按真实字体估算文字宽度 |
 | `fontSize` | `14` | 和正文一致 |

@@ -1241,6 +1241,73 @@ describe("Files view", () => {
     expect(() => button(view, "Show source")).toThrow();
   });
 
+  it("auto-draws up to 20,000 characters and lets Files draw longer Mermaid on request", async () => {
+    const flow = "flowchart TD\n  A --> B\n%% ".padEnd(20_000, "x");
+    const api = fakeApi({
+      tree: {
+        workspace: {
+          "": [file("small.mmd"), file("long.mermaid"), file("larger.mmd")],
+        },
+      },
+      contents: {
+        "workspace:small.mmd": text("small.mmd", flow + "\r\n"),
+        "workspace:long.mermaid": text("long.mermaid", flow + "x\n"),
+        "workspace:larger.mmd": text("larger.mmd", flow.padEnd(50_001, "x")),
+      },
+    });
+    const { view } = await render(api, {
+      preview: { root: "workspace", path: "small.mmd" },
+    });
+    const diagram = (): Element | null =>
+      view.querySelector(".ohb-mermaid-diagram > svg");
+    await vi.waitFor(() => {
+      expect(diagram()).not.toBeNull();
+    });
+    for (const path of ["long.mermaid", "larger.mmd"]) {
+      await click(row(view, path));
+      expect(diagram()).toBeNull();
+      expect(view.querySelector(".ohb-file-drawing-error")).toBeNull();
+      expect(view.querySelector(".ohb-file-text")?.textContent).toContain(flow);
+      await click(button(view, "Show rendered"));
+      await vi.waitFor(() => {
+        expect(diagram()?.getAttribute("role")).toBe("img");
+      });
+      await click(button(view, "Show source"));
+      expect(diagram()).toBeNull();
+      expect(view.querySelector(".ohb-file-text")?.textContent).toContain(flow);
+    }
+  });
+
+  it("keeps a manual preview on refresh only while the large diagram is unchanged", async () => {
+    const flow = (label: string): FilePreviewContent =>
+      text(
+        "flow.mmd",
+        `flowchart TD\n A[${label}] --> B\n%% `.padEnd(20_001, "x"),
+      );
+    const contents = { "workspace:flow.mmd": flow("Before") };
+    const api = fakeApi({
+      tree: { workspace: { "": [file("flow.mmd")] } },
+      contents,
+    });
+    const { view } = await render(
+      api,
+      { preview: { root: "workspace", path: "flow.mmd" } },
+      { remote: true },
+    );
+    await click(button(view, "Show rendered"));
+    contents["workspace:flow.mmd"] = flow("Before");
+    await click(button(view, "Refresh files"));
+    expect(view.querySelector(".ohb-file-diagram")?.textContent).toContain(
+      "Before",
+    );
+    contents["workspace:flow.mmd"] = flow("After");
+    await click(button(view, "Refresh files"));
+    expect(view.querySelector(".ohb-file-text")?.textContent).toContain(
+      "After",
+    );
+    expect(view.querySelector(".ohb-file-diagram")).toBeNull();
+  });
+
   it("opens an SVG or Mermaid link to a line in the source", async () => {
     const api = fakeApi({
       tree: { workspace: { "": [file("logo.svg"), file("flow.mmd")] } },

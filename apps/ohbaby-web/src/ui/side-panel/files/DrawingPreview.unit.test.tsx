@@ -144,18 +144,4 @@ describe("MermaidPreview", () => {
     expect(svg?.getAttribute("role")).toBe("img");
     expect(svg?.getAttribute("aria-label")).toBe("Mermaid diagram");
   });
-
-  it("explains an oversized file without drawing it", async () => {
-    mermaid.draw.mockResolvedValue("<svg></svg>");
-    await show(diagramFile("x".repeat(20_001)));
-    expect(mermaid.draw).not.toHaveBeenCalled();
-    expect(view.querySelector('[role="status"]')?.textContent).toBe(
-      "This file is too large to preview.",
-    );
-    expect(view.querySelector("code")).not.toBeNull();
-
-    // The closing newline does not count.
-    await show(diagramFile(`${"x".repeat(20_000)}\n`));
-    expect(view.querySelector(".ohb-mermaid-diagram > svg")).not.toBeNull();
-  });
 });

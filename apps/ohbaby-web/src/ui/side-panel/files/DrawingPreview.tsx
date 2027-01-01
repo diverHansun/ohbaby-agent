@@ -6,7 +6,7 @@ import {
   useState,
 } from "react";
 import { useI18n } from "../../../i18n/index.js";
-import { MERMAID_LIMIT, renderDiagram } from "../../shared/markdown-mermaid.js";
+import { renderDiagram } from "../../shared/markdown-mermaid.js";
 import { trackScrollRegion } from "../../shared/markdown-scroll-region.js";
 import { useDelayed } from "../../shared/use-delayed.js";
 
@@ -69,15 +69,13 @@ export function SvgPreview(
 
 type DiagramResult =
   | { readonly svg: string }
-  | { readonly reason: "too-long" | "unknown" }
+  | { readonly reason: "unknown" }
   | { readonly reason: "error"; readonly detail: string };
 
 async function draw(text: string): Promise<DiagramResult> {
-  // As in Markdown, the closing newline is not part of the diagram.
-  const source = text.replace(/\r?\n$/u, "");
-  if (source.length > MERMAID_LIMIT) return { reason: "too-long" };
   try {
-    const svg = await renderDiagram(source);
+    // FileViewer mounts this preview for a large file only on request.
+    const svg = await renderDiagram(text, { allowLarge: true });
     return svg ? { svg } : { reason: "unknown" };
   } catch (error: unknown) {
     return {
@@ -135,11 +133,7 @@ export function MermaidPreview(props: DrawingProps): ReactElement | null {
     );
   return (
     <Failure
-      reason={
-        result.reason === "too-long"
-          ? t("panel.largePreview")
-          : t("panel.noPreview")
-      }
+      reason={t("panel.noPreview")}
       detail={result.reason === "error" ? result.detail : undefined}
       source={props.source}
     />

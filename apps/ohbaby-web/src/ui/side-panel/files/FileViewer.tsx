@@ -26,6 +26,7 @@ import {
 import { CopyButton } from "../../shared/CopyButton.js";
 import { IconButton } from "../../shared/IconButton.js";
 import type { MarkdownImageLoader } from "../../shared/markdown-images.js";
+import { canAutoRenderMermaid } from "../../shared/markdown-mermaid.js";
 import { MarkdownBlock } from "../../shared/MarkdownBlock.js";
 import { useDelayed } from "../../shared/use-delayed.js";
 import { MermaidPreview, SvgPreview } from "./DrawingPreview.js";
@@ -323,7 +324,7 @@ export interface ViewerVisual {
 
 /**
  * The left column (03 §4.1): the file's path and a few icon actions above
- * its content. Small Markdown files, SVGs and Mermaid diagrams render by default, code is
+ * its content. Small Markdown and Mermaid files and all SVGs render by default, code is
  * highlighted, images fit the column, and anything else explains itself.
  */
 export function FileViewer(props: {
@@ -362,8 +363,8 @@ export function FileViewer(props: {
   const [view, setView] = useState<"source" | { renderedText: string }>();
   const deferRendering =
     content?.kind === "text" &&
-    rendered === "markdown" &&
-    content.size > AUTO_FORMAT_MAX_BYTES;
+    ((rendered === "markdown" && content.size > AUTO_FORMAT_MAX_BYTES) ||
+      (rendered === "mermaid" && !canAutoRenderMermaid(content.text)));
   const source =
     view === "source" ||
     (view === undefined && preview.line !== undefined) ||

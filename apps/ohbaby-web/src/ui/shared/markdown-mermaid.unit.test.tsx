@@ -4,7 +4,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MarkdownBlock } from "./MarkdownBlock.js";
 import {
-  MERMAID_LIMIT,
   enhanceMermaidBlocks,
   isMermaidLang,
   renderDiagram,
@@ -122,11 +121,13 @@ describe("enhanceMermaidBlocks", () => {
       const head = "flowchart TD\n  A --> B\n%% ";
       return head + "x".repeat(length - head.length);
     };
-    expect(pad(MERMAID_LIMIT)).toHaveLength(MERMAID_LIMIT);
-    await expect(renderDiagram(pad(MERMAID_LIMIT))).resolves.toContain("<svg");
-    await expect(
-      renderDiagram(pad(MERMAID_LIMIT + 1)),
-    ).resolves.toBeUndefined();
+    await expect(renderDiagram(pad(20_001))).resolves.toBeUndefined();
+    const root = holder(`${fence(pad(20_000))}\n\n${fence(pad(20_001))}`);
+    await enhanceMermaidBlocks(root, COPY_TOKEN).done;
+    const blocks = root.querySelectorAll<HTMLElement>(".ohb-code-block");
+    expect(blocks[0].dataset.mermaidState).toBe("ready");
+    expect(blocks[1].dataset.mermaidState).toBeUndefined();
+    expect(blocks[1].querySelector("pre")?.hidden).toBe(false);
   });
 
   it("U-8: one bad diagram does not stop a good one", async () => {

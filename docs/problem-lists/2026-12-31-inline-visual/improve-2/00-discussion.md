@@ -37,7 +37,7 @@
 | `visuals/` 里的会话 Visual | 用现有 Visual 沙箱预览，支持 SVG、Canvas 和 Three.js |
 | 普通 HTML 网页 | 保留源码查看，浏览器负责打开网页。文件扩展名本身不触发 Visual |
 | 独立 SVG 文件 | 支持图形预览和源码切换 |
-| 独立 `.mmd`、`.mermaid` 文件 | 复用 Mermaid 渲染器，支持图形预览和源码切换 |
+| 独立 `.mmd`、`.mermaid` 文件 | 不超过 20,000 字符时自动绘制，超过时先显示源码，点眼睛按钮即可绘制 |
 | Markdown 文件 | 不超过 1 MiB 时自动排版，更大的文件先显示全文，点眼睛按钮可切换到渲染视图。支持公式和 Mermaid，`visual` 块只显示源码 |
 | 下载单张 Visual | 生成可独立离线打开的 HTML，与会话导出分开 |
 
