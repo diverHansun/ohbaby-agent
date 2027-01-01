@@ -48,6 +48,20 @@ describe("model token override contract", () => {
       };
     };
     const schemas = document.components.schemas;
+    const compactWindow = {
+      type: "integer",
+      minimum: 1,
+      maximum: Number.MAX_SAFE_INTEGER,
+    };
+    expect(
+      schemas.SettingsModelCreate.properties.autoCompactWindowTokens,
+    ).toEqual(compactWindow);
+    expect(schemas.SettingsModel.properties.autoCompactWindowTokens).toEqual(
+      compactWindow,
+    );
+    expect(
+      schemas.SettingsModelPatch.properties.autoCompactWindowTokens,
+    ).toMatchObject({ ...compactWindow, type: ["integer", "null"] });
     expect(schemas.SettingsModelCreate.properties.contextWindowTokens).toEqual({
       type: "integer",
       minimum: 1,

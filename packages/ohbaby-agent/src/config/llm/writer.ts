@@ -127,6 +127,7 @@ const fields = {
     .nullable()
     .optional(),
   apiKey: z.string().optional(),
+  autoCompactWindowTokens: z.number().int().positive().safe().optional(),
   contextWindowTokens: z.number().int().positive().optional(),
   maxOutputTokens: z.number().int().positive().optional(),
   reasoning: z
@@ -144,6 +145,7 @@ export const ModelEntryPatchSchema = z
   .extend({
     label: z.string().nullable().optional(),
     reasoning: fields.reasoning.nullable(),
+    autoCompactWindowTokens: fields.autoCompactWindowTokens.nullable(),
     contextWindowTokens: fields.contextWindowTokens.nullable(),
     maxOutputTokens: fields.maxOutputTokens.nullable(),
   })
@@ -239,6 +241,9 @@ async function projectSettings(
           values[entry.apiKeyEnv],
         ) !== undefined,
       configurationComplete: configurationComplete(entry),
+      ...(entry.autoCompactWindowTokens === undefined
+        ? {}
+        : { autoCompactWindowTokens: entry.autoCompactWindowTokens }),
       ...modelEntryNumericView(
         entry,
         options.modelJsonPath,
@@ -285,6 +290,7 @@ async function patchEntry(
     apiKeyEnv,
     label,
     reasoning,
+    autoCompactWindowTokens,
     contextWindowTokens,
     maxOutputTokens,
     ...ordinary
@@ -296,6 +302,9 @@ async function patchEntry(
       Object.entries(updates).filter(([, value]) => value !== undefined),
     ),
   );
+  if (autoCompactWindowTokens === null) delete entry.autoCompactWindowTokens;
+  else if (autoCompactWindowTokens !== undefined)
+    entry.autoCompactWindowTokens = autoCompactWindowTokens;
   if (contextWindowTokens === null) delete entry.contextWindowTokens;
   else if (contextWindowTokens !== undefined)
     entry.contextWindowTokens = contextWindowTokens;

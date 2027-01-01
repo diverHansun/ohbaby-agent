@@ -166,16 +166,22 @@ export interface UiSettingsModelCreate {
   readonly label?: string;
   readonly apiKeyEnv?: string | null;
   readonly apiKey?: string;
+  readonly autoCompactWindowTokens?: number;
   readonly contextWindowTokens?: number;
   readonly maxOutputTokens?: number;
 }
 export type UiSettingsModelPatch = Partial<
   Omit<
     UiSettingsModelCreate,
-    "label" | "reasoning" | "contextWindowTokens" | "maxOutputTokens"
+    | "label"
+    | "reasoning"
+    | "autoCompactWindowTokens"
+    | "contextWindowTokens"
+    | "maxOutputTokens"
   >
 > & {
   readonly label?: string | null;
+  readonly autoCompactWindowTokens?: number | null;
   readonly contextWindowTokens?: number | null;
   readonly maxOutputTokens?: number | null;
   readonly reasoning?: import("./connect-model.js").UiReasoningConfig | null;
@@ -188,6 +194,7 @@ export interface UiSettingsModelSubagentSelect {
   readonly reasoning?: import("./connect-model.js").UiReasoningConfig;
 }
 export interface UiSettingsModel extends UiModelSettingsNumericView {
+  readonly autoCompactWindowTokens?: number;
   readonly reasoningDefault?: import("./connect-model.js").UiReasoningConfig;
   readonly id: string;
   readonly provider: string;

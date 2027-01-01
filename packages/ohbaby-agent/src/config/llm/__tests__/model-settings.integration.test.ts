@@ -41,6 +41,53 @@ async function add(fields = {}): Promise<import("ohbaby-sdk").UiSettingsModel> {
   return entry;
 }
 
+describe("auto compact window", () => {
+  it("preserves saved intent across a smaller window without changing provider settings", async () => {
+    const entry = await add({
+      contextWindowTokens: 1_000_000,
+      autoCompactWindowTokens: 600_000,
+    });
+    expect(entry.autoCompactWindowTokens).toBe(600_000);
+    const before = projectModelDocument(await disk());
+    expect(JSON.stringify(before)).not.toContain("autoCompactWindowTokens");
+    await updateModelEntry(
+      entry.id,
+      { autoCompactWindowTokens: 300_000 },
+      opts,
+    );
+    expect(projectModelDocument(await disk())).toEqual(before);
+    await updateModelEntry(entry.id, { contextWindowTokens: 256_000 }, opts);
+    expect((await readModelSettings(opts)).models[0]).toMatchObject({
+      autoCompactWindowTokens: 300_000,
+      effectiveContextWindowTokens: 256_000,
+      effectiveMaxOutputTokens: 32_768,
+    });
+    await updateModelEntry(entry.id, { autoCompactWindowTokens: null }, opts);
+    expect((await disk()).models[0]).not.toHaveProperty(
+      "autoCompactWindowTokens",
+    );
+  });
+
+  it.each([0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])(
+    "rejects %s in settings and on disk",
+    async (value) => {
+      const entry = await add();
+      await expect(
+        updateModelEntry(entry.id, { autoCompactWindowTokens: value }, opts),
+      ).rejects.toThrow();
+      const doc = await disk();
+      await writeFile(
+        opts.modelJsonPath,
+        JSON.stringify({
+          ...doc,
+          models: [{ ...doc.models[0], autoCompactWindowTokens: value }],
+        }),
+      );
+      await expect(disk()).rejects.toThrow();
+    },
+  );
+});
+
 describe("subagent model settings", () => {
   it("round-trips an independent choice and clears it when the referenced provider is deleted", async () => {
     const first = await add();
