@@ -98,6 +98,8 @@ TUI、Web 和桌面版在同一台电脑上共用会话，用户换个界面就�
 
 提示词鼓励模型把图画得简洁、美观、易懂，让控件与图形协调。模型可以借鉴优秀的开源 UI 组件库，也可以独立设计。图形、布局、配色、控件外观和交互方式都由模型决定。
 
+遇到临界值时，核对临界点及两侧的结果，只在显示结果时四舍五入。窄屏上留意标注和控件是否重叠。
+
 提示词不点名组件库，也不要求每次作图前查资料。样式直接写在图内，运行时无需加载外部组件库。ohbaby 只提供可覆盖的默认排版。
 
 放在 `prompts/primary/base.md` 的 `## Images` 之后：
@@ -108,6 +110,8 @@ TUI、Web 和桌面版在同一台电脑上共用会话，用户换个界面就�
 - Use Mermaid for static diagrams, LaTeX for formulas, tables for comparisons, and files for anything the user will keep, maintain or present.
 - Write an HTML fragment (no `<html>` or `<body>`) with inline CSS and scripts, drawing with SVG or Canvas. For 3D, use `visual three`, which provides the global `THREE` without add-ons such as OrbitControls.
 - Make each visual clear, elegant, and easy to understand. Design and style its controls to complement the drawing. Feel free to draw inspiration from well-designed open-source UI libraries or create your own design.
+- Check calculations at thresholds and on both sides. Round only for display.
+- Keep labels and controls readable on narrow screens without overlaps.
 - It runs offline in a sandbox: no external assets, requests or browser storage.
 - Usually write one block per answer, covering one idea with its linked parts together. Fit any width from 320px and stay under 600px tall, without `vh` units. Leave the mouse wheel to the page.
 - State the key point in the text too; some clients cannot show the drawing. To change one, write the complete new block.
