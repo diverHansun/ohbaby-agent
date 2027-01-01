@@ -35,7 +35,7 @@
    - **下载模式（`download=1`）**：若预检大小超过 `200 MiB` 返回 `413 DOWNLOAD_TOO_LARGE`；以打开句柄初始大小限定发送长度（绝不追读新增尾部），发首字节前复验会话绑定与文件代次，随后返回 `application/octet-stream` 原始字节流 + RFC 5987 安全编码 `Content-Disposition: attachment; filename="<ascii>"; filename*=UTF-8''<encoded>`；若流传输途中文件代次变化、绑定失效、客户端断连、实例销毁或意外提前 EOF 则立即中止后续传输并关闭句柄。
    - **预览模式**：
      - 图片**仅限按魔数识别的白名单栅格图**（PNG / JPEG / GIF / WebP，≤ `10 MiB`），有界读完并复验绑定后再交付原始二进制流 + `Content-Type` + `X-Ohbaby-File-Size` + `X-Ohbaby-File-Mtime`（epoch ms 十进制）；**SVG 与 HTML 强制按文本源码处理**；
-     - 超过文本（`1 MiB`）/ 图片（`10 MiB`）上限返回 200 `{ kind: "too-large", ... }`（读取中同时防范文件增长超限）；
+     - 超过文本（`5 MiB`）/ 图片（`10 MiB`）上限返回 200 `{ kind: "too-large", ... }`（读取中同时防范文件增长超限）；
      - 检测为非文本二进制文件返回 200 `{ kind: "binary", ... }`；
      - 普通严格 UTF-8 文本返回 200 `{ kind: "text", fileGeneration, path, size, modifiedAt, text }`。
    - 交付响应前复验会话绑定与文件句柄身份，全程保留 `Cache-Control: no-store`、`X-Content-Type-Options: nosniff`，CORS 暴露自定义元信息头与 `Content-Disposition` 并为受信开发 Origin 预检允许 `Authorization`、`x-ohbaby-directory`、`x-ohbaby-directory-encoding`、`x-ohbaby-client-id`。

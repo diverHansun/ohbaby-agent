@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   FILE_DRAFT_HEADER,
   FILE_GENERATION_HEADER,
+  FILE_TEXT_PREVIEW_MAX_BYTES,
   FILE_WORKSPACE_HEADER,
   parseFilesSseEvent,
   type FilesSseEvent,
@@ -1266,7 +1267,7 @@ describe("session Files REST contract", () => {
     await put("dir/file", "safe");
     await put("%2e%2e/literal", "literal percent path");
     await put("binary", Buffer.from([0, 1, 2]));
-    await put("large", Buffer.alloc(1024 * 1024 + 1, 0x61));
+    await put("large", Buffer.alloc(FILE_TEXT_PREVIEW_MAX_BYTES + 1, 0x61));
     await fs.symlink(
       path.join(scratch, "dir"),
       path.join(scratch, "linked"),

@@ -10,7 +10,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("uses remote drive paths without per-entry stats, validates preview versions and always releases", async () => {
+function remoteFixture(bytes: Buffer): {
+  input: RemoteFileAccess;
+  folder: string;
+  request: ReturnType<typeof vi.fn<Ssh.SshLease["client"]["request"]>>;
+  release: ReturnType<typeof vi.fn>;
+} {
   const identity = { account: "pi", fingerprint: "key" };
   const remote = createRemoteWorkspace(
     { host: "box", expectedIdentity: identity },
@@ -24,7 +29,7 @@ it("uses remote drive paths without per-entry stats, validates preview versions 
     sessionId: "a",
   };
   const release = vi.fn();
-  const version = ["1", "2", "3", "4000000", "5"];
+  const version = ["1", "2", String(bytes.length), "4000000", "5"];
   const request = vi
     .fn<Ssh.SshLease["client"]["request"]>()
     .mockImplementation((op, params, options) => {
@@ -40,9 +45,12 @@ it("uses remote drive paths without per-entry stats, validates preview versions 
       if (op === "fs.stat") return Promise.resolve({ kind: "file", version });
       if (op === "fs.read") {
         expect(params.expected).toBe(version);
-        options?.onEvent?.("fileChunk", {
-          base64: Buffer.from("猫").toString("base64"),
-        });
+        const chunk = 32 * 1024;
+        for (let pos = 0; pos < bytes.length; pos += chunk) {
+          options?.onEvent?.("fileChunk", {
+            base64: bytes.subarray(pos, pos + chunk).toString("base64"),
+          });
+        }
         return Promise.resolve({ version, eof: true, startByte: 0 });
       }
       throw new Error("Unexpected request");
@@ -61,6 +69,29 @@ it("uses remote drive paths without per-entry stats, validates preview versions 
     retain: () => vi.fn(),
   });
   const folder = "D:\\共享 文件";
+  return { input, folder, request, release };
+}
+
+it.each([
+  [5 * 1024 * 1024, "text"],
+  [5 * 1024 * 1024 + 1, "too-large"],
+] as const)(
+  "classifies a %i-byte SSH text preview as %s",
+  async (size, kind) => {
+    const { input, folder } = remoteFixture(Buffer.alloc(size, 0x61));
+    const { preview } = await previewRemote(
+      input,
+      "workspace",
+      folder,
+      "notes.md",
+    );
+    expect(preview.kind).toBe(kind);
+    if (preview.kind === "text") expect(preview.text).toHaveLength(size);
+  },
+);
+
+it("uses remote drive paths without per-entry stats, validates preview versions and always releases", async () => {
+  const { input, folder, request, release } = remoteFixture(Buffer.from("猫"));
   const listing = await listRemote(input, "workspace", folder, "a/b", "gen");
   expect(listing.rootPath).toBe(folder);
   expect(listing.entries.map((item) => item.path)).toEqual([

@@ -479,6 +479,12 @@ button.ohb-root-picker:hover,
   display: block;
 }
 
+.ohb-file-viewer .ohb-file-plain {
+  padding-left: 16px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 .ohb-file-viewer .ohb-file-line {
   display: grid;
   grid-template-columns: var(--files-gutter, 48px) minmax(0, 1fr);
@@ -500,18 +506,18 @@ button.ohb-root-picker:hover,
   user-select: none;
 }
 
-.ohb-file-viewer .ohb-file-line.is-line-target {
+.ohb-file-viewer .is-line-target {
   animation-duration: 2.4s;
   animation-fill-mode: both;
   animation-timing-function: var(--ease);
   border-radius: 3px;
 }
 
-.ohb-file-viewer .ohb-file-line.is-line-target-a {
+.ohb-file-viewer .is-line-target-a {
   animation-name: ohb-file-line-flash-a;
 }
 
-.ohb-file-viewer .ohb-file-line.is-line-target-b {
+.ohb-file-viewer .is-line-target-b {
   animation-name: ohb-file-line-flash-b;
 }
 
@@ -536,7 +542,7 @@ button.ohb-root-picker:hover,
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ohb-file-viewer .ohb-file-line.is-line-target {
+  .ohb-file-viewer .is-line-target {
     animation: none;
     background: var(--line-highlight);
   }

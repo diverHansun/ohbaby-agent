@@ -190,7 +190,7 @@ export const FILE_SIZE_HEADER = "x-ohbaby-file-size";
 export const FILE_MTIME_HEADER = "x-ohbaby-file-mtime";
 
 export const FILE_LIST_MAX_ENTRIES = 2_000;
-export const FILE_TEXT_PREVIEW_MAX_BYTES = 1024 * 1024;
+export const FILE_TEXT_PREVIEW_MAX_BYTES = 5 * 1024 * 1024;
 export const FILE_IMAGE_PREVIEW_MAX_BYTES = 10 * 1024 * 1024;
 export const FILE_DOWNLOAD_MAX_BYTES = 200 * 1024 * 1024;
 export const FILE_WATCH_MAX_TARGETS = 64;

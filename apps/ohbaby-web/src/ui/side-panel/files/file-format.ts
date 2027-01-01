@@ -7,10 +7,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-/**
- * Sizes in 1,024-byte units, the units the server's preview limits use, so a
- * file shown as 1.0 MB is the most a text preview takes.
- */
+/** Sizes use the same 1,024-byte units as the server's preview limits. */
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${String(bytes)} B`;
   const units = ["KB", "MB", "GB"] as const;

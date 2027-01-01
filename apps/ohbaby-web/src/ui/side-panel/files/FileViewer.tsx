@@ -16,6 +16,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactElement,
   type RefObject,
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -47,8 +48,37 @@ import type { FilesTabState, OpenFileRef } from "./files-tab.js";
 import { canHighlight, codeLanguage, highlightLines } from "./highlight.js";
 import { isDeadLink } from "./FileTree.js";
 
+// Above this size, show the entire text without building a DOM tree per line.
+const AUTO_FORMAT_MAX_BYTES = 1024 * 1024;
+
 function splitLines(text: string): string[] {
   return (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n");
+}
+
+// Only a linked line needs its own element in a large file.
+function plainText(
+  text: string,
+  line?: number,
+  className?: string,
+): string | ReactElement {
+  if (line === undefined || line < 1) return text;
+  let start = 0;
+  for (let n = 1; n < line; n++) {
+    const newline = text.indexOf("\n", start);
+    if (newline < 0) return text;
+    start = newline + 1;
+  }
+  if (start === text.length) return text;
+  const end = text.indexOf("\n", start) + 1 || text.length;
+  return (
+    <>
+      {text.slice(0, start)}
+      <span data-line={line} className={className}>
+        {text.slice(start, end)}
+      </span>
+      {text.slice(end)}
+    </>
+  );
 }
 
 /**
@@ -58,7 +88,7 @@ function splitLines(text: string): string[] {
  */
 const LINE_HIGHLIGHT_MS = 2400;
 
-function CodeView(props: {
+const CodeView = memo(function CodeView(props: {
   readonly text: string;
   readonly path: string;
   readonly size: number;
@@ -105,13 +135,12 @@ function CodeView(props: {
     if (props.text.length === 0) return;
     const key = `${String(props.jumpToken ?? "none")}:${String(props.line)}`;
     if (appliedJump.current === key) return;
-    const total = splitLines(props.text).length;
-    if (props.line < 1 || props.line > total) return;
-    appliedJump.current = key;
     const target = codeRef.current?.querySelector<HTMLElement>(
-      `.ohb-file-line[data-line="${String(props.line)}"]`,
+      `[data-line="${String(props.line)}"]`,
     );
-    if (typeof target?.scrollIntoView === "function") {
+    if (!target) return;
+    appliedJump.current = key;
+    if (typeof target.scrollIntoView === "function") {
       target.scrollIntoView({ block: "center" });
     }
     setActiveJump({ line: props.line, token: props.jumpToken ?? 0 });
@@ -131,6 +160,21 @@ function CodeView(props: {
 
   if (props.text.length === 0)
     return <p className="ohb-file-note">{t("panel.emptyFile")}</p>;
+  const targetClass = activeJump
+    ? `is-line-target is-line-target-${activeJump.token % 2 === 0 ? "a" : "b"}`
+    : undefined;
+  if (props.size > AUTO_FORMAT_MAX_BYTES)
+    return (
+      <pre ref={codeRef} className="ohb-file-text ohb-file-plain">
+        <code>
+          {plainText(
+            props.text,
+            props.line,
+            activeJump?.line === props.line ? targetClass : undefined,
+          )}
+        </code>
+      </pre>
+    );
   const tokens = colored?.text === props.text ? colored.lines : undefined;
   return (
     <pre ref={codeRef} className="ohb-file-text">
@@ -138,9 +182,9 @@ function CodeView(props: {
         {splitLines(props.text).map((line, index) => {
           const lineNumber = index + 1;
           const lineTokens = tokens?.[index];
-          const targeted = activeJump?.line === lineNumber;
+          const targeted = targetClass && activeJump?.line === lineNumber;
           const lineClass = targeted
-            ? `ohb-file-line is-line-target is-line-target-${activeJump.token % 2 === 0 ? "a" : "b"}`
+            ? `ohb-file-line ${targetClass}`
             : "ohb-file-line";
           return (
             <span key={index} className={lineClass} data-line={lineNumber}>
@@ -169,7 +213,7 @@ function CodeView(props: {
       </code>
     </pre>
   );
-}
+});
 
 /** Why a file has nothing to show, with what to do next (04 §2.2). */
 function Explanation(props: {
@@ -279,7 +323,7 @@ export interface ViewerVisual {
 
 /**
  * The left column (03 §4.1): the file's path and a few icon actions above
- * its content. Markdown, SVG and Mermaid files render by default, code is
+ * its content. Small Markdown files, SVGs and Mermaid diagrams render by default, code is
  * highlighted, images fit the column, and anything else explains itself.
  */
 export function FileViewer(props: {
@@ -313,10 +357,19 @@ export function FileViewer(props: {
   const state = store.preview(preview.root, preview.path, preview.workspace);
   const content = state?.content;
   const rendered = renderedKind(name);
-  // A link to a line opens the source, where the line is.
-  const [source, setSource] = useState(preview.line !== undefined);
+  // A refresh may return the same text in a new object. Only the text the
+  // user chose to render may bypass the automatic preview thresholds.
+  const [view, setView] = useState<"source" | { renderedText: string }>();
+  const deferRendering =
+    content?.kind === "text" &&
+    rendered === "markdown" &&
+    content.size > AUTO_FORMAT_MAX_BYTES;
+  const source =
+    view === "source" ||
+    (view === undefined && preview.line !== undefined) ||
+    (deferRendering && view?.renderedText !== content.text);
   useEffect(() => {
-    setSource(preview.line !== undefined);
+    setView(undefined);
   }, [preview.line, preview.jumpToken]);
   const loadImage = useCallback<MarkdownImageLoader>(
     async (src, signal) => {
@@ -484,7 +537,7 @@ export function FileViewer(props: {
     ? visual.onToggle
     : rendered && content?.kind === "text" && content.text.length > 0
       ? (): void => {
-          setSource((value) => !value);
+          setView(source ? { renderedText: content.text } : "source");
         }
       : undefined;
   return (

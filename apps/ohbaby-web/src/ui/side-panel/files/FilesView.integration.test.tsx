@@ -196,6 +196,10 @@ function Harness(props: {
   );
   const [state, setState] = useState(props.initial);
   useEffect(() => {
+    if (props.remote && state.preview)
+      store.retainPreviews([state.preview], state.preview);
+  }, [store, props.remote, state.preview]);
+  useEffect(() => {
     if (!props.remote) return;
     store.setVisible(true);
     store.setWatches([
@@ -305,6 +309,70 @@ async function click(target: HTMLElement): Promise<void> {
 }
 
 describe("Files view", () => {
+  it("auto-renders Markdown through 1 MiB and lets the user render larger files", async () => {
+    const limit = 1024 * 1024;
+    const body = "# Title\n\n" + "文".repeat(349520) + "\n\nFinal";
+    expect(new TextEncoder().encode(body)).toHaveLength(limit);
+    const api = fakeApi({
+      tree: { workspace: { "": [file("a.md"), file("b.markdown")] } },
+      contents: {
+        "workspace:a.md": { ...text("a.md", body), size: limit },
+        "workspace:b.markdown": {
+          ...text("b.markdown", body + "!"),
+          size: limit + 1,
+        },
+      },
+    });
+    const { view } = await render(api, {
+      preview: { root: "workspace", path: "a.md" },
+    });
+    expect(view.querySelector(".ohb-file-markdown h1")?.textContent).toBe(
+      "Title",
+    );
+    await click(row(view, "b.markdown"));
+    expect(view.querySelector(".ohb-file-markdown")).toBeNull();
+    expect(view.querySelector(".ohb-file-text")?.textContent).toBe(body + "!");
+    await click(button(view, "Show rendered"));
+    expect(view.querySelector(".ohb-file-markdown")?.textContent).toContain(
+      "Final!",
+    );
+    await click(button(view, "Show source"));
+    expect(view.querySelector(".ohb-file-text")?.textContent).toBe(body + "!");
+  });
+
+  it("keeps rendering edits after switching a small Markdown line link to preview", async () => {
+    const contents = { "workspace:guide.md": text("guide.md", "# Before") };
+    const api = fakeApi({
+      tree: { workspace: { "": [file("guide.md")] } },
+      contents,
+    });
+    const { view } = await render(
+      api,
+      { preview: { root: "workspace", path: "guide.md", line: 1 } },
+      { remote: true },
+    );
+    await click(button(view, "Show rendered"));
+    contents["workspace:guide.md"] = text("guide.md", "# After");
+    await click(button(view, "Refresh files"));
+    expect(view.querySelector(".ohb-file-markdown h1")?.textContent).toBe(
+      "After",
+    );
+  });
+
+  it("keeps the full large text but creates a DOM row only for a linked line", async () => {
+    const body = "x\n".repeat(524288) + "target\nend";
+    const api = fakeApi({
+      tree: { workspace: { "": [file("log.txt")] } },
+      contents: { "workspace:log.txt": text("log.txt", body) },
+    });
+    const { view } = await render(api, {
+      preview: { root: "workspace", path: "log.txt", line: 524289 },
+    });
+    expect(view.querySelector(".ohb-file-text")?.textContent).toBe(body);
+    expect(view.querySelectorAll(".ohb-file-text [data-line]")).toHaveLength(1);
+    expect(view.querySelector(".is-line-target")?.textContent).toBe("target\n");
+  });
+
   it("lists every selected folder before Session files and browses the chosen one", async () => {
     const api = fakeApi({
       workspaceDirectory: "/work/frontend/src",
