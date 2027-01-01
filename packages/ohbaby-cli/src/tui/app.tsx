@@ -76,6 +76,8 @@ import type { TranscriptPager } from "./layout/fullscreen-shell.js";
 import { formatFooterContextUsage } from "./render/usage.js";
 import { footerWorkspace } from "./components/prompt/footer.js";
 import { useFooterModel } from "./use-footer-model.js";
+import { useSeenReport } from "./hooks/use-seen-report.js";
+import { useTerminalFocus } from "./hooks/use-terminal-focus.js";
 import { useSubagentState } from "./use-subagent-state.js";
 import { createTuiStore } from "./store/events.js";
 import {
@@ -567,6 +569,19 @@ export function OhbabyTerminalApp({
       );
   const prompts = useTuiStoreSelector(store, (state) => state.prompts);
   const runs = useTuiStoreSelector(store, (state) => state.runs);
+  const terminalFocused = useTerminalFocus();
+  useSeenReport({
+    client,
+    sessionId: activeSessionId,
+    runs,
+    prompts,
+    // These panels replace the conversation, so its replies are not on screen.
+    watching:
+      terminalFocused &&
+      !subagentBrowserOpen &&
+      !backgroundTasksOpen &&
+      sideChat === null,
+  });
   const latestPrompt = prompts
     .filter((prompt) => prompt.sessionId === activeSessionId)
     .reduce<

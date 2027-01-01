@@ -24,6 +24,7 @@ import type {
   UiPromptReceipt,
   UiPromptTerminalStatus,
   UiSetSearchApiKeyResult,
+  UiRun,
   UiSnapshot,
 } from "ohbaby-sdk";
 import {
@@ -7270,6 +7271,62 @@ it.each(["before", "after"])(
     expect(client.submitPromptAccepted).not.toHaveBeenCalled();
   },
 );
+
+it("reports replies as seen only while the conversation is on screen", async () => {
+  const reply = (id: string, endedAt: string): UiRun => ({
+    id,
+    sessionId: "session_1",
+    outcome: "succeeded",
+    status: { kind: "idle" },
+    startedAt: "2026-05-14T00:00:00.000Z",
+    endedAt,
+    updatedAt: endedAt,
+  });
+  const first = "2026-05-14T00:00:01.000Z";
+  const second = "2026-05-14T00:00:09.000Z";
+  const client = createFakeClient({
+    ...snapshot(),
+    runs: [reply("run_1", first)],
+  });
+  const markSessionSeen = vi.fn(() => Promise.resolve());
+  Object.assign(client, {
+    markSessionSeen,
+    listSubagentExecutions: () =>
+      Promise.resolve({
+        executions: [],
+        hasMore: false,
+        waiting: false,
+        approvalBlocked: false,
+        activeCount: 0,
+        completedCount: 0,
+      }),
+  });
+  const app = render(
+    <OhbabyTerminalApp
+      client={client}
+      subscribeEvents={client.subscribeEvents}
+    />,
+  );
+  await waitForFrame(app, (frame) => frame.includes("Ctrl+G subagents"));
+  expect(markSessionSeen.mock.calls).toEqual([
+    [{ sessionId: "session_1", endedAt: first }],
+  ]);
+
+  app.stdin.write("\u0007");
+  await waitForFrame(app, (frame) => !frame.includes("Ctrl+G subagents"));
+  client.emit({ type: "run.updated", run: reply("run_2", second) });
+  await flush();
+  expect(markSessionSeen).toHaveBeenCalledTimes(1);
+
+  app.stdin.write("\u0007");
+  await waitForFrame(app, (frame) => frame.includes("Ctrl+G subagents"));
+  await flush();
+  expect(markSessionSeen).toHaveBeenCalledTimes(2);
+  expect(markSessionSeen).toHaveBeenLastCalledWith({
+    sessionId: "session_1",
+    endedAt: second,
+  });
+});
 
 it("opens execution reads without rebinding root or exposing child stop and approval controls", async () => {
   const client = createFakeClient({
