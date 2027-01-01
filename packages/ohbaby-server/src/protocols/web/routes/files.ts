@@ -367,7 +367,7 @@ export function registerFileRoutes(
               : {
                   sessionRootPath: draft
                     ? ""
-                    : (scratch?.path ?? scratchDisplayPath(sessionId)),
+                    : (scratch?.path ?? (await scratchDisplayPath(sessionId))),
                 }),
           };
         },
@@ -422,7 +422,8 @@ export function registerFileRoutes(
           const read = resolved
             ? await listDirectory(resolved, dir, context.req.raw.signal)
             : { entries: [], truncated: false };
-          const rootPath = resolved?.path ?? scratchDisplayPath(sessionId);
+          const rootPath =
+            resolved?.path ?? (await scratchDisplayPath(sessionId));
           return {
             root,
             dir,

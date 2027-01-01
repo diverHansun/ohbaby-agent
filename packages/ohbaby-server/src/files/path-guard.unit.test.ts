@@ -2,7 +2,12 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { parseAbsolutePath, resolveHostFile } from "./path-guard.js";
+import {
+  parseAbsolutePath,
+  resolveHostFile,
+  resolveScratchRoot,
+  scratchDisplayPath,
+} from "./path-guard.js";
 
 describe("parseAbsolutePath", () => {
   it.each([
@@ -102,4 +107,28 @@ describe("resolveHostFile", () => {
       code: "FILE_ACCESS_DENIED",
     });
   });
+});
+
+it("reports the same session root before and after the first write through a home alias", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "scratch-alias-"));
+  const home = path.join(dir, "home");
+  const alias = path.join(dir, "alias");
+  try {
+    await fs.mkdir(home);
+    await fs.symlink(
+      home,
+      alias,
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    vi.stubEnv("OHBABY_HOME", alias);
+    expect(await resolveScratchRoot("chat")).toBeUndefined();
+    const before = await scratchDisplayPath("chat");
+    await fs.mkdir(path.join(home, "sessions", "chat", "scratch"), {
+      recursive: true,
+    });
+    expect((await resolveScratchRoot("chat"))?.path).toBe(before);
+  } finally {
+    vi.unstubAllEnvs();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });
