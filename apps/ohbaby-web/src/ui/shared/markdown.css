@@ -461,8 +461,9 @@
   grid-row: 2;
 }
 
-/* The toggle takes the corner; Copy sits to its left. */
-.ohb-code-block:is([data-mermaid-state], [data-visual-state="ready"])
+/* The toggle takes the corner; Copy sits to its left. A 3D visual keeps its
+   toggle while it is paused, so this follows the button, not the state. */
+.ohb-code-block:is([data-mermaid-state], :has(> .ohb-visual-toggle))
   .ohb-code-copy {
   right: 34px;
   z-index: 1;
@@ -535,7 +536,7 @@ div.ohb-math:not([data-math-state="ready"]) {
   }
 
   /* Far enough left that the two touch targets do not overlap. */
-  .ohb-code-block:is([data-mermaid-state], [data-visual-state="ready"])
+  .ohb-code-block:is([data-mermaid-state], :has(> .ohb-visual-toggle))
     .ohb-code-copy {
     right: 50px;
   }

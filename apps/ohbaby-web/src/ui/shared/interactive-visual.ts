@@ -20,6 +20,8 @@ const START_TIMEOUT_MS = 5_000;
 const WAITING_HEIGHT = 240;
 const MAX_HEIGHT = 720;
 const MAX_REASON = 300;
+/** Browsers drop the oldest WebGL context when a page holds too many. */
+const MAX_THREE = 4;
 
 const words = (lang: string | undefined): readonly string[] =>
   lang?.trim().toLowerCase().split(/\s+/u) ?? [];
@@ -32,6 +34,49 @@ export function isVisualLang(lang: string | undefined): boolean {
 /** `visual three` asks for Three.js. */
 export function needsThree(lang: string | undefined): boolean {
   return isVisualLang(lang) && words(lang)[1] === "three";
+}
+
+interface ThreeVisual {
+  readonly isVisible: () => boolean;
+  /** Removes the iframe and keeps its place. */
+  readonly release: () => void;
+}
+
+/** The 3D visuals running anywhere on the page, the longest unseen first. */
+const running: ThreeVisual[] = [];
+let recount: number | undefined;
+
+function forget(visual: ThreeVisual): boolean {
+  const index = running.indexOf(visual);
+  if (index < 0) return false;
+  running.splice(index, 1);
+  return true;
+}
+
+/**
+ * Releases what is over the limit and off screen. One scroll reports to each
+ * visual in turn, so this waits for all of them: otherwise it could release
+ * one that has just come into view.
+ */
+function queueRecount(): void {
+  window.clearTimeout(recount);
+  recount = window.setTimeout(() => {
+    while (running.length > MAX_THREE) {
+      const unseen = running.find((visual) => !visual.isVisible());
+      if (!unseen) return;
+      forget(unseen);
+      unseen.release();
+    }
+  });
+}
+
+/** The Three.js script, or undefined when it cannot be loaded. */
+async function fetchThree(): Promise<string | undefined> {
+  try {
+    return (await import("./visual-three.js")).loadThreeSource();
+  } catch {
+    return undefined;
+  }
 }
 
 /** The untouched blocks under `root` that carry this page's `token`. */
@@ -81,16 +126,37 @@ function enhanceBlock(block: HTMLElement, pre: HTMLElement): () => void {
   let observer: IntersectionObserver | undefined;
   let timer: number | undefined;
   let toggle: HTMLButtonElement | undefined;
+  const isThree = block.dataset.visualKind === "three";
+  // Both only matter for 3D.
+  let visible = false;
+  let loading = false;
 
   const showNote = (text: string): void => {
     note.textContent = text;
     note.hidden = false;
   };
-  const stop = (): void => {
-    observer?.disconnect();
+  const halt = (): void => {
     window.clearTimeout(timer);
     window.removeEventListener("message", onMessage);
+    iframe.remove();
+  };
+  const self: ThreeVisual = {
+    isVisible: () => visible,
+    // The toggle stays: the reader may be looking at the code.
+    release: () => {
+      halt();
+      iframe.removeAttribute("srcdoc");
+      note.hidden = true;
+      block.dataset.visualState = "waiting";
+    },
+  };
+  const stop = (): void => {
+    observer?.disconnect();
+    visible = false;
+    halt();
+    forget(self);
     frame.remove();
+    toggle?.remove();
   };
   const fail = (text: string): void => {
     stop();
@@ -114,7 +180,7 @@ function enhanceBlock(block: HTMLElement, pre: HTMLElement): () => void {
     if (type === "ready" && starting) {
       window.clearTimeout(timer);
       setHeight(height);
-      toggle = addViewToggle(block, frame, pre, "ohb-visual-toggle");
+      toggle ??= addViewToggle(block, frame, pre, "ohb-visual-toggle");
       block.dataset.visualState = "ready";
     } else if (type === "height") {
       setHeight(height);
@@ -124,22 +190,51 @@ function enhanceBlock(block: HTMLElement, pre: HTMLElement): () => void {
       else showNote(t("shared.visualError", { reason }));
     }
   }
-  const start = (): void => {
-    observer?.disconnect();
+  const start = (three?: string): void => {
     const style = getComputedStyle(document.documentElement);
-    iframe.srcdoc = buildVisualDocument({
+    const html = buildVisualDocument({
       code,
       theme: {
         fontUi: style.getPropertyValue("--font-ui").trim(),
         text: style.getPropertyValue("--text").trim(),
       },
+      three,
     });
     block.dataset.visualState = "starting";
     window.addEventListener("message", onMessage);
     frame.append(iframe);
+    // Give the sandbox its viewport before its first script measures a canvas.
+    // In Chrome an iframe started before layout can report a width of zero.
+    void iframe.clientWidth;
+    iframe.srcdoc = html;
     timer = window.setTimeout(() => {
       fail(t("shared.visualFailed", { reason: t("shared.visualTimeout") }));
     }, START_TIMEOUT_MS);
+  };
+  const startThree = async (): Promise<void> => {
+    if (loading || running.includes(self)) return;
+    loading = true;
+    const three = await fetchThree();
+    loading = false;
+    // It may have left the screen or the page; coming back tries again.
+    if (!visible || !block.isConnected) return;
+    if (three === undefined) {
+      fail(t("shared.visualFailed", { reason: t("shared.visualThree") }));
+      return;
+    }
+    start(three);
+    running.push(self);
+    queueRecount();
+  };
+  const onSight = (isVisible: boolean): void => {
+    visible = isVisible;
+    if (visible) {
+      void startThree();
+      return;
+    }
+    // Seen until now, so it is the last in line to be released.
+    if (forget(self)) running.push(self);
+    queueRecount();
   };
 
   if (block.dataset.visualOpen !== undefined) {
@@ -150,20 +245,28 @@ function enhanceBlock(block: HTMLElement, pre: HTMLElement): () => void {
     pre.hidden = true;
     note.before(frame);
     block.dataset.visualState = "waiting";
-    // One screen above and below. The margin only works against the element
-    // that scrolls, so the root has to be the stream itself.
+    // One screen above and below, or only what is on screen for 3D, which is
+    // watched for as long as it exists. The margin only works against the
+    // element that scrolls, so the root has to be the stream itself.
     observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) start();
+        if (isThree) {
+          onSight(entries.at(-1)?.isIntersecting === true);
+        } else if (entries.some((entry) => entry.isIntersecting)) {
+          observer?.disconnect();
+          start();
+        }
       },
-      { root: block.closest(".ohb-stream"), rootMargin: "100% 0px" },
+      {
+        root: block.closest(".ohb-stream"),
+        rootMargin: isThree ? "0px" : "100% 0px",
+      },
     );
     observer.observe(frame);
   }
 
   return () => {
     stop();
-    toggle?.remove();
     note.remove();
     pre.hidden = false;
     delete block.dataset.visualState;
@@ -172,9 +275,9 @@ function enhanceBlock(block: HTMLElement, pre: HTMLElement): () => void {
 
 /**
  * Runs the genuine `visual` blocks under `root` as each comes near the
- * screen. Call it in a layout effect, so the source is hidden before the
- * first paint. Only blocks carrying this page's `token` count, so HTML a
- * model wrote with a look-alike marker is ignored.
+ * screen, or onto it for 3D. Call it in a layout effect, so the source is
+ * hidden before the first paint. Only blocks carrying this page's `token`
+ * count, so HTML a model wrote with a look-alike marker is ignored.
  */
 export function enhanceVisuals(
   root: HTMLElement,

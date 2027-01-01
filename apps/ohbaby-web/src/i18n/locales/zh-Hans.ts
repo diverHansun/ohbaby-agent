@@ -1100,6 +1100,7 @@ export const zhHans = {
   "shared.visualDrawing": "正在画图，完成后显示",
   "shared.visualError": "图里有操作出错：{reason}",
   "shared.visualFailed": "图没有画出来：{reason}",
+  "shared.visualThree": "Three.js 加载失败",
   "shared.visualTimeout": "5 秒内没有启动",
   "shared.visualTooLong": "代码超过 50,000 个字符",
   "shared.visualUnfinished": "回答未完成，图没有生成",

@@ -15,6 +15,10 @@ import { COPY_TOKEN, renderMarkdown } from "./markdown-renderer.js";
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
+/** Vite builds the real text with a plugin that unit tests do not load. */
+const loadThree = vi.hoisted(() => vi.fn(() => "/* THREE */"));
+vi.mock("./visual-three.js", () => ({ loadThreeSource: loadThree }));
+
 const writeText = vi.fn((_text: string) => Promise.resolve());
 Object.defineProperty(navigator, "clipboard", {
   configurable: true,
@@ -24,11 +28,13 @@ Object.defineProperty(navigator, "clipboard", {
 /** The observers still watching, which the test fires by hand. */
 const watching = new Set<FakeObserver>();
 class FakeObserver {
+  target: Element | undefined;
   constructor(
     readonly callback: (entries: { isIntersecting: boolean }[]) => void,
     readonly options?: IntersectionObserverInit,
   ) {}
-  observe(): void {
+  observe(target: Element): void {
+    this.target = target;
     watching.add(this);
   }
   disconnect(): void {
@@ -51,6 +57,7 @@ afterEach(() => {
   root = undefined;
   watching.clear();
   writeText.mockClear();
+  loadThree.mockClear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   document.body.innerHTML = "";
@@ -140,8 +147,10 @@ describe("recognising visual blocks", () => {
     expect(block(fence()).dataset.visualOpen).toBeUndefined();
     expect(block("```visual\n<p>").dataset.visualOpen).toBe("true");
     expect(block(fence(SOURCE, "html")).dataset.visual).toBeUndefined();
-    // Plain code until Three.js is there.
-    expect(block(fence(SOURCE, "visual three")).dataset.visual).toBeUndefined();
+    expect(block(fence()).dataset.visualKind).toBeUndefined();
+    const three = block(fence(SOURCE, "visual three"));
+    expect(three.dataset.visual).toBe(COPY_TOKEN);
+    expect(three.dataset.visualKind).toBe("three");
   });
 
   it("U-2: ignores HTML a message wrote with a look-alike marker", () => {
@@ -345,6 +354,254 @@ describe("running a finished visual", () => {
     expect(iframe.getAttribute("sandbox")).toBe("allow-scripts");
     expect(iframe.title).toBe("Interactive visual");
     expect(iframe.srcdoc.endsWith(SOURCE)).toBe(true);
+  });
+});
+
+describe("3D visuals", () => {
+  const text = fence(SOURCE, "visual three");
+
+  /** Mounts `count` answers with one 3D visual each. */
+  function mountThree(count: number): HTMLElement[] {
+    const { container } = mount(
+      <div className="ohb-stream">
+        {Array.from({ length: count }, (_, index) => (
+          <MarkdownBlock key={index} text={text} visuals />
+        ))}
+      </div>,
+    );
+    return [...container.querySelectorAll<HTMLElement>(".ohb-code-block")];
+  }
+  /** Scrolls one visual onto or off the screen. */
+  function look(block: HTMLElement, isIntersecting = true): void {
+    for (const observer of [...watching]) {
+      if (observer.target && block.contains(observer.target))
+        observer.callback([{ isIntersecting }]);
+    }
+  }
+  /** Waits until Three.js was asked for `times` times, then for the start. */
+  async function loaded(times: number): Promise<void> {
+    // waitFor advances fake timers, including the pending eviction and
+    // the startup timeout. Only resolve the outstanding imports here.
+    await vi.dynamicImportSettled();
+    expect(loadThree).toHaveBeenCalledTimes(times);
+  }
+  /** Lets the queued count run. */
+  const recount = (): void => {
+    vi.advanceTimersByTime(1);
+  };
+  const ready = (block: HTMLElement, height: number): void => {
+    post(iframes(block)[0].contentWindow, { type: "ready", height });
+  };
+  const runs = (blocks: readonly HTMLElement[]): boolean[] =>
+    blocks.map((block) => iframes(block).length === 1);
+  /** Starts each visual in turn and scrolls past it. */
+  async function visit(blocks: readonly HTMLElement[]): Promise<void> {
+    for (const [index, block] of blocks.entries()) {
+      look(block);
+      await loaded(index + 1);
+      ready(block, 300 + index);
+      look(block, false);
+    }
+    recount();
+  }
+
+  it("starts on screen only, with Three.js in its page", async () => {
+    const [block] = mountThree(1);
+    expect([...watching][0].options).toEqual({
+      root: document.querySelector(".ohb-stream"),
+      rootMargin: "0px",
+    });
+    look(block, false);
+    expect(loadThree).not.toHaveBeenCalled();
+    look(block);
+    await loaded(1);
+    expect(block.dataset.visualState).toBe("starting");
+    expect(iframes(block)[0].srcdoc).toContain("<script>/* THREE */</script>");
+    expect(iframes(block)[0].getAttribute("sandbox")).toBe("allow-scripts");
+  });
+
+  it("U-6: the five seconds leave out loading Three.js", async () => {
+    const [block] = mountThree(1);
+    look(block);
+    vi.advanceTimersByTime(10_000);
+    expect(block.dataset.visualState).toBe("waiting");
+    await loaded(1);
+    vi.advanceTimersByTime(4_999);
+    expect(block.dataset.visualState).toBe("starting");
+    vi.advanceTimersByTime(1);
+    expect(block.dataset.visualState).toBe("failed");
+    expect(watching.size).toBe(0);
+  });
+
+  it("shows the source when Three.js does not load", async () => {
+    loadThree.mockImplementationOnce(() => {
+      throw new Error("offline");
+    });
+    const [block] = mountThree(1);
+    look(block);
+    await loaded(1);
+    expect(block.dataset.visualState).toBe("failed");
+    expect(preOf(document).hidden).toBe(false);
+    expect(noteOf(block)).toBe(
+      "Couldn't show this drawing: Three.js failed to load",
+    );
+    expect(iframes(block)).toHaveLength(0);
+    expect(watching.size).toBe(0);
+  });
+
+  it("U-12: unmounting while Three.js loads creates no iframe", async () => {
+    const { container, update } = mount(<MarkdownBlock text={text} visuals />);
+    const block = blockOf(container);
+    look(block);
+    update(<p>gone</p>);
+    await loaded(1);
+    vi.advanceTimersByTime(10_000);
+    expect(iframes(block)).toHaveLength(0);
+    expect(block.dataset.visualState).toBeUndefined();
+    expect(watching.size).toBe(0);
+  });
+
+  it("leaving the screen while Three.js loads puts the start off", async () => {
+    const [block] = mountThree(1);
+    look(block);
+    look(block, false);
+    await loaded(1);
+    expect(iframes(block)).toHaveLength(0);
+    expect(block.dataset.visualState).toBe("waiting");
+    look(block);
+    await loaded(2);
+    expect(iframes(block)).toHaveLength(1);
+  });
+
+  it("coming back while Three.js loads starts it once", async () => {
+    const [block] = mountThree(1);
+    look(block);
+    look(block, false);
+    look(block);
+    await loaded(1);
+    expect(iframes(block)).toHaveLength(1);
+    expect(loadThree).toHaveBeenCalledTimes(1);
+  });
+
+  it("U-13: a fifth one releases the longest unseen, which can return", async () => {
+    const blocks = mountThree(5);
+    await visit(blocks.slice(0, 4));
+    expect(runs(blocks)).toEqual([true, true, true, true, false]);
+    // Seen again, so the second is now the longest unseen.
+    look(blocks[0]);
+    look(blocks[0], false);
+    look(blocks[4]);
+    await loaded(5);
+    recount();
+    expect(runs(blocks)).toEqual([true, false, true, true, true]);
+    expect(blocks[1].dataset.visualState).toBe("waiting");
+    expect(heightOf(blocks[1])).toBe("301px");
+    expect(preOf(blocks[1].parentElement ?? document).hidden).toBe(true);
+
+    look(blocks[1]);
+    await loaded(6);
+    recount();
+    expect(heightOf(blocks[1])).toBe("301px");
+    expect(runs(blocks)).toEqual([true, true, false, true, true]);
+    ready(blocks[1], 301);
+    expect(blocks[1].dataset.visualState).toBe("ready");
+    expect(blocks[1].querySelectorAll(".ohb-visual-toggle")).toHaveLength(1);
+  });
+
+  it("U-13: keeps one that comes into view in the same scroll", async () => {
+    const blocks = mountThree(5);
+    await visit(blocks.slice(0, 4));
+    const [iframe] = iframes(blocks[0]);
+    look(blocks[4]);
+    await loaded(5);
+    look(blocks[0]);
+    recount();
+    expect(runs(blocks)).toEqual([true, false, true, true, true]);
+    expect(iframes(blocks[0])).toEqual([iframe]);
+  });
+
+  it("U-14: keeps all that are visible, and counts again when one leaves", async () => {
+    const blocks = mountThree(5);
+    for (const [index, block] of blocks.entries()) {
+      look(block);
+      await loaded(index + 1);
+    }
+    recount();
+    expect(runs(blocks)).toEqual([true, true, true, true, true]);
+    look(blocks[2], false);
+    recount();
+    expect(runs(blocks)).toEqual([true, true, false, true, true]);
+  });
+
+  it("a visual removed from the page gives its place back", async () => {
+    const { container, update } = mount(<MarkdownBlock text={text} visuals />);
+    look(blockOf(container));
+    await loaded(1);
+    update(
+      <>
+        {[1, 2, 3, 4].map((key) => (
+          <MarkdownBlock key={key} text={text} visuals />
+        ))}
+      </>,
+    );
+    const blocks = [
+      ...container.querySelectorAll<HTMLElement>(".ohb-code-block"),
+    ];
+    for (const [index, block] of blocks.entries()) {
+      look(block);
+      await loaded(index + 2);
+      look(block, false);
+    }
+    recount();
+    expect(runs(blocks)).toEqual([true, true, true, true]);
+  });
+
+  it("released behind its code, it keeps the toggle and runs again", async () => {
+    const blocks = mountThree(5);
+    look(blocks[0]);
+    await loaded(1);
+    ready(blocks[0], 300);
+    const toggle = required(
+      blocks[0].querySelector<HTMLButtonElement>(".ohb-visual-toggle"),
+    );
+    toggle.click();
+    // The hidden frame has no box, so the browser reports it off screen.
+    look(blocks[0], false);
+    for (const [index, block] of blocks.slice(1).entries()) {
+      look(block);
+      await loaded(index + 2);
+    }
+    recount();
+    expect(runs(blocks)).toEqual([false, true, true, true, true]);
+    const pre = required(blocks[0].querySelector("pre"));
+    expect(pre.hidden).toBe(false);
+    expect(toggle.isConnected).toBe(true);
+
+    toggle.click();
+    look(blocks[0]);
+    await loaded(6);
+    // A page that now fails leaves the source and nothing to switch to.
+    post(iframes(blocks[0])[0].contentWindow, {
+      type: "error",
+      message: "no WebGL",
+    });
+    expect(blocks[0].dataset.visualState).toBe("failed");
+    expect(pre.hidden).toBe(false);
+    expect(toggle.isConnected).toBe(false);
+  });
+
+  it("the limit leaves ordinary visuals alone", () => {
+    const { container } = mount(
+      <MarkdownBlock
+        text={Array.from({ length: 6 }, () => fence()).join("\n\n")}
+        visuals
+      />,
+    );
+    intersect();
+    recount();
+    expect(iframes(container)).toHaveLength(6);
+    expect(watching.size).toBe(0);
+    expect(loadThree).not.toHaveBeenCalled();
   });
 });
 

@@ -22,6 +22,24 @@ describe("buildVisualDocument", () => {
     expect(page.endsWith(CODE)).toBe(true);
   });
 
+  it("U-15: puts Three.js between the runtime and the source", () => {
+    const three = "var THREE = (() => ({ REVISION: '$&' }))();";
+    const withThree = buildVisualDocument({
+      code: CODE,
+      theme: { fontUi: "sans-serif", text: "black" },
+      three,
+    });
+    const order = [
+      "default-src 'none'",
+      "<style>",
+      "parent.postMessage",
+      `<script>${three}</script>`,
+      CODE,
+    ].map((part) => withThree.indexOf(part));
+    expect(order).not.toContain(-1);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
   it("U-15: blocks outside resources", () => {
     const policy =
       /http-equiv="Content-Security-Policy" content="([^"]*)"/u.exec(page)?.[1];

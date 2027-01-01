@@ -1223,6 +1223,7 @@ export const ptBR = {
     "Desenhando. Será exibido quando a resposta terminar.",
   "shared.visualError": "Algo falhou neste gráfico: {reason}",
   "shared.visualFailed": "Não foi possível exibir o gráfico: {reason}",
+  "shared.visualThree": "não foi possível carregar o Three.js",
   "shared.visualTimeout": "não iniciou em 5 segundos",
   "shared.visualTooLong": "o código tem mais de 50.000 caracteres",
   "shared.visualUnfinished":

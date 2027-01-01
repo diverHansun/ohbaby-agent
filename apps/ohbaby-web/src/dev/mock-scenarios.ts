@@ -14,6 +14,7 @@ import { recallStep } from "./mock-recall.js";
 import { wakeTurnChat, type WakeTurnStage } from "./mock-wake-turns.js";
 import { skillMessages, skillPrompts } from "./mock-skill-messages.js";
 import { VISUAL_LOOP_SAMPLE, visualMessages } from "./mock-visual.js";
+import VISUAL_THREE_SAMPLE from "./mock-visual-three.md?raw";
 
 /**
  * Dev-only scenarios for `vite dev` with `?mock=<name>` (06 §5). improve-1 ships
@@ -1260,6 +1261,11 @@ export const mockScenarios: Readonly<Record<string, () => MockScenario>> = {
         name: "visual-loop",
         messages: (): readonly UiMessage[] =>
           markdownMessages(VISUAL_LOOP_SAMPLE),
+      },
+      {
+        name: "visual-three",
+        messages: (): readonly UiMessage[] =>
+          markdownMessages(VISUAL_THREE_SAMPLE),
       },
     ].map(({ name, messages }) => [
       name,

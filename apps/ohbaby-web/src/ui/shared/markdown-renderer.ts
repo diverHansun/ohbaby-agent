@@ -139,10 +139,10 @@ const codeBlock = (token: Tokens.Code, attrs = ""): string =>
 /** Mermaid and visual blocks carry the page token, which forged HTML cannot. */
 function drawingAttrs(token: Tokens.Code): string {
   if (isMermaidLang(token.lang)) return ` data-mermaid="${COPY_TOKEN}"`;
-  // Three.js is not available yet, so `visual three` stays plain code.
-  if (!isVisualLang(token.lang) || needsThree(token.lang)) return "";
+  if (!isVisualLang(token.lang)) return "";
+  const kind = needsThree(token.lang) ? ' data-visual-kind="three"' : "";
   const open = isClosedFence(token.raw) ? "" : ' data-visual-open="true"';
-  return ` data-visual="${COPY_TOKEN}"${open}`;
+  return ` data-visual="${COPY_TOKEN}"${kind}${open}`;
 }
 
 const options: MarkedExtension = {

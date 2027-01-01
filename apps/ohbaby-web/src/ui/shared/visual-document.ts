@@ -48,14 +48,17 @@ export interface VisualTheme {
 
 /**
  * Only text defaults come from ohbaby, and the model's CSS can override them.
- * Controls keep the browser's look unless the model styles them.
+ * Controls keep the browser's look unless the model styles them. `three` is
+ * the Three.js script, for the visuals that ask for it.
  */
 export function buildVisualDocument({
   code,
   theme,
+  three,
 }: {
   readonly code: string;
   readonly theme: VisualTheme;
+  readonly three?: string;
 }): string {
   return `<!doctype html>
 <html>
@@ -66,7 +69,7 @@ export function buildVisualDocument({
 :root { --font-ui: ${theme.fontUi}; --text: ${theme.text}; }
 body { margin: 0; padding: 0; background: transparent; color: var(--text); font: 14px/1.5 var(--font-ui); }
 </style>
-<script>${RUNTIME}</script>
+<script>${RUNTIME}</script>${three ? `\n<script>${three}</script>` : ""}
 </head>
 <body>
 ${code}`;
