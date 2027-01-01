@@ -1,0 +1,73 @@
+/**
+ * Builds the page a `visual` block runs in. The page is a sandboxed iframe's
+ * `srcdoc`: the policy keeps it offline, the runtime reports to the chat, and
+ * the model's HTML comes last, so an unclosed tag cannot swallow the rest.
+ */
+
+const POLICY = [
+  "default-src 'none'",
+  "script-src 'unsafe-inline'",
+  "style-src 'unsafe-inline'",
+  "img-src data: blob:",
+  "font-src data:",
+  "form-action 'none'",
+  "base-uri 'none'",
+].join("; ");
+
+/**
+ * Reports `ready`, `height` and `error`. The height is the content's own, not
+ * the viewport's, so the iframe can shrink again. `ready` measures directly:
+ * a ResizeObserver does not fire in an iframe that is off screen. Failed
+ * images and fonts do not bubble to `window`, so they are not errors here.
+ */
+const RUNTIME = `(() => {
+  const send = (message) => parent.postMessage(message, "*");
+  const height = () => Math.ceil(Math.max(
+    document.documentElement.getBoundingClientRect().height,
+    document.body.scrollHeight,
+  ));
+  addEventListener("error", (event) => {
+    if (/^ResizeObserver loop/.test(event.message)) return;
+    send({ type: "error", message: String(event.message) });
+  });
+  addEventListener("unhandledrejection", (event) => {
+    send({ type: "error", message: String(event.reason?.message ?? event.reason) });
+  });
+  addEventListener("load", () => {
+    send({ type: "ready", height: height() });
+    const observer = new ResizeObserver(() => send({ type: "height", height: height() }));
+    observer.observe(document.documentElement);
+    observer.observe(document.body);
+  });
+})();`;
+
+export interface VisualTheme {
+  readonly fontUi: string;
+  readonly text: string;
+}
+
+/**
+ * Only text defaults come from ohbaby, and the model's CSS can override them.
+ * Controls keep the browser's look unless the model styles them.
+ */
+export function buildVisualDocument({
+  code,
+  theme,
+}: {
+  readonly code: string;
+  readonly theme: VisualTheme;
+}): string {
+  return `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="${POLICY}">
+<style>
+:root { --font-ui: ${theme.fontUi}; --text: ${theme.text}; }
+body { margin: 0; padding: 0; background: transparent; color: var(--text); font: 14px/1.5 var(--font-ui); }
+</style>
+<script>${RUNTIME}</script>
+</head>
+<body>
+${code}`;
+}

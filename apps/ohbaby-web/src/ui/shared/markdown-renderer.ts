@@ -6,6 +6,7 @@ import {
   isFileLinkTarget,
   isInlineCodeFilePath,
 } from "../side-panel/files/file-ref-target.js";
+import { isVisualLang, needsThree } from "./interactive-visual.js";
 import { COPY_ICON } from "./markdown-icons.js";
 import { isMermaidLang } from "./markdown-mermaid.js";
 import {
@@ -135,15 +136,20 @@ const defaults = new Renderer();
 const codeBlock = (token: Tokens.Code, attrs = ""): string =>
   `<div class="ohb-code-block"${attrs}>${copyButton()}${defaults.code(token)}</div>`;
 
+/** Mermaid and visual blocks carry the page token, which forged HTML cannot. */
+function drawingAttrs(token: Tokens.Code): string {
+  if (isMermaidLang(token.lang)) return ` data-mermaid="${COPY_TOKEN}"`;
+  // Three.js is not available yet, so `visual three` stays plain code.
+  if (!isVisualLang(token.lang) || needsThree(token.lang)) return "";
+  const open = isClosedFence(token.raw) ? "" : ' data-visual-open="true"';
+  return ` data-visual="${COPY_TOKEN}"${open}`;
+}
+
 const options: MarkedExtension = {
   tokenizer: { emStrong: cjkStrong },
   renderer: {
     code(token): string {
-      // A Mermaid block carries the page token, which forged HTML cannot.
-      return codeBlock(
-        token,
-        isMermaidLang(token.lang) ? ` data-mermaid="${COPY_TOKEN}"` : "",
-      );
+      return codeBlock(token, drawingAttrs(token));
     },
     /**
      * The wrapper scrolls so the table keeps table layout: three columns or

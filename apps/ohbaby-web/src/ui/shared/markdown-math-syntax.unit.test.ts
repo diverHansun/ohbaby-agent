@@ -177,6 +177,16 @@ describe("math syntax", () => {
     expect(isClosedFence("```math\nx\n")).toBe(false);
     expect(isClosedFence("```math")).toBe(false);
   });
+
+  it.each([
+    ["~~~~visual\nx\n~~~", false],
+    ["```visual\nx\n~~~", false],
+    ["~~~visual\nx\n```", false],
+    ["~~~visual\nx\n~~~~", true],
+    ["  ```visual\nx\n ```  \n", true],
+  ])("isClosedFence compares both fences: %j", (raw, closed) => {
+    expect(isClosedFence(raw)).toBe(closed);
+  });
 });
 
 const DOCUMENT = [

@@ -294,8 +294,9 @@
 }
 
 /* Code blocks: a soft panel with a bare copy icon in the corner, shown on
-   hover or focus (Claude, Cursor). The wrapper keeps the button in place
-   while long lines scroll sideways. */
+   hover or focus (Claude, Cursor). Over a diagram or visual the icons show
+   only when the pointer is on them, so they stay out of the picture. The
+   wrapper keeps the button in place while long lines scroll sideways. */
 .ohb-code-block {
   --ohb-code-surface: var(--bg-panel);
   margin: 0 0 12px;
@@ -329,7 +330,8 @@
    but long lines do not show through the icon (deepseek-harness). The shadows
    carry it to the block's right edge and fade the text out on the left. */
 .ohb-code-copy,
-.ohb-mermaid-toggle {
+.ohb-mermaid-toggle,
+.ohb-visual-toggle {
   align-items: center;
   background: var(--ohb-code-surface);
   border: 0;
@@ -354,15 +356,24 @@
   width: 24px;
 }
 
-.ohb-code-block:hover :is(.ohb-code-copy, .ohb-mermaid-toggle),
-.ohb-code-copy:focus-visible,
-.ohb-mermaid-toggle:focus-visible,
+/* Fills the gap to the toggle, so moving between the two does not flicker. */
+.ohb-code-copy::after {
+  content: "";
+  inset: 0 -4px 0 0;
+  position: absolute;
+}
+
+.ohb-code-block:not([data-mermaid-state], [data-visual-state]):hover
+  > .ohb-code-copy,
+.ohb-code-block[data-visual-state="failed"]:hover > .ohb-code-copy,
+.ohb-code-block:has(> button:is(:hover, :focus-visible)) > button,
 .ohb-code-copy[data-copy-state] {
   opacity: 1;
 }
 
 .ohb-code-copy:hover,
 .ohb-mermaid-toggle:hover,
+.ohb-visual-toggle:hover,
 .ohb-code-copy[data-copy-state="copied"] {
   color: var(--text);
 }
@@ -404,8 +415,55 @@
   outline-offset: 2px;
 }
 
+/* Visual: the sandboxed page sits in the text flow without a box of its own.
+   The script sets the frame's height; the touch strip adds to it. */
+.ohb-visual-frame {
+  box-sizing: content-box;
+}
+
+.ohb-visual-frame iframe {
+  border: 0;
+  display: block;
+  height: 100%;
+  width: 100%;
+}
+
+.ohb-code-block > .ohb-visual-note {
+  color: var(--text-muted);
+  font-size: calc(1em - 1px);
+  margin: 0;
+}
+
+/* Nothing to copy until the source is complete. */
+.ohb-code-block[data-visual-state="pending"] > .ohb-code-copy {
+  display: none;
+}
+
+/* A late error reads below the visual, and below the code when that shows. */
+.ohb-code-block[data-visual-state="ready"] {
+  display: flex;
+  flex-direction: column;
+}
+
+.ohb-code-block[data-visual-state="ready"] > .ohb-visual-note {
+  margin-top: 6px;
+  order: 1;
+}
+
+/* The reason comes first; Copy keeps to the code's corner in the second row. */
+.ohb-code-block[data-visual-state="failed"] {
+  display: grid;
+  grid-template: auto auto / minmax(0, 1fr);
+  row-gap: 6px;
+}
+
+.ohb-code-block[data-visual-state="failed"] > .ohb-code-copy {
+  grid-row: 2;
+}
+
 /* The toggle takes the corner; Copy sits to its left. */
-.ohb-code-block[data-mermaid-state] .ohb-code-copy {
+.ohb-code-block:is([data-mermaid-state], [data-visual-state="ready"])
+  .ohb-code-copy {
   right: 34px;
   z-index: 1;
 }
@@ -454,27 +512,31 @@ div.ohb-math:not([data-math-state="ready"]) {
 
 @media (hover: none), (pointer: coarse) {
   .ohb-code-copy,
-  .ohb-mermaid-toggle {
+  .ohb-mermaid-toggle,
+  .ohb-visual-toggle {
     opacity: 1;
   }
 
   /* The always-visible buttons get their own strip instead of covering code. */
   .ohb-code-block pre,
   .ohb-mermaid-diagram,
+  .ohb-visual-frame,
   .ohb-code-block > .ohb-math-display {
     padding-top: 34px;
   }
 
   /* A 44px touch target without a bigger button. */
   .ohb-code-copy::after,
-  .ohb-mermaid-toggle::after {
+  .ohb-mermaid-toggle::after,
+  .ohb-visual-toggle::after {
     content: "";
     inset: -11px -10px;
     position: absolute;
   }
 
   /* Far enough left that the two touch targets do not overlap. */
-  .ohb-code-block[data-mermaid-state] .ohb-code-copy {
+  .ohb-code-block:is([data-mermaid-state], [data-visual-state="ready"])
+    .ohb-code-copy {
     right: 50px;
   }
 }

@@ -1218,6 +1218,15 @@ export const ptBR = {
   "shared.scrollMermaid": "Diagrama Mermaid rolável",
   "shared.sync":
     "A sincronização com seus serviços foi perdida. Recarregue a página se isso não se resolver.",
+  "shared.visual": "Gráfico interativo",
+  "shared.visualDrawing":
+    "Desenhando. Será exibido quando a resposta terminar.",
+  "shared.visualError": "Algo falhou neste gráfico: {reason}",
+  "shared.visualFailed": "Não foi possível exibir o gráfico: {reason}",
+  "shared.visualTimeout": "não iniciou em 5 segundos",
+  "shared.visualTooLong": "o código tem mais de 50.000 caracteres",
+  "shared.visualUnfinished":
+    "A resposta não foi concluída, então o gráfico não foi gerado.",
 
   "shell.cleanupUnconfirmed":
     "Na última vez em que foi encerrado, o ohbaby não conseguiu confirmar se a limpeza foi concluída. Verifique o status das tarefas antes de executá-las novamente.",

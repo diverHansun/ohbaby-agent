@@ -107,7 +107,7 @@ export const MARKDOWN_SAMPLE = [
 const iso = (minutesAgo: number): string =>
   new Date(Date.now() - minutesAgo * 60_000).toISOString();
 
-const finished: readonly UiMessage[] = [
+const finished = (sample: string): readonly UiMessage[] => [
   {
     id: "md_u1",
     role: "user",
@@ -119,7 +119,7 @@ const finished: readonly UiMessage[] = [
     role: "assistant",
     createdAt: iso(6),
     status: "completed",
-    parts: [{ type: "text", text: MARKDOWN_SAMPLE }],
+    parts: [{ type: "text", text: sample }],
   },
 ];
 
@@ -143,14 +143,17 @@ function streaming(): boolean {
   return new URLSearchParams(location.search).get("stream") === "1";
 }
 
-export function markdownMessages(): readonly UiMessage[] {
-  return streaming() ? [...finished, ...replay] : finished;
+export function markdownMessages(
+  sample = MARKDOWN_SAMPLE,
+): readonly UiMessage[] {
+  return streaming() ? [...finished(sample), ...replay] : finished(sample);
 }
 
 /** Streams the replayed answer through the same events the daemon sends. */
 export function startMarkdownReplay(
   store: ReturnType<typeof createOhbabyWebStore>,
   snapshot: UiSnapshot,
+  sample = MARKDOWN_SAMPLE,
 ): void {
   if (!streaming() || !snapshot.activeSessionId) return;
   const sessionId = snapshot.activeSessionId;
@@ -171,12 +174,12 @@ export function startMarkdownReplay(
   let offset = 0;
   let seq = 2;
   const timer = window.setInterval(() => {
-    const delta = MARKDOWN_SAMPLE.slice(offset, offset + chunk);
+    const delta = sample.slice(offset, offset + chunk);
     offset += chunk;
     if (delta) {
       sync({
         ...replay[1],
-        parts: [{ type: "text", text: MARKDOWN_SAMPLE.slice(0, offset) }],
+        parts: [{ type: "text", text: sample.slice(0, offset) }],
       });
       store.applyEvent(
         { type: "message.part.delta", sessionId, messageId: "md_a2", delta },
@@ -188,7 +191,7 @@ export function startMarkdownReplay(
     const message: UiMessage = {
       ...replay[1],
       status: "completed",
-      parts: [{ type: "text", text: MARKDOWN_SAMPLE }],
+      parts: [{ type: "text", text: sample }],
     };
     sync(message);
     store.applyEvent({ type: "message.updated", sessionId, message }, seq++);

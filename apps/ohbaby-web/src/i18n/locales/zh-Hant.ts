@@ -1105,6 +1105,13 @@ export const zhHant = {
   "shared.removeNamed": "移除 {name}",
   "shared.scrollMermaid": "可捲動的 Mermaid 圖表",
   "shared.sync": "與你的服務失去同步。如果未自動恢復，請重新載入頁面。",
+  "shared.visual": "可互動的圖",
+  "shared.visualDrawing": "正在畫圖，完成後顯示",
+  "shared.visualError": "圖裡有操作出錯：{reason}",
+  "shared.visualFailed": "圖沒有畫出來：{reason}",
+  "shared.visualTimeout": "5 秒內沒有啟動",
+  "shared.visualTooLong": "程式碼超過 50,000 個字元",
+  "shared.visualUnfinished": "回答未完成，圖沒有產生",
 
   "shell.cleanupUnconfirmed":
     "上次結束時，ohbaby 未能確認清理是否完成。重新執行任務前，請先檢查任務狀態。",

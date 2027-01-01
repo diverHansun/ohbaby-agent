@@ -54,13 +54,16 @@ export function isMathLang(lang: string | undefined): boolean {
   return word === "math" || word === "latex";
 }
 
-/** Whether a fenced code token ends with its closing fence. */
+/**
+ * Whether a fenced code token ends with its closing fence: the same character
+ * as the opening one, at least as long.
+ */
 export function isClosedFence(raw: string): boolean {
   const lines = raw.replace(/\n+$/u, "").split("\n");
-  return (
-    lines.length >= 2 &&
-    /^ {0,3}(?:`{3,}|~{3,})[ \t]*$/u.test(lines.at(-1) ?? "")
-  );
+  const open = /^ {0,3}(`{3,}|~{3,})/u.exec(lines[0])?.[1];
+  const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/u.exec(lines.at(-1) ?? "")?.[1];
+  if (lines.length < 2 || !open || !close) return false;
+  return close.startsWith(open);
 }
 
 /** The `marked` extensions for block and inline formulas. */

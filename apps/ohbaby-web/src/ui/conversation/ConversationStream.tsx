@@ -877,6 +877,7 @@ export function ConversationStream(props: {
       const element = streamRef.current;
       if (element) {
         scrollToBottom(element);
+        latest.current.readingPosition.top = element.scrollTop;
       }
     }, 0);
   }, []);
@@ -884,7 +885,11 @@ export function ConversationStream(props: {
   useLayoutEffect(() => {
     toggleAnchor.current = null;
     stickToBottomRef.current = readingPosition.sticky;
-    if (streamRef.current) streamRef.current.scrollTop = readingPosition.top;
+    if (streamRef.current) {
+      streamRef.current.scrollTop = readingPosition.top;
+      // The browser may clamp it; the difference is not a user scroll.
+      readingPosition.top = streamRef.current.scrollTop;
+    }
     scheduleStickScroll();
   }, [activeSessionId, scheduleStickScroll]);
 
@@ -1033,8 +1038,10 @@ export function ConversationStream(props: {
   // row is the one from the user's latest scroll, not from the request start.
   useLayoutEffect(() => {
     const element = streamRef.current;
-    if (element && !stickToBottomRef.current)
+    if (element && !stickToBottomRef.current) {
       restoreReadingRow(element, readingPosition, readingTitleRef.current);
+      readingPosition.top = element.scrollTop;
+    }
   }, [messagesSignature]);
 
   /** Loads an earlier page near the top; see 02 §2.5 for the rules. */
@@ -1147,8 +1154,20 @@ export function ConversationStream(props: {
         maybeLoadEarlier(element, true);
       } else markUserScroll();
     };
+    /**
+     * How far the user scrolled over a visual. Its iframe takes the wheel and
+     * pointer events, so this page may see only the scroll itself.
+     * `readingPosition.top` already holds every position the page set, so
+     * while the stream has a visual, the rest is the user's.
+     */
+    const visualScroll = (): number => {
+      const moved = element.scrollTop - readingPosition.top;
+      // Following the newest output moves down by itself.
+      if (moved === 0 || (stickToBottomRef.current && moved > 0)) return 0;
+      return element.querySelector(".ohb-visual-frame iframe") ? moved : 0;
+    };
     const onScroll = (): void => {
-      const movedUp = element.scrollTop < lastTop;
+      let movedUp = element.scrollTop < lastTop;
       const maxTop = element.scrollHeight - element.clientHeight;
       // Folding can move the viewport up even after a click or wheel at the
       // bottom. The old position no longer fits the shortened stream.
@@ -1158,6 +1177,12 @@ export function ConversationStream(props: {
         isNearBottom(element)
       ) {
         userScroll = false;
+      } else {
+        const moved = visualScroll();
+        if (moved !== 0) {
+          userScroll = true;
+          movedUp = moved < 0;
+        }
       }
       lastTop = element.scrollTop;
       // Only a user scroll heading down can re-arm following.
@@ -1199,8 +1224,11 @@ export function ConversationStream(props: {
     }
     const observer = new ResizeObserver(() => {
       const element = streamRef.current;
-      if (element && !stickToBottomRef.current)
-        restoreReadingRow(element, readingPosition, readingTitleRef.current);
+      if (element) {
+        if (!stickToBottomRef.current)
+          restoreReadingRow(element, readingPosition, readingTitleRef.current);
+        readingPosition.top = element.scrollTop;
+      }
       scheduleStickScroll();
     });
     observer.observe(inner);

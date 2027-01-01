@@ -2,6 +2,7 @@ import { t } from "../../i18n/index.js";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { ClipboardEvent, MouseEvent, ReactElement } from "react";
 import { writeClipboard } from "./clipboard.js";
+import { enhanceVisuals, showPendingVisuals } from "./interactive-visual.js";
 import { ALERT_ICON, CHECK_ICON, COPY_ICON } from "./markdown-icons.js";
 import { COPY_TOKEN, renderMarkdown } from "./markdown-renderer.js";
 import {
@@ -62,14 +63,16 @@ function onMathCopy(event: ClipboardEvent<HTMLDivElement>): void {
 }
 
 /**
- * `diagrams` draws the Mermaid blocks and `math` the LaTeX formulas once the
- * HTML is on the page. The same HTML string keeps React from rewriting the
- * DOM, so drawn diagrams, formulas and the code/diagram choice survive
- * re-renders; new text cancels the old work.
+ * `diagrams` draws the Mermaid blocks, `visuals` runs the `visual` blocks and
+ * `math` the LaTeX formulas once the HTML is on the page. The same HTML string
+ * keeps React from rewriting the DOM, so drawn diagrams, formulas and the
+ * code/diagram choice survive re-renders; new text cancels the old work.
  */
 export function MarkdownBlock(props: {
   readonly text: string;
   readonly diagrams?: boolean;
+  /** Run model-written pages in a sandbox; only for the agent's own answers. */
+  readonly visuals?: boolean;
   readonly math?: boolean;
   readonly fileLinks?: boolean;
   readonly loadImage?: MarkdownImageLoader;
@@ -86,6 +89,7 @@ export function MarkdownBlock(props: {
     [props.text, math, fileLinks],
   );
   const diagrams = props.diagrams === true;
+  const visuals = props.visuals === true;
   // Layout effect: with KaTeX loaded the formulas replace their placeholders
   // before the first paint.
   useLayoutEffect(() => {
@@ -93,6 +97,12 @@ export function MarkdownBlock(props: {
     if (!math || !node) return;
     return enhanceMath(node, COPY_TOKEN, { trackOverflow: true }).cancel;
   }, [html, math]);
+  // Layout effect: the source must be hidden before the first paint.
+  useLayoutEffect(() => {
+    const node = container.current;
+    if (!visuals || !node) return;
+    return enhanceVisuals(node, COPY_TOKEN).cancel;
+  }, [html, visuals]);
   useEffect(() => {
     const node = container.current;
     if (!diagrams || !node) return;
@@ -128,15 +138,18 @@ export function MarkdownBlock(props: {
  * The children stay flat under `.ohb-markdown`, as in `MarkdownBlock`, which
  * takes over once the message completes. With `math`, a formula shows as soon
  * as it is closed; enhancing only fills placeholders, so the flat children
- * the stream counts stay the same.
+ * the stream counts stay the same. With `visuals`, a `visual` block shows one
+ * line until the message completes.
  */
 export function StreamingMarkdown(props: {
   readonly text: string;
+  readonly visuals?: boolean;
   readonly math?: boolean;
   readonly fileLinks?: boolean;
 }): ReactElement {
   const math = props.math === true;
   const fileLinks = props.fileLinks === true;
+  const visuals = props.visuals === true;
   const container = useRef<HTMLDivElement>(null);
   const state = useRef({
     stream: createMarkdownStream({ math, fileLinks }),
@@ -171,9 +184,10 @@ export function StreamingMarkdown(props: {
       }
       node.insertAdjacentHTML("beforeend", update.tailHtml);
     }
+    if (visuals) showPendingVisuals(node, COPY_TOKEN);
     if (!math) return;
     return enhanceMath(node, COPY_TOKEN).cancel;
-  }, [props.text, math, fileLinks]);
+  }, [props.text, math, fileLinks, visuals]);
 
   return (
     <div

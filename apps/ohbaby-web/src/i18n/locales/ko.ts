@@ -1179,6 +1179,14 @@ export const ko = {
   "shared.scrollMermaid": "스크롤 가능한 Mermaid 다이어그램",
   "shared.sync":
     "서비스와의 동기화가 끊어졌습니다. 문제가 해결되지 않으면 페이지를 새로고침하세요.",
+  "shared.visual": "대화형 그림",
+  "shared.visualDrawing": "그림을 그리는 중입니다. 답변이 끝나면 표시됩니다",
+  "shared.visualError": "그림에서 오류가 발생했습니다: {reason}",
+  "shared.visualFailed": "그림을 표시하지 못했습니다: {reason}",
+  "shared.visualTimeout": "5초 안에 시작되지 않았습니다",
+  "shared.visualTooLong": "코드가 50,000자를 넘습니다",
+  "shared.visualUnfinished":
+    "답변이 완료되지 않아 그림이 만들어지지 않았습니다",
 
   "shell.cleanupUnconfirmed":
     "지난번 종료 시 ohbaby가 정리 완료 여부를 확인하지 못했습니다. 작업을 다시 실행하기 전에 작업 상태를 확인하세요.",

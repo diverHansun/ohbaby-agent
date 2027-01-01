@@ -180,6 +180,16 @@ describe("web layout styles", () => {
     ]);
   });
 
+  it("shows a drawing's buttons from their own area, not the whole block", () => {
+    expect(css).not.toMatch(/\.ohb-code-block:hover/u);
+    expect(css).toMatch(
+      /\.ohb-code-block:not\(\[data-mermaid-state\], \[data-visual-state\]\):hover\s*> \.ohb-code-copy,/u,
+    );
+    expect(css).toContain(
+      ".ohb-code-block:has(> button:is(:hover, :focus-visible)) > button",
+    );
+  });
+
   it("reveals the tool disclosure arrow only on interaction or while open", () => {
     expectCssRule(".ohb-tool-chevron", ["opacity: 0"]);
     expectCssRule(

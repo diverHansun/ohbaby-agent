@@ -1231,6 +1231,14 @@ export const es = {
   "shared.scrollMermaid": "Diagrama de Mermaid desplazable",
   "shared.sync":
     "Se perdió la sincronización con tus servicios. Recarga la página si no se soluciona.",
+  "shared.visual": "Gráfico interactivo",
+  "shared.visualDrawing": "Dibujando. Se mostrará cuando termine la respuesta.",
+  "shared.visualError": "Algo falló en este gráfico: {reason}",
+  "shared.visualFailed": "No se pudo mostrar el gráfico: {reason}",
+  "shared.visualTimeout": "no se inició en 5 segundos",
+  "shared.visualTooLong": "el código supera los 50.000 caracteres",
+  "shared.visualUnfinished":
+    "La respuesta no terminó, así que no se generó el gráfico.",
 
   "shell.cleanupUnconfirmed":
     "La última vez que se cerró, ohbaby no pudo confirmar que la limpieza hubiera terminado. Comprueba el estado de las tareas antes de volver a ejecutarlas.",

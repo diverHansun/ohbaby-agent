@@ -67,6 +67,27 @@ function setView(
   toggle.innerHTML = showCode ? DIAGRAM_ICON : CODE_ICON;
 }
 
+/**
+ * Hides the code behind `diagram` and adds the button that swaps the two.
+ * The button is a new sibling, so Copy still finds its `<pre>` next to it.
+ */
+export function addViewToggle(
+  block: HTMLElement,
+  diagram: HTMLElement,
+  pre: HTMLElement,
+  className: string,
+): HTMLButtonElement {
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = className;
+  toggle.addEventListener("click", () => {
+    setView(toggle, diagram, pre, !diagram.hidden);
+  });
+  setView(toggle, diagram, pre, false);
+  block.querySelector(":scope > .ohb-code-copy")?.after(toggle);
+  return toggle;
+}
+
 /** Puts the diagram in front of the hidden code and wires the toggle. */
 function mount(block: HTMLElement, pre: HTMLElement, svg: string): () => void {
   const diagram = document.createElement("div");
@@ -77,16 +98,7 @@ function mount(block: HTMLElement, pre: HTMLElement, svg: string): () => void {
   root?.setAttribute("role", "img");
   root?.setAttribute("aria-label", t("shared.mermaid"));
 
-  const toggle = document.createElement("button");
-  toggle.type = "button";
-  toggle.className = "ohb-mermaid-toggle";
-  toggle.addEventListener("click", () => {
-    setView(toggle, diagram, pre, !diagram.hidden);
-  });
-  setView(toggle, diagram, pre, false);
-
-  // A new sibling, so Copy still finds its `<pre>` next to it.
-  block.querySelector(":scope > .ohb-code-copy")?.after(toggle);
+  addViewToggle(block, diagram, pre, "ohb-mermaid-toggle");
   pre.before(diagram);
   block.dataset.mermaidState = "ready";
   return trackScrollRegion(diagram, t("shared.scrollMermaid"));
