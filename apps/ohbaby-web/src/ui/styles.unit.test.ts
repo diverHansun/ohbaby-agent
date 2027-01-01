@@ -190,6 +190,30 @@ describe("web layout styles", () => {
     );
   });
 
+  it("keeps a visual's buttons and their touch targets above its iframe", () => {
+    // The buttons end at 6 + 22 = 28px, their touch targets 11px lower.
+    expectCssRule(".ohb-code-copy,\n.ohb-mermaid-toggle,\n.ohb-visual-toggle", [
+      "height: 22px",
+      "top: 6px",
+    ]);
+    // The script sets the height inline, so the strip must add to it.
+    expectCssRule(".ohb-visual-frame", [
+      "box-sizing: content-box",
+      "padding-top: 32px",
+    ]);
+    const touch = [
+      ...css.matchAll(
+        /@media \(hover: none\), \(pointer: coarse\)\s*\{([\s\S]*?)\n\}/gu,
+      ),
+    ]
+      .map((match) => match[1])
+      .join("\n");
+    expect(touch).toMatch(
+      /\.ohb-visual-toggle::after\s*\{[^}]*inset: -11px -10px/u,
+    );
+    expect(touch).toMatch(/\.ohb-visual-frame\s*\{[^}]*padding-top: 40px/u);
+  });
+
   it("reveals the tool disclosure arrow only on interaction or while open", () => {
     expectCssRule(".ohb-tool-chevron", ["opacity: 0"]);
     expectCssRule(

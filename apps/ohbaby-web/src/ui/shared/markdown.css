@@ -416,9 +416,12 @@
 }
 
 /* Visual: the sandboxed page sits in the text flow without a box of its own.
-   The script sets the frame's height; the touch strip adds to it. */
+   The script sets the iframe's height; the strip for the buttons adds to it,
+   so they never cover the page's own controls. It is there from the start and
+   goes with the frame when the code shows. */
 .ohb-visual-frame {
   box-sizing: content-box;
+  padding-top: 32px;
 }
 
 .ohb-visual-frame iframe {
@@ -521,9 +524,13 @@ div.ohb-math:not([data-math-state="ready"]) {
   /* The always-visible buttons get their own strip instead of covering code. */
   .ohb-code-block pre,
   .ohb-mermaid-diagram,
-  .ohb-visual-frame,
   .ohb-code-block > .ohb-math-display {
     padding-top: 34px;
+  }
+
+  /* Clears the whole touch target, which ends 39px down. */
+  .ohb-visual-frame {
+    padding-top: 40px;
   }
 
   /* A 44px touch target without a bigger button. */
