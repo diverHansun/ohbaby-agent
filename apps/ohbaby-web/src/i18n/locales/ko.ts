@@ -1186,6 +1186,8 @@ export const ko = {
   "shared.visualFailed": "그림을 표시하지 못했습니다: {reason}",
   "shared.visualThree": "Three.js를 불러오지 못했습니다",
   "shared.visualInvalid": "HTML 문서가 불완전합니다",
+  "panel.visualInterrupted":
+    "중단되었습니다. 파일을 새로 고쳐 최신 그림을 확인하세요.",
   "panel.visualPrevious": "마지막으로 성공한 미리보기 표시 중",
   "shared.visualLoop": "반복문이 너무 오래 실행되어 그리기를 중지했습니다.",
   "shared.visualTimeout": "5초 안에 시작되지 않았습니다",

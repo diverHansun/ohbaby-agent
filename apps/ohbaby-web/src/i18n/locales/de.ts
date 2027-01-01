@@ -1256,6 +1256,8 @@ export const de = {
   "shared.visualFailed": "Grafik konnte nicht angezeigt werden: {reason}",
   "shared.visualThree": "Three.js konnte nicht geladen werden",
   "shared.visualInvalid": "Unvollständiges HTML-Dokument",
+  "panel.visualInterrupted":
+    "Unterbrochen. Dateien aktualisieren, um die aktuelle Zeichnung zu sehen.",
   "panel.visualPrevious": "Letzte erfolgreiche Vorschau wird angezeigt",
   "shared.visualLoop":
     "Die Darstellung wurde gestoppt, weil eine Schleife zu lange lief.",

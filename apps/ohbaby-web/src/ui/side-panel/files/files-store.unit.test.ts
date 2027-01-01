@@ -846,3 +846,103 @@ it("clears a remote preview on access denial and keeps the workspace connected",
   expect(t.store.scope.status).toBe("ready");
   t.store.dispose();
 });
+
+describe("session Visual preflight", () => {
+  const path = "visuals/spring.html";
+  it("reads once with a closed SSH panel and commits only after startup", async () => {
+    const t = setup(true);
+    const signal = new AbortController().signal;
+    const scope = t.store.sessionFileScope(signal, false);
+    t.scopes[0].resolve({
+      ...t.scope("g1", "/project"),
+      remote: true,
+      sessionRootPath: "/chat",
+    });
+    expect((await scope)?.sessionRootPath).toBe("/chat");
+    const loading = t.store.prepareVisual(path, signal);
+    expect(t.reads[0]?.request).toMatchObject({
+      root: "session",
+      path,
+      fileGeneration: "g1",
+    });
+    t.reads[0].answer.resolve({
+      kind: "text",
+      path,
+      text: "page",
+      modifiedAt: 1,
+      fileGeneration: "g1",
+      size: 4,
+    });
+    const candidate = await loading;
+    expect(t.store.preview("session", path)).toBeUndefined();
+    expect(candidate?.accept()).toBe(true);
+    expect(t.store.preview("session", path)?.content).toMatchObject({
+      text: "page",
+    });
+    expect(t.lists).toHaveLength(0);
+    expect(t.watches).toHaveLength(0);
+  });
+  it("coalesces writes and never runs a partial interrupted page", async () => {
+    const t = setup();
+    t.scopes[0].resolve({
+      ...t.scope("g1", "/project"),
+      sessionRootPath: "/chat",
+    });
+    await flush();
+    for (const success of [false, true]) {
+      t.store.setVisualWriteActive(true);
+      for (let i = 0; i < 2; i++)
+        t.store.loadPreview("session", path, { silent: true });
+      expect(t.reads).toHaveLength(0);
+      expect(t.store.finishVisualWrite(success).has(path)).toBe(true);
+    }
+    expect(t.reads).toHaveLength(1);
+  });
+  it("only a click can connect to discover the SSH root", async () => {
+    const t = setup(true);
+    const signal = new AbortController().signal;
+    const scope = {
+      ...t.scope("g1", "/project"),
+      remote: true,
+      sessionRootPath: "",
+    };
+    const attempt = t.store.sessionFileScope(signal, false);
+    t.scopes[0].resolve(scope);
+    expect(await attempt).toBeUndefined();
+    expect(t.lists).toHaveLength(0);
+    const manual = t.store.sessionFileScope(signal, true);
+    t.scopes[1].resolve(scope);
+    await flush();
+    expect(t.lists[0]?.request).toMatchObject({ root: "session", path: "" });
+    t.lists[0].answer.resolve({
+      ...listing("session", "", []),
+      rootPath: "/chat",
+    });
+    expect((await manual)?.sessionRootPath).toBe("/chat");
+  });
+  it("discards a stale candidate after switching workspaces", async () => {
+    const t = setup();
+    const signal = new AbortController().signal;
+    t.scopes[0].resolve({ ...t.scope("g1", "/a"), sessionRootPath: "/chat" });
+    await flush();
+    const load = t.store.prepareVisual(path, signal);
+    t.reads[0].answer.resolve({
+      kind: "text",
+      path,
+      text: "stale",
+      modifiedAt: 1,
+      fileGeneration: "g1",
+      size: 5,
+    });
+    const candidate = await load;
+    t.send({
+      type: "files.scope-changed",
+      sessionId: "root-1",
+      fileGeneration: "g2",
+      workspaceDirectory: "/b",
+      timestamp: 0,
+    });
+    expect(candidate?.accept()).toBe(false);
+    expect(t.store.preview("session", path)).toBeUndefined();
+  });
+});

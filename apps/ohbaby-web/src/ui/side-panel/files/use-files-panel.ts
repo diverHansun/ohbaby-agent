@@ -1,3 +1,4 @@
+import { possibleVisualLink, sessionVisualTarget } from "./visual-links.js";
 import { t } from "../../../i18n/index.js";
 import {
   type ExternalOpenAppId,
@@ -106,7 +107,7 @@ export const FileOpener = createContext<
 /** Chat-level actions bridged from the root session's Files store. */
 export interface ChatFilesActions {
   readonly openTarget: (raw: string) => void;
-  readonly loadImage: MarkdownImageLoader;
+  readonly loadImage?: MarkdownImageLoader;
 }
 
 export const ChatFilesContext = createContext<ChatFilesActions | undefined>(
@@ -189,6 +190,13 @@ export function useFilesPanel(input: {
   const [targets, setTargets] = useState<ExternalOpenCapabilities>();
   const probe = useRef({ checkedAt: 0, pending: false, remote: false });
   const openTicket = useRef(0);
+  const manual = useRef<AbortController>(undefined);
+  useEffect(
+    () => (): void => {
+      manual.current?.abort();
+    },
+    [store, offline],
+  );
   const fileManager = fileManagerName(targets);
 
   // One store per connection and chat; the old one aborts everything it had.
@@ -358,8 +366,50 @@ export function useFilesPanel(input: {
       if (!store || !rootSessionId || store.rootSessionId !== rootSessionId)
         return;
       const ticket = ++openTicket.current;
+      manual.current?.abort();
+      const remoteFile = store.remote || remote;
+      if (remoteFile && !possibleVisualLink(raw)) {
+        onError(t("panel.outOfScope"));
+        return;
+      }
+      if (remoteFile) {
+        if (offline) return;
+        const controller = new AbortController();
+        manual.current = controller;
+        const current = (): boolean =>
+          !controller.signal.aborted &&
+          !store.isDisposed &&
+          openTicket.current === ticket;
+        void store
+          .sessionFileScope(controller.signal, true)
+          .then((scope) => {
+            if (!current()) return;
+            const ref = scope && sessionVisualTarget(raw, scope);
+            if (!ref) {
+              onError(t("panel.outOfScope"));
+              return;
+            }
+            panelRef.current.revealPage(
+              "files",
+              withOpenedFile(currentFilesTabState(), {
+                root: "session",
+                ...ref,
+              }),
+            );
+          })
+          .catch(() => {
+            if (current()) onError(t("panel.filesError"));
+          });
+        return;
+      }
       const apply = (scope: FilesScopeState | undefined): void => {
         if (store.isDisposed || openTicket.current !== ticket) return;
+        if (store.remote) return;
+        const visual = scope && sessionVisualTarget(raw, scope);
+        if (visual) {
+          openFile({ sessionId: rootSessionId, root: "session", ...visual });
+          return;
+        }
         const resolved = resolveFileRefTarget(
           raw,
           scope ?? { workspaceDirectory: null },
@@ -389,7 +439,7 @@ export function useFilesPanel(input: {
       }
       void store.waitForScope().then(apply);
     },
-    [store, rootSessionId, openFile, openOutside],
+    [store, rootSessionId, openFile, openOutside, offline, remote, onError],
   );
 
   // Kept stable across normal FilesStore reads so MarkdownBlock does not reload

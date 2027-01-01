@@ -1238,6 +1238,8 @@ export const es = {
   "shared.visualFailed": "No se pudo mostrar el gráfico: {reason}",
   "shared.visualThree": "no se pudo cargar Three.js",
   "shared.visualInvalid": "Documento HTML incompleto",
+  "panel.visualInterrupted":
+    "Interrumpido. Actualiza los archivos para ver el dibujo más reciente.",
   "panel.visualPrevious": "Se muestra la última vista previa correcta",
   "shared.visualLoop": "Se detuvo el dibujo porque un bucle tardó demasiado.",
   "shared.visualTimeout": "no se inició en 5 segundos",

@@ -1180,6 +1180,8 @@ export const en = {
   "shared.visualFailed": "Couldn't show this drawing: {reason}",
   "shared.visualThree": "Three.js failed to load",
   "shared.visualInvalid": "Incomplete HTML document",
+  "panel.visualInterrupted":
+    "Interrupted. Refresh Files to check the latest drawing.",
   "panel.visualPrevious": "Showing the last successful preview",
   "shared.visualLoop": "Drawing stopped because a loop ran too long.",
   "shared.visualTimeout": "it didn't start within 5 seconds",

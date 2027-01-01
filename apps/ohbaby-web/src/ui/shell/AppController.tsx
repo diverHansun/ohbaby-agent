@@ -1,3 +1,4 @@
+import { useVisualAnswer } from "../side-panel/files/use-visual-answer.js";
 import { VisualFrame } from "../shared/VisualFrame.js";
 import { latestTurnEnd } from "ohbaby-sdk";
 import { sessionActionErrorText } from "../shared/error-text.js";
@@ -489,6 +490,13 @@ export function AppController(props: {
     onError: pushText,
   });
   const filesStore = filesPanel.store;
+  useVisualAnswer(
+    view,
+    filesStore,
+    sidePanel,
+    !offline && storeSnapshot.sessionSync.status === "ready" && !paused,
+    pushText,
+  );
   // A replacement client is registered before its binding arrives. Do not
   // interpret an unbound list as evidence that a remembered terminal is gone.
   const terminalClientId =
@@ -741,10 +749,10 @@ export function AppController(props: {
 
   const chatFiles = useMemo(
     () =>
-      activeId && !remoteOwner && filesPanel.store?.rootSessionId === activeId
+      activeId && filesPanel.store?.rootSessionId === activeId
         ? {
             openTarget: filesPanel.openTarget,
-            loadImage: filesPanel.loadImage,
+            ...(remoteOwner ? {} : { loadImage: filesPanel.loadImage }),
           }
         : undefined,
     [

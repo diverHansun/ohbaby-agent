@@ -1226,6 +1226,8 @@ export const ptBR = {
   "shared.visualFailed": "Não foi possível exibir o gráfico: {reason}",
   "shared.visualThree": "não foi possível carregar o Three.js",
   "shared.visualInvalid": "Documento HTML incompleto",
+  "panel.visualInterrupted":
+    "Interrompido. Atualize os arquivos para ver o desenho mais recente.",
   "panel.visualPrevious": "Exibindo a última prévia bem-sucedida",
   "shared.visualLoop":
     "O desenho foi interrompido porque um laço demorou demais.",

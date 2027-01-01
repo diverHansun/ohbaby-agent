@@ -189,6 +189,7 @@ function showsVisual(state: FilesTabState): boolean {
     preview !== undefined &&
     isVisualFile(preview) &&
     preview.line === undefined &&
+    !preview.source &&
     !state.outside &&
     state.narrowView !== "tree"
   );

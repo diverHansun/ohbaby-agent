@@ -1112,6 +1112,7 @@ export const zhHant = {
   "shared.visualFailed": "圖沒有畫出來：{reason}",
   "shared.visualThree": "Three.js 載入失敗",
   "shared.visualInvalid": "HTML 文件不完整",
+  "panel.visualInterrupted": "操作已中斷。請重新整理檔案查看最新圖形。",
   "panel.visualPrevious": "正在顯示上一次成功的預覽",
   "shared.visualLoop": "圖中的迴圈執行時間過長，已停止繪製。",
   "shared.visualTimeout": "5 秒內沒有啟動",

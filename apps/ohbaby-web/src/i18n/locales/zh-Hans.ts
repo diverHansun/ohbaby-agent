@@ -1103,6 +1103,7 @@ export const zhHans = {
   "shared.visualFailed": "图没有画出来：{reason}",
   "shared.visualThree": "Three.js 加载失败",
   "shared.visualInvalid": "HTML 文档不完整",
+  "panel.visualInterrupted": "操作已中断。请刷新文件查看最新图形。",
   "panel.visualPrevious": "正在显示上一次成功的预览",
   "shared.visualLoop": "图中的循环运行时间过长，已停止绘制。",
   "shared.visualTimeout": "5 秒内没有启动",

@@ -386,9 +386,10 @@ export function FilesView(props: {
     (previewEntry !== undefined && isDeadLink(previewEntry));
   // The preview whose source the user asked for; opening a file again makes a
   // new one, which shows the Visual. A link to a line wants the source.
-  const [sourceOf, setSourceOf] = useState<FilesTabState["preview"]>();
+
   const source =
-    visual !== undefined && (visual.line !== undefined || visual === sourceOf);
+    visual !== undefined &&
+    (visual.line !== undefined || visual.source === true);
   const stageShown = visual !== undefined || staged !== undefined;
   // Behind the tree of a narrow page the Visual goes on, unseen.
   const behindTree = view === "tree" && visual !== undefined;
@@ -665,13 +666,11 @@ export function FilesView(props: {
         }
       : undefined;
   const toggleSource = (): void => {
-    if (!source) {
-      setSourceOf(visual);
-      return;
-    }
-    setSourceOf(undefined);
-    if (visual.line !== undefined)
-      onChange({ ...state, preview: { ...visual, line: undefined } });
+    if (visual)
+      onChange({
+        ...state,
+        preview: { ...visual, line: undefined, source: !source },
+      });
   };
   const previous = (reason: string): string =>
     running ? `${t("panel.visualPrevious")} · ${reason}` : reason;
