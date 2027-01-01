@@ -35,19 +35,13 @@
 
 文件是否属于 Visual 仍由路径决定。2D 图省略它。场景代码直接使用全局 `THREE`。不根据变量名、注释或代码字符串猜测依赖，不要求模型写库正文。项目当前只提供核心库，未提供 OrbitControls。页面所需的其他资源应自包含，避免外部网络和相邻文件依赖。
 
-### 主代理提示词草案
+### 主代理何时使用 Visual
 
-替换 `prompts/primary/base.md` 的 `## Visuals`，沿用现有文件链接和 scratch 说明。下面是提示词正文，文件约定与前端同时发布。
+按[主代理提示词](../../../../packages/ohbaby-agent/src/core/system-prompt/prompts/primary/base.md#L58)，用户要求交互演示时直接制作。交互、动画或空间视图能明显帮助用户理解、探索、比较或做决定时，模型也可以主动画图。用户指定的回答形式优先。静态图用 Mermaid，公式用 LaTeX。
 
-```markdown
-## Visuals
-- When an interactive explanation would help, write a complete `.html` page (doctype, html, head, body) with inline CSS and JavaScript under `visuals/` in this session's scratch directory. Use the scratch path given by the environment (the current directory when indicated). If you can't save it there, say so and explain in text. Use Mermaid for static diagrams and LaTeX for formulas.
-- Design the visuals and controls to fit the idea. Feel free to borrow ideas from open-source UI libraries. Keep it clear and readable on narrow screens. Check calculations at and around thresholds, rounding only for display.
-- Draw with SVG or Canvas. For 3D, add `<meta name="ohbaby-visual" content="three">` in the head and use the built-in global `THREE` (no add-ons). The page runs offline. No external resources or browser storage.
-- To revise a visual, read and edit the same file. After saving, link it by absolute path in your final answer and explain the key insight.
-```
+文字足够时直接回答。拿不准是否值得画时，可以在回答后简短询问。无需每次征求确认，也不依赖专门的询问工具。
 
-文件名可能对应多张候选图且上下文不能消除歧义时再询问。写入受限时不声称已经生成，不擅自换到项目或临时目录。产品开发、普通网页和用户明确指定的文件任务遵循原任务要求。
+修改已有图时，只有上下文无法确定是哪张图才询问文件名。写入受限时不声称已经生成，不擅自换到项目或临时目录。产品开发、普通网页和用户明确指定的文件任务遵循原任务要求。
 
 ## 2.3 何时自动打开
 
