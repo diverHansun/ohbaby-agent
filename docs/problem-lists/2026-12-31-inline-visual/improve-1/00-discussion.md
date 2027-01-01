@@ -21,7 +21,7 @@ Web 会话现在能显示 Mermaid、LaTeX 公式和图片，但不能运行交�
 | 载体 | 回答里的代码块，内容是一小段 HTML，不写文件 |
 | 支持的技术 | SVG、Canvas 2D、Three.js，可以任选一种，也可以在同一块里混用 |
 | 交互控件 | 一块里可以有多个滑块、按钮或拖动操作 |
-| 图内样式 | ohbaby 只提供页面默认排版。模型自行决定图形、布局、配色、控件样式和交互方式。请模型为每张图设计控件外观，避免直接使用浏览器默认样式 |
+| 图内样式 | ohbaby 只提供页面默认排版。模型自行决定图形、布局、配色、控件样式和交互方式。模型可以借鉴开源 UI 组件库，也可以独立设计 |
 | 图外操作（方案 A） | Visual 和 Mermaid 的复制、图与源码切换按钮悬浮在右上角，桌面端不额外占高。鼠标移到两个按钮所在的小块区域时一起显示，移开后隐藏。键盘聚焦和触屏仍可操作 |
 | Three.js | 首版支持。模型写 `visual three` 时才加载 |
 | 联动 | 需要联动的内容写在同一块里。一条回答可以有多块，块与块之间互相隔离 |
@@ -95,7 +95,9 @@ TUI、Web 和桌面版在同一台电脑上共用会话，用户换个界面就�
 
 ### 提示词（Q6）
 
-模型自行决定图形、布局、交互方式、控件外观和配色。按钮、滑块可以用 HTML 元素配合自己的 CSS，也可以自行绘制。提示词请模型设计控件，避免直接展示浏览器默认样式。ohbaby 不注入控件模板，不替模型补样式，也不指定视觉风格、背景或调色板。
+提示词鼓励模型把图画得简洁、美观、易懂，让控件与图形协调。模型可以借鉴优秀的开源 UI 组件库，也可以独立设计。图形、布局、配色、控件外观和交互方式都由模型决定。
+
+提示词不点名组件库，也不要求每次作图前查资料。样式直接写在图内，运行时无需加载外部组件库。ohbaby 只提供可覆盖的默认排版。
 
 放在 `prompts/primary/base.md` 的 `## Images` 之后：
 
@@ -104,7 +106,7 @@ TUI、Web 和桌面版在同一台电脑上共用会话，用户换个界面就�
 - The chat runs a fenced code block with the language `visual` as a small interactive drawing. Write one when the user asks for a drawing or demonstration to understand something, or when explaining geometry, motion or how a value changes with its inputs. Explain code concepts with text and code unless the user asks for a drawing.
 - Use Mermaid for static diagrams, LaTeX for formulas, tables for comparisons, and files for anything the user will keep, maintain or present.
 - Write an HTML fragment (no `<html>` or `<body>`) with inline CSS and scripts, drawing with SVG or Canvas. For 3D, use `visual three`, which provides the global `THREE` without add-ons such as OrbitControls.
-- Design the controls as part of each drawing. Give them your own styling instead of leaving the browser defaults.
+- Make each visual clear, elegant, and easy to understand. Design and style its controls to complement the drawing. Feel free to draw inspiration from well-designed open-source UI libraries or create your own design.
 - It runs offline in a sandbox: no external assets, requests or browser storage.
 - Usually write one block per answer, covering one idea with its linked parts together. Fit any width from 320px and stay under 600px tall, without `vh` units. Leave the mouse wheel to the page.
 - State the key point in the text too; some clients cannot show the drawing. To change one, write the complete new block.
