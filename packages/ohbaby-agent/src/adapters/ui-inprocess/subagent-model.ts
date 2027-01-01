@@ -40,7 +40,11 @@ export function createSubagentModelResolver(
       return undefined;
     }
     const { client, entryId } = model;
-    const runModel = createRunModel(entryId, client);
+    const runModel = createRunModel(
+      entryId,
+      client,
+      model.autoCompactWindowTokens,
+    );
     if (model.reasoning !== undefined) {
       try {
         return {

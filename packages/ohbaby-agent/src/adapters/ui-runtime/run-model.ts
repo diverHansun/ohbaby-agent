@@ -13,6 +13,7 @@ const models = new WeakMap<LLMClientInstance, Map<string, RunModel>>();
 export function createRunModel(
   entryId: string,
   client: LLMClientInstance,
+  autoCompactWindowTokens?: number,
 ): RunModel {
   let entries = models.get(client);
   if (!entries) {
@@ -20,7 +21,8 @@ export function createRunModel(
     models.set(client, entries);
   }
   const existing = entries.get(entryId);
-  if (existing) return existing;
+  if (existing && existing.autoCompactWindowTokens === autoCompactWindowTokens)
+    return existing;
   const tokenCounter = createHeuristicTokenCounter({
     defaultLimit: client.config.contextWindowTokens,
     defaultMaxOutputTokens: client.config.maxTokens,
@@ -43,6 +45,7 @@ export function createRunModel(
   }
   const runModel: RunModel = Object.freeze({
     entryId,
+    autoCompactWindowTokens,
     client,
     tokenCounter,
     summaryClient: createContextSummaryClient(client),

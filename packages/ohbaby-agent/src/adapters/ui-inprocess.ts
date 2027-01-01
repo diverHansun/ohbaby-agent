@@ -3850,7 +3850,11 @@ export function createInProcessUiBackendClient(
       sessionModels.delete(input.sessionId);
       contextWindowUsage.clearSession(input.sessionId);
     }
-    return createRunModel(resolved.entry.id, resolved.client);
+    return createRunModel(
+      resolved.entry.id,
+      resolved.client,
+      resolved.entry.autoCompactWindowTokens,
+    );
   }
 
   async function currentModelFromOptions(
@@ -5467,7 +5471,15 @@ export function createInProcessUiBackendClient(
     if (coreSession || uiSession) {
       const selected = await resolveSessionModel(input.sessionId);
       observeSessionModel(input.sessionId, selected.entry.id, selected.client);
-      runModel = createRunModel(selected.entry.id, selected.client);
+      // A compact-window edit changes the next run, not the completed run's usage.
+      runModel =
+        completed && matchesSelectedModel(input.sessionId, completed.runModel)
+          ? completed.runModel
+          : createRunModel(
+              selected.entry.id,
+              selected.client,
+              selected.entry.autoCompactWindowTokens,
+            );
     }
     const projectRoot = coreSession
       ? sessionTargetWorkingDirectory(coreSession)

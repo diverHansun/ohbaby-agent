@@ -36,6 +36,26 @@ it("uses a corrected budget and preserves the captured model instance", () => {
   expect(createRunModel("small", configured)).toBe(first);
 });
 
+it("captures an independent compact window without changing the client budget", () => {
+  const configured = client(1_000_000, 32768);
+  const original = createRunModel("entry", configured);
+  const changed = createRunModel("entry", configured, 300_000);
+  expect(changed.autoCompactWindowTokens).toBe(300_000);
+  expect(createRunModel("entry", configured, 300_000)).toBe(changed);
+  expect(changed.client).toBe(original.client);
+  expect(changed.tokenCounter.getBudget?.("small")).toEqual(
+    original.tokenCounter.getBudget?.("small"),
+  );
+  expect(original.autoCompactWindowTokens).toBeUndefined();
+  expect(
+    createRunModel("other", configured).autoCompactWindowTokens,
+  ).toBeUndefined();
+  expect(
+    createRunModel("entry", configured).autoCompactWindowTokens,
+  ).toBeUndefined();
+  expect(changed.autoCompactWindowTokens).toBe(300_000);
+});
+
 it("keeps the configured output on the official Responses route", () => {
   const configured = createLLMClientFromConfig({
     provider: "openai",
