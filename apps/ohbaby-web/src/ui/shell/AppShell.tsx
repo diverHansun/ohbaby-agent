@@ -20,10 +20,12 @@ export function AppShell(props: {
   /**
    * `close` collapses the sidebar; `dismissDrawer` closes it only while it is a
    * drawer (narrow windows), for actions that move the user to the main area.
+   * `mainCovered`: something hides the main area, so nothing in it is read.
    */
   readonly renderSidebar: (
     close: () => void,
     dismissDrawer: () => void,
+    mainCovered: boolean,
   ) => ReactNode;
   readonly renderHeader: (
     sidebarOpen: boolean,
@@ -74,12 +76,16 @@ export function AppShell(props: {
     };
   }, [props.onSearch]);
   const blocked = props.blocking !== undefined && props.blocking !== null;
+  // Below 1024px or when expanded the right panel covers the chat.
+  const mainCovered =
+    blocked ||
+    (props.aside !== undefined && (narrow || props.asideExpanded === true));
   return (
     <div
       className={`ohb-shell${sidebarOpen ? " is-sidebar-open" : ""}${props.aside !== undefined && props.asideExpanded ? " is-aside-expanded" : ""}`}
     >
       <div className="ohb-shell-sidebar" inert={!sidebarOpen || blocked}>
-        {props.renderSidebar(close, dismissDrawer)}
+        {props.renderSidebar(close, dismissDrawer, mainCovered)}
       </div>
       {sidebarOpen ? (
         <div
@@ -88,15 +94,8 @@ export function AppShell(props: {
           onClick={dismissDrawer}
         />
       ) : null}
-      {/* Below 1024px or when expanded the right panel covers the chat; keep focus out of what is hidden. */}
-      <main
-        className="ohb-shell-main"
-        inert={
-          blocked ||
-          (props.aside !== undefined &&
-            (narrow || props.asideExpanded === true))
-        }
-      >
+      {/* Keep focus out of what is hidden. */}
+      <main className="ohb-shell-main" inert={mainCovered}>
         {props.renderHeader(sidebarOpen, open)}
         {props.main}
       </main>

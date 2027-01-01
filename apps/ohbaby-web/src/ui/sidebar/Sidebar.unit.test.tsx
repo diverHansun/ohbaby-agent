@@ -107,6 +107,7 @@ function render(overrides: Partial<SidebarProps> = {}): void {
         onOpenSettings={() => undefined}
         onLoadMore={loadMore}
         onSessionSeen={sessionSeen}
+        chatCovered={false}
         {...overrides}
       />,
     );

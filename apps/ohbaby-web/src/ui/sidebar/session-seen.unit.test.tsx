@@ -83,6 +83,7 @@ describe("useSeenReports", () => {
       sessions: [row("a", 1_000), row("b", 1_000)],
       activeSessionId: "a",
       activeTurnEndedAt: undefined,
+      covered: false,
       report,
     };
   });
@@ -132,6 +133,14 @@ describe("useSeenReports", () => {
       await Promise.resolve();
     });
     expect(report.mock.calls).toEqual([["a", ended(1_000)]]);
+  });
+
+  it("waits until nothing covers the chat", async () => {
+    await render({ covered: true });
+    await render({ activeTurnEndedAt: 2_000 });
+    expect(report).not.toHaveBeenCalled();
+    await render({ covered: false });
+    expect(report.mock.calls).toEqual([["a", ended(2_000)]]);
   });
 
   it("catches up at the next refresh when focus moved inside an iframe", async () => {

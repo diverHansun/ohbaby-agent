@@ -69,6 +69,8 @@ export interface SidebarProps {
   readonly activity: ReadonlyMap<string, SessionActivity>;
   /** Epoch ms the open chat's latest reply ended, from its own runs. */
   readonly activeTurnEndedAt?: number;
+  /** A panel hides the open chat, so its replies are not being read. */
+  readonly chatCovered: boolean;
   /** The open chat's reply that ended at `endedAt` was seen here. */
   readonly onSessionSeen: (sessionId: string, endedAt: string) => Promise<void>;
   readonly disabled: boolean;
@@ -154,6 +156,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
     sessions: catalog.sessions,
     activeSessionId: props.activeSessionId,
     activeTurnEndedAt: props.activeTurnEndedAt,
+    covered: props.chatCovered,
     report: props.onSessionSeen,
   });
   // The open chat's live state wins. Other chats' running state comes from the

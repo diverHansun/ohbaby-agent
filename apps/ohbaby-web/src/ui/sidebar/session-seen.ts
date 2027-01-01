@@ -28,18 +28,20 @@ export function isUnread(
 }
 
 /**
- * Reports the open chat's replies as seen while this window has focus. A
- * failed report is forgotten and sent again once the list has been re-read,
- * so an unreachable daemon is asked at most once per refresh.
+ * Reports the open chat's replies as seen while it is on screen and this
+ * window has focus. A failed report is forgotten and sent again once the list
+ * has been re-read or the user comes back to the chat.
  */
 export function useSeenReports(input: {
   readonly sessions: readonly UiGlobalSession[];
   readonly activeSessionId: string | null;
   /** Epoch ms the open chat's latest reply ended, from its own runs. */
   readonly activeTurnEndedAt: number | undefined;
+  /** Something hides the open chat. */
+  readonly covered: boolean;
   readonly report: (sessionId: string, endedAt: string) => Promise<void>;
 }): SeenReports {
-  const { sessions, activeSessionId, activeTurnEndedAt } = input;
+  const { sessions, activeSessionId, activeTurnEndedAt, covered } = input;
   const focused = useSyncExternalStore(subscribeFocus, pageFocused);
   const latest = useRef<SeenReports>(new Map());
   const [reported, setReported] = useState<SeenReports>(latest.current);
@@ -52,7 +54,7 @@ export function useSeenReports(input: {
   };
   const reportSeen = useEffectEvent((): void => {
     // Focus inside an embedded page changes without an event here.
-    if (!activeSessionId || !pageFocused()) return;
+    if (!activeSessionId || covered || !pageFocused()) return;
     const row = sessions.find((session) => session.id === activeSessionId);
     const listed = row ? turnEnd(row) : 0;
     const at = Math.max(listed, activeTurnEndedAt ?? 0);
@@ -70,7 +72,7 @@ export function useSeenReports(input: {
   // `sessions` is a new array after every refresh, which is what retries.
   useEffect(() => {
     reportSeen();
-  }, [sessions, activeSessionId, activeTurnEndedAt, focused]);
+  }, [sessions, activeSessionId, activeTurnEndedAt, covered, focused]);
   return reported;
 }
 

@@ -762,7 +762,7 @@ export function AppController(props: {
           <SshAccess.Provider value={sshAccess}>
             <AppShell
               onSearch={openSearch}
-              renderSidebar={(close, dismissDrawer) => (
+              renderSidebar={(close, dismissDrawer, chatCovered) => (
                 <Sidebar
                   serverUrl={runtime.serverUrl}
                   searchOpen={searchOpen}
@@ -772,6 +772,7 @@ export function AppController(props: {
                   activeSessionId={view.activeSession?.id ?? null}
                   activity={activity}
                   activeTurnEndedAt={activeTurnEndedAt}
+                  chatCovered={chatCovered}
                   onSessionSeen={(sessionId, endedAt) =>
                     runtime.markSessionSeen(sessionId, endedAt)
                   }
