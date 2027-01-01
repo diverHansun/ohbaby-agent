@@ -39,7 +39,7 @@ function markdownTheme(theme?: Theme): MarkdownTheme {
 // A fenced block, also inside a list or quote, possibly still unclosed. As in
 // CommonMark, a ``` line with more backticks after it is not a fence.
 const FENCED_BLOCK =
-  /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(?<fence>`{3,}(?![^\n]*`)|~{3,})[^\n]*(?:\n[\s\S]*?(?:^[ \t>]*\k<fence>[`~]*[ \t]*$|(?![\s\S]))|(?![\s\S]))/u;
+  /^(?<prefix>[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*)(?<fence>`{3,}(?![^\n]*`)|~{3,})(?<info>[^\n]*)(?:\n[\s\S]*?(?:^[ \t>]*\k<fence>(?:(?<=`)`*|(?<=~)~*)[ \t]*$|(?![\s\S]))|(?![\s\S]))/u;
 const CODE_SPAN =
   /(?<!`)(?<ticks>`+)(?!`)(?:(?!\n\n)[\s\S])+?(?<!`)\k<ticks>(?!`)/u;
 // `![alt](target "title")`; the target may be in <> or hold one pair of ().
@@ -51,15 +51,53 @@ const CODE_OR_IMAGE = new RegExp(
   "gmu",
 );
 
+function staysInContainer(block: string, prefix: string): boolean {
+  const depth = prefix.split(">").length - 1;
+  const content = prefix.slice(prefix.lastIndexOf(">") + 1);
+  const indent = depth ? content.replace(/^[ \t]/u, "").length : content.length;
+  return block
+    .trimEnd()
+    .split("\n")
+    .slice(1)
+    .every((line) => {
+      // A blank line outside the quote ends it. Inside code, extra '>'
+      // characters (e.g. closing an HTML tag) belong to the drawing.
+      let rest = line;
+      for (let i = 0; i < depth; i++) {
+        const marker = /^[ \t]*>[ \t]?/u.exec(rest);
+        if (!marker) return false;
+        rest = rest.slice(marker[0].length);
+      }
+      return !rest.trim() || rest.length - rest.trimStart().length >= indent;
+    });
+}
+
 /**
+ * Replace interactive drawings with a pointer to the web or desktop client.
  * pi-tui has no image branch, so `![alt](address)` would show only the alt
  * text. Rewrite it to the alt and the address; the address goes in inline
  * code, which needs no escaping and keeps spaces together. `data:` images and
  * anything not recognized stay as they are.
  */
-function showImageAddresses(markdown: string): string {
+function adaptMarkdown(markdown: string): string {
   return markdown.replace(CODE_OR_IMAGE, (whole: string, ...rest) => {
-    const groups = rest.at(-1) as Partial<Record<"alt" | "target", string>>;
+    const groups = rest.at(-1) as Partial<
+      Record<"alt" | "target" | "prefix" | "info", string>
+    >;
+    if (
+      groups.prefix !== undefined &&
+      /^visual(?:\s|$)/iu.test(groups.info?.trim() ?? "")
+    ) {
+      const prefix = groups.prefix;
+      // An unterminated nested fence can match another block's closing
+      // fence. Leave it alone if it crossed the list or quote boundary.
+      if (prefix && !staysInContainer(whole, prefix)) return whole;
+      const hint =
+        "Interactive visual · open this session in the desktop app or run `ohbaby serve`";
+      // A top-level fence interrupts lists and tables. Keep that boundary
+      // and do not let a following horizontal rule underline the hint.
+      return prefix.trim() ? prefix + hint : `\n${prefix}${hint}\n`;
+    }
     const target = groups.target?.replace(/^<|>$/gu, "");
     if (
       !target ||
@@ -90,7 +128,7 @@ export function mdToAnsi(
       {
         preserveOrderedListMarkers: true,
         renderLatex: false,
-        transform: showImageAddresses,
+        transform: adaptMarkdown,
       },
     ).render(width);
     // Pi detects terminal hyperlink support and retains visible URLs otherwise.

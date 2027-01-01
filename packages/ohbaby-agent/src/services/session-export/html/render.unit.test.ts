@@ -859,3 +859,33 @@ describe("standalone session export HTML", () => {
     );
   });
 });
+
+it("folds escaped visual source without running it and expands it for printing", () => {
+  const source =
+    "<script>document.body.remove()</script>\n<canvas>&lt;</canvas>";
+  const page = viewer(
+    fixture([
+      {
+        type: "text",
+        text:
+          "```VISUAL three\n" + source + "\n```\n\n```visually\nordinary\n```",
+      },
+    ]),
+  );
+  const details = element(page, ".markdown details");
+  expect(details.hasAttribute("open")).toBe(false);
+  expect(element(page, ".markdown summary").textContent).toBe(
+    "Interactive visual (source)",
+  );
+  expect(details.querySelector("code")?.textContent).toBe(source);
+  expect(details.querySelector("script, canvas")).toBeNull();
+  expect(element(page, ".markdown > pre code").textContent).toContain(
+    "ordinary",
+  );
+  const win = page.defaultView;
+  if (!win) throw new Error("Missing export window");
+  win.dispatchEvent(new win.Event("beforeprint"));
+  expect(details.hasAttribute("open")).toBe(true);
+  win.dispatchEvent(new win.Event("afterprint"));
+  expect(details.hasAttribute("open")).toBe(false);
+});

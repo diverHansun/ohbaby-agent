@@ -99,7 +99,10 @@
       formulaExtension("formulaInline", "inline", false),
     ],
     renderer: {
-      code({ raw }) {
+      code({ raw, lang, text }) {
+        if (/^visual(?:\s|$)/i.test(lang?.trim() ?? "")) {
+          return `<details><summary>Interactive visual (source)</summary><pre><code>${escapeHtml(text)}</code></pre></details>`;
+        }
         const visual = visuals.get(raw);
         return visual ? renderVisual(visual, "Diagram") : false;
       },

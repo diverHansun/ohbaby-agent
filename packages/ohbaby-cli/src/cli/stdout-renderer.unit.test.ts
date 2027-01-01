@@ -223,3 +223,17 @@ describe("stdout source text appends", () => {
     expect(chunks).toEqual(["😀", "ok", " recovered"]);
   });
 });
+
+it("keeps visual fences verbatim in ohbaby run", () => {
+  const text = "```visual three\n<canvas></canvas>\n```";
+  const chunks: string[] = [];
+  const renderer = createStdoutRenderer({
+    write: (chunk) => {
+      chunks.push(chunk);
+    },
+  });
+  renderer.handle(
+    change(1, [assistant("m", [{ id: "p", type: "text", text }])]),
+  );
+  expect(chunks.join("")).toBe(text);
+});
