@@ -278,7 +278,10 @@ describe("final step cache accounting through the in-process runtime", () => {
       expect(f.requests).toHaveLength(retries + 2);
       if (failure === "eof")
         expect(await f.runLedger.get("run_1")).toMatchObject({
-          errorData: { code: "PROVIDER_RETRY_EXHAUSTED", attempts: retries },
+          errorData: {
+            code: "PROVIDER_STREAM_INTERRUPTED",
+            attempts: retries,
+          },
         });
       expect(await f.cache()).toEqual({
         sessionId: "session_1",
