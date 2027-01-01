@@ -1041,6 +1041,18 @@ export const es = {
   "settings.memory": "Memoria",
   "settings.model.again": "Volver a detectar",
   "settings.model.alwaysOn": "Siempre activado",
+  "settings.model.autoCompact": "Ventana de compactación automática",
+  "settings.model.autoCompactCapped":
+    "Se aplica {amount} porque la ventana de contexto es menor.",
+  "settings.model.autoCompactCustom": "Personalizado",
+  "settings.model.autoCompactFallback":
+    "Se desconoce la ventana de contexto. Se usa el valor predeterminado de {amount}.",
+  "settings.model.autoCompactInput":
+    "Ventana de compactación automática personalizada en tokens",
+  "settings.model.autoCompactSmall":
+    "Una ventana pequeña puede provocar compactaciones frecuentes.",
+  "settings.model.autoCompactTrigger":
+    "Se compacta al llegar a {amount} tokens, o antes si falta espacio.",
   "settings.model.budget":
     "La salida máxima ({output}) supera la ventana de contexto ({context}). Reduce la salida máxima o corrige la ventana de contexto.",
   "settings.model.cache": "Caché de Prompt",
@@ -1184,6 +1196,8 @@ export const es = {
   "settings.title": "Configuración",
   "settings.untitled": "Sesión sin título",
   "settings.upToDate": "Tienes la última versión.",
+  "settings.validation.autoCompact":
+    "Debe ser menor que {amount}. Para usar toda la ventana de contexto, elige «Automático».",
   "settings.validation.clear": "Usa «Borrar» para eliminar la clave de API.",
   "settings.validation.credentials":
     "Sustituye la URL completa. Las credenciales ocultas no se pueden reutilizar.",

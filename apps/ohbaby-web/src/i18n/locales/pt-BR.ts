@@ -1030,6 +1030,18 @@ export const ptBR = {
   "settings.memory": "Memória",
   "settings.model.again": "Detectar novamente",
   "settings.model.alwaysOn": "Sempre ativado",
+  "settings.model.autoCompact": "Janela de compactação automática",
+  "settings.model.autoCompactCapped":
+    "{amount} é o valor aplicado, pois a janela de contexto é menor.",
+  "settings.model.autoCompactCustom": "Personalizado",
+  "settings.model.autoCompactFallback":
+    "Janela de contexto desconhecida. Usando o padrão de {amount}.",
+  "settings.model.autoCompactInput":
+    "Janela de compactação automática personalizada em tokens",
+  "settings.model.autoCompactSmall":
+    "Uma janela pequena pode causar compactações frequentes.",
+  "settings.model.autoCompactTrigger":
+    "Compacta ao atingir {amount} tokens, ou antes se faltar espaço.",
   "settings.model.budget":
     "A saída máxima ({output}) ultrapassa a janela de contexto ({context}). Reduza a saída máxima ou corrija a janela de contexto.",
   "settings.model.cache": "Cache de Prompt",
@@ -1171,6 +1183,8 @@ export const ptBR = {
   "settings.title": "Configurações",
   "settings.untitled": "Sessão sem título",
   "settings.upToDate": "Você tem a versão mais recente.",
+  "settings.validation.autoCompact":
+    "Deve ser menor que {amount}. Para usar toda a janela de contexto, escolha “Automático”.",
   "settings.validation.clear": "Use “Limpar” para remover a chave de API.",
   "settings.validation.credentials":
     "Substitua a URL inteira. As credenciais ocultas não podem ser reutilizadas.",

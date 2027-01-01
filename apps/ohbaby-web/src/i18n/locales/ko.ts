@@ -994,6 +994,17 @@ export const ko = {
   "settings.memory": "메모리",
   "settings.model.again": "다시 감지",
   "settings.model.alwaysOn": "항상 켜짐",
+  "settings.model.autoCompact": "자동 압축 창",
+  "settings.model.autoCompactCapped":
+    "컨텍스트 창이 더 작아 {amount}이(가) 적용됩니다.",
+  "settings.model.autoCompactCustom": "사용자 지정",
+  "settings.model.autoCompactFallback":
+    "컨텍스트 창 크기를 알 수 없어 기본값 {amount}을(를) 사용합니다.",
+  "settings.model.autoCompactInput": "사용자 지정 자동 압축 창(Token)",
+  "settings.model.autoCompactSmall":
+    "창이 너무 작으면 압축이 자주 발생할 수 있습니다.",
+  "settings.model.autoCompactTrigger":
+    "{amount} Token에 도달하면 자동으로 압축하며, 공간이 부족하면 더 일찍 압축합니다.",
   "settings.model.budget":
     "최대 출력({output})이 컨텍스트 창({context})보다 큽니다. 최대 출력을 줄이거나 컨텍스트 창 크기를 수정하세요.",
   "settings.model.cache": "Prompt 캐시",
@@ -1133,6 +1144,8 @@ export const ko = {
   "settings.title": "설정",
   "settings.untitled": "제목 없는 세션",
   "settings.upToDate": "최신 버전입니다.",
+  "settings.validation.autoCompact":
+    "{amount}보다 작아야 합니다. 전체 컨텍스트 창을 사용하려면 ‘자동’을 선택하세요.",
   "settings.validation.clear": "API 키 옆의 ‘지우기’를 눌러 삭제하세요.",
   "settings.validation.credentials":
     "전체 URL을 바꾸세요. 숨겨진 인증 정보는 다시 사용할 수 없습니다.",

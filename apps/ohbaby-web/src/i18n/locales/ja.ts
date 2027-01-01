@@ -1015,6 +1015,17 @@ export const ja = {
   "settings.memory": "メモリ",
   "settings.model.again": "再検出",
   "settings.model.alwaysOn": "常にオン",
+  "settings.model.autoCompact": "自動圧縮ウィンドウ",
+  "settings.model.autoCompactCapped":
+    "コンテキストウィンドウの方が小さいため、{amount} が適用されます。",
+  "settings.model.autoCompactCustom": "カスタム",
+  "settings.model.autoCompactFallback":
+    "コンテキストウィンドウのサイズが不明なため、既定値の {amount} を使用しています。",
+  "settings.model.autoCompactInput": "カスタムの自動圧縮ウィンドウ（Token）",
+  "settings.model.autoCompactSmall":
+    "ウィンドウが小さすぎると、圧縮が頻繁に発生する場合があります。",
+  "settings.model.autoCompactTrigger":
+    "{amount} Token に達すると自動で圧縮します。空きが少ない場合は早めに圧縮します。",
   "settings.model.budget":
     "最大出力（{output}）がコンテキストウィンドウ（{context}）を超えています。最大出力を下げるか、コンテキストウィンドウの値を修正してください。",
   "settings.model.cache": "Prompt キャッシュ",
@@ -1160,6 +1171,8 @@ export const ja = {
   "settings.title": "設定",
   "settings.untitled": "無題のセッション",
   "settings.upToDate": "最新バージョンです。",
+  "settings.validation.autoCompact":
+    "{amount} より小さい値を入力してください。コンテキストウィンドウ全体を使うには「自動」を選択してください。",
   "settings.validation.clear":
     "API キーを削除するには「クリア」を選択してください。",
   "settings.validation.credentials":

@@ -1056,6 +1056,18 @@ export const de = {
   "settings.memory": "Gedächtnis",
   "settings.model.again": "Erneut erkennen",
   "settings.model.alwaysOn": "Immer aktiv",
+  "settings.model.autoCompact": "Fenster für automatische Komprimierung",
+  "settings.model.autoCompactCapped":
+    "Es gilt {amount}, da das Kontextfenster kleiner ist.",
+  "settings.model.autoCompactCustom": "Benutzerdefiniert",
+  "settings.model.autoCompactFallback":
+    "Größe des Kontextfensters unbekannt. Es gilt der Standardwert {amount}.",
+  "settings.model.autoCompactInput":
+    "Benutzerdefiniertes Fenster für automatische Komprimierung in Tokens",
+  "settings.model.autoCompactSmall":
+    "Ein kleines Fenster kann häufiges Komprimieren verursachen.",
+  "settings.model.autoCompactTrigger":
+    "Komprimiert bei {amount} Tokens oder früher, wenn der Platz knapp wird.",
   "settings.model.budget":
     "Die maximale Ausgabe ({output}) überschreitet das Kontextfenster ({context}). Verringere die maximale Ausgabe oder korrigiere das Kontextfenster.",
   "settings.model.cache": "Prompt-Cache",
@@ -1200,6 +1212,8 @@ export const de = {
   "settings.title": "Einstellungen",
   "settings.untitled": "Unbenannte Sitzung",
   "settings.upToDate": "Die Version ist aktuell.",
+  "settings.validation.autoCompact":
+    "Muss kleiner als {amount} sein. Wähle „Automatisch“, um das gesamte Kontextfenster zu nutzen.",
   "settings.validation.clear":
     "Klicke beim API-Schlüssel auf „Leeren“, um ihn zu entfernen.",
   "settings.validation.credentials":

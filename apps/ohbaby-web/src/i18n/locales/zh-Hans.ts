@@ -929,6 +929,15 @@ export const zhHans = {
   "settings.memory": "记忆",
   "settings.model.again": "重新检测",
   "settings.model.alwaysOn": "始终开启",
+  "settings.model.autoCompact": "自动压缩窗口",
+  "settings.model.autoCompactCapped": "上下文窗口较小，当前按 {amount} 生效。",
+  "settings.model.autoCompactCustom": "自定义",
+  "settings.model.autoCompactFallback":
+    "上下文窗口大小未知，暂按默认值 {amount} 计算。",
+  "settings.model.autoCompactInput": "自定义自动压缩窗口（Token）",
+  "settings.model.autoCompactSmall": "窗口过小可能导致频繁压缩。",
+  "settings.model.autoCompactTrigger":
+    "达到 {amount} Token 时自动压缩，空间不足时会提前压缩。",
   "settings.model.budget":
     "最大输出量（{output}）超过上下文窗口（{context}）。请降低最大输出量或修正上下文窗口大小。",
   "settings.model.cache": "Prompt 缓存",
@@ -1054,6 +1063,8 @@ export const zhHans = {
   "settings.title": "设置",
   "settings.untitled": "未命名会话",
   "settings.upToDate": "已是最新版本。",
+  "settings.validation.autoCompact":
+    "必须小于 {amount}。如需使用完整的上下文窗口，请选择「自动」。",
   "settings.validation.clear": "请点击 API 密钥旁的「清除」将其移除。",
   "settings.validation.credentials": "请替换整个 URL，隐藏的凭据无法重复使用。",
   "settings.validation.large": "数字过大",

@@ -73,3 +73,34 @@ it("includes the safety reserve when marking an incompatible token budget", asyn
     valid.models.find((model) => model.id === "m3")?.tokenBudgetIssue,
   ).toBeUndefined();
 });
+
+it("sets, keeps and clears the auto compact window", async () => {
+  const api = createMockSettingsApi("settings", immediately);
+  const find = (
+    settings: Awaited<ReturnType<typeof api.updateModel>>,
+    id: string,
+  ): unknown => settings.models.find((model) => model.id === id);
+  const saved = await api.updateModel("m1", { autoCompactWindowTokens: 40000 });
+  expect(find(saved, "m1")).toMatchObject({
+    autoCompactWindowTokens: 40000,
+    effectiveContextWindowTokens: 128_000,
+  });
+  const labelled = await api.updateModel("m1", { label: "Research" });
+  expect(find(labelled, "m1")).toMatchObject({
+    autoCompactWindowTokens: 40000,
+  });
+  const cleared = await api.updateModel("m1", {
+    autoCompactWindowTokens: null,
+  });
+  expect(find(cleared, "m1")).not.toHaveProperty("autoCompactWindowTokens");
+  const created = await api.createModel({
+    provider: "acme",
+    model: "acme-1",
+    baseUrl: "https://acme.test/v1",
+    interfaceProvider: "openai-compatible",
+    autoCompactWindowTokens: 50000,
+  });
+  expect(
+    created.models.find((model) => model.model === "acme-1"),
+  ).toMatchObject({ autoCompactWindowTokens: 50000 });
+});
