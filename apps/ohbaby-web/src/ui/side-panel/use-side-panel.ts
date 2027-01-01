@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DraftPanels } from "../../runtime/draft-panels.js";
+import { isNarrowViewport, useNarrowViewport } from "../shared/viewport.js";
 import { useBrowserTabs } from "./browser/use-browser-tabs.js";
+import { isVisualFile } from "./files/file-format.js";
+import { type FilesTabState, withOpenedFile } from "./files/files-tab.js";
 import {
   clampSidePanelWidth,
   initialSidePanelWidth,
@@ -22,12 +25,53 @@ export interface SidePanelState {
   readonly activeTabId?: string;
 }
 
+export type StageResult =
+  | { readonly status: "shown" }
+  | { readonly status: "failed"; readonly reason: string }
+  /** The user, another chat or a newer request took over. */
+  | { readonly status: "cancelled" };
+
+export interface StageFileRequest {
+  /** The Visual's path under the session root. */
+  readonly path: string;
+  readonly text: string;
+  /**
+   * Called once. On `shown` it runs with the tab change, so a caller that
+   * hands `text` to the Files store here saves the page a second read.
+   */
+  readonly onSettled: (result: StageResult) => void;
+}
+
+/** A Visual that is starting unseen; it replaces what is shown once it runs. */
+export interface StagedFile extends StageFileRequest {
+  readonly id: string;
+  /** The Files tab it will show in; a new one joins the tabs only then. */
+  readonly tabId: string;
+}
+
 export interface SidePanelControls {
   /**
    * What the panel shows: side chats of other main chats and tabs of hidden
    * kinds are left out.
    */
   readonly state: SidePanelState;
+  /** The Visual that is starting now, if any. */
+  readonly staged?: StagedFile;
+  /**
+   * Only while the panel is closed and a Visual is starting: the state it will
+   * open with. The panel renders it unseen, so the page can start in place.
+   */
+  readonly preparing?: SidePanelState;
+  /**
+   * Whether a Visual may show by itself now: on a wide window, with the panel
+   * closed or already on a Visual. Anything else the user is doing stays.
+   */
+  readonly canStageFile: () => boolean;
+  /** Starts a Visual unseen. False changes nothing and never calls back. */
+  readonly stageFile: (request: StageFileRequest) => boolean;
+  readonly cancelStaged: () => void;
+  /** The page reports that the staged Visual runs, or why it does not. */
+  readonly settleStaged: (id: string, failure?: string) => void;
   /** Page kinds the open chat cannot show now; the launcher skips them. */
   readonly hiddenKinds: readonly SidePageKind[];
   readonly setOpen: (open: boolean) => void;
@@ -116,7 +160,71 @@ function showTab<T extends SidePanelState>(
     : replacing
       ? current.tabs.map((other) => (other.id === replaceId ? tab : other))
       : [...current.tabs, tab];
-  return { ...current, open: true, tabs, activeTabId: tab.id };
+  return {
+    ...current,
+    open: true,
+    tabs,
+    activeTabId: tab.id,
+    staged: undefined,
+  };
+}
+
+/** The tab an entry point elsewhere reuses: the selected one, else the first. */
+function reusableTab(
+  current: SidePanelState,
+  kind: SidePageKind,
+  owner: string,
+): SidePanelTab | undefined {
+  const active = current.tabs.find((tab) => tab.id === current.activeTabId);
+  return active?.kind === kind
+    ? active
+    : current.tabs.find(
+        (tab) => tab.kind === kind && (!tab.owner || tab.owner === owner),
+      );
+}
+
+function showsVisual(state: FilesTabState): boolean {
+  const { preview } = state;
+  return (
+    preview !== undefined &&
+    isVisualFile(preview) &&
+    preview.line === undefined &&
+    !state.outside &&
+    state.narrowView !== "tree"
+  );
+}
+
+function mayStage(current: SidePanelState): boolean {
+  if (isNarrowViewport()) return false;
+  if (!current.open) return true;
+  const active = current.tabs.find((tab) => tab.id === current.activeTabId);
+  return active?.kind === "files" && showsVisual(active.state);
+}
+
+/** The panel with the staged Visual in its tab, whose other state is kept. */
+function withStaged<T extends SidePanelState>(
+  current: T,
+  { tabId, path }: StagedFile,
+  owner: string,
+): T {
+  const existing = current.tabs.find(({ id }) => id === tabId);
+  const before = existing?.kind === "files" ? existing.state : {};
+  const state =
+    current.open && before.preview?.path === path
+      ? before
+      : {
+          ...withOpenedFile(before, { root: "session", path }),
+          // A Visual gets the whole page; the tree stays one click away.
+          treeOpen: false,
+        };
+  const tab: SidePanelTab = { id: tabId, owner, kind: "files", state };
+  return showTab(
+    {
+      ...current,
+      tabs: current.tabs.map((other) => (other.id === tabId ? tab : other)),
+    },
+    tab,
+  );
 }
 
 /**
@@ -143,6 +251,9 @@ export function useSidePanel(
     SidePanelState & {
       owner: string;
       selected: ReadonlyMap<string, string>;
+      staged?: StagedFile;
+      /** The last request, staged or not, so one dropped at once is noticed. */
+      requestId?: string;
     }
   >(() => ({
     open: false,
@@ -163,6 +274,7 @@ export function useSidePanel(
       ...state,
       owner,
       selected,
+      staged: undefined,
       activeTabId:
         selected.get(owner) ?? (!active?.owner ? active?.id : undefined),
     });
@@ -244,6 +356,7 @@ export function useSidePanel(
       ...current,
       open,
       expanded: open && current.expanded,
+      staged: undefined,
     }));
   }, []);
   const setExpanded = useCallback((expanded: boolean): void => {
@@ -268,21 +381,13 @@ export function useSidePanel(
   const revealPage = useCallback(
     <K extends SidePageKind>(kind: K, pageState: SidePageStates[K]): void => {
       setState((current) => {
-        const active = current.tabs.find(
-          (tab) => tab.id === current.activeTabId,
-        );
-        const target =
-          active?.kind === kind
-            ? active
-            : current.tabs.find(
-                (tab) =>
-                  tab.kind === kind && (!tab.owner || tab.owner === owner),
-              );
         if (current.owner !== owner) return current;
+        const target = reusableTab(current, kind, owner);
         if (!target) return showTab(current, createTab(kind, pageState, owner));
         return {
           ...current,
           open: true,
+          staged: undefined,
           activeTabId: target.id,
           tabs: current.tabs.map((tab) =>
             tab.id === target.id
@@ -295,7 +400,11 @@ export function useSidePanel(
     [owner],
   );
   const selectTab = useCallback((id: string): void => {
-    setState((current) => ({ ...current, activeTabId: id }));
+    setState((current) => ({
+      ...current,
+      activeTabId: id,
+      staged: id === current.activeTabId ? current.staged : undefined,
+    }));
   }, []);
   const moveTab = useCallback((id: string, targetId: string): void => {
     setState((current) => {
@@ -317,7 +426,12 @@ export function useSidePanel(
         current.activeTabId === id
           ? tabs[Math.min(index, tabs.length - 1)]?.id
           : current.activeTabId;
-      return { ...current, tabs, activeTabId };
+      return {
+        ...current,
+        tabs,
+        activeTabId,
+        staged: id === current.staged?.tabId ? undefined : current.staged,
+      };
     });
   }, []);
   const setTabState = useCallback(
@@ -326,14 +440,27 @@ export function useSidePanel(
       kind: K,
       pageState: SidePageStates[K],
     ): void => {
-      setState((current) => ({
-        ...current,
-        tabs: current.tabs.map((tab) =>
+      setState((current) => {
+        const tabs = current.tabs.map((tab) =>
           tab.id === id && tab.kind === kind
             ? ({ ...tab, state: pageState } as SidePanelTab)
             : tab,
-        ),
-      }));
+        );
+        // The user left the Visual the staged one was to replace.
+        const tab = tabs.find((item) => item.id === id);
+        const before = current.tabs.find((item) => item.id === id);
+        const left =
+          id === current.staged?.tabId &&
+          tab?.kind === "files" &&
+          before?.kind === "files" &&
+          (!showsVisual(tab.state) ||
+            tab.state.preview?.path !== before.state.preview?.path);
+        return {
+          ...current,
+          tabs,
+          staged: left ? undefined : current.staged,
+        };
+      });
     },
     [],
   );
@@ -414,6 +541,84 @@ export function useSidePanel(
       : tabs.at(-1)?.id;
     return { ...state, tabs, activeTabId };
   }, [state, rootSessionId, hiddenKey, owner]);
+
+  const { staged } = state;
+  const preparing = useMemo(
+    () =>
+      staged && !visible.open ? withStaged(visible, staged, owner) : undefined,
+    [visible, staged, owner],
+  );
+  // What a request is judged by: the state on screen when it arrives.
+  const latest = useRef(visible);
+  latest.current = visible;
+  const request = useRef<StagedFile>(undefined);
+  const finish = useCallback((result: StageResult): void => {
+    const { current } = request;
+    request.current = undefined;
+    current?.onSettled(result);
+  }, []);
+  const canStageFile = useCallback(() => mayStage(latest.current), []);
+  const stageFile = useCallback(
+    (file: StageFileRequest): boolean => {
+      if (!mayStage(latest.current)) return false;
+      const next: StagedFile = {
+        ...file,
+        id: globalThis.crypto.randomUUID(),
+        tabId:
+          reusableTab(latest.current, "files", owner)?.id ??
+          globalThis.crypto.randomUUID(),
+      };
+      finish({ status: "cancelled" });
+      request.current = next;
+      setState((current) => ({
+        ...current,
+        requestId: next.id,
+        staged: current.owner === owner && mayStage(current) ? next : undefined,
+      }));
+      return true;
+    },
+    [owner, finish],
+  );
+  const cancelStaged = useCallback((): void => {
+    finish({ status: "cancelled" });
+    setState((current) =>
+      current.staged ? { ...current, staged: undefined } : current,
+    );
+  }, [finish]);
+  const settleStaged = useCallback(
+    (id: string, failure?: string): void => {
+      if (request.current?.id !== id) return;
+      setState((current) => {
+        if (current.staged?.id !== id) return current;
+        return failure === undefined
+          ? withStaged(current, current.staged, owner)
+          : { ...current, staged: undefined };
+      });
+      finish(
+        failure === undefined
+          ? { status: "shown" }
+          : { status: "failed", reason: failure },
+      );
+    },
+    [owner, finish],
+  );
+  // Whatever dropped a request, its caller hears of it.
+  const { requestId } = state;
+  useEffect(() => {
+    if (request.current?.id === requestId && staged?.id !== requestId)
+      finish({ status: "cancelled" });
+  }, [staged, requestId, finish]);
+  useEffect(
+    () => (): void => {
+      finish({ status: "cancelled" });
+    },
+    [finish],
+  );
+  // Below 1024px the panel covers the chat, so nothing opens by itself.
+  const narrow = useNarrowViewport();
+  useEffect(() => {
+    if (narrow) cancelStaged();
+  }, [narrow, cancelStaged]);
   const hiddenList = useMemo(
     (): readonly SidePageKind[] =>
       hiddenKey === "" ? [] : (hiddenKey.split(",") as SidePageKind[]),
@@ -421,6 +626,12 @@ export function useSidePanel(
   );
   return {
     state: visible,
+    staged,
+    preparing,
+    canStageFile,
+    stageFile,
+    cancelStaged,
+    settleStaged,
     hiddenKinds: hiddenList,
     setOpen,
     setWidth,

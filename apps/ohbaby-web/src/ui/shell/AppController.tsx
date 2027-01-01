@@ -536,6 +536,9 @@ export function AppController(props: {
       onOpenIn: remoteOwner ? undefined : filesPanel.openIn,
       onCopy: filesPanel.copy,
       onDownload: filesPanel.download,
+      staged: sidePanel.staged,
+      preparing: sidePanel.preparing !== undefined,
+      onStaged: sidePanel.settleStaged,
     },
     terminals: runtime.terminals,
     terminalClientId,
@@ -943,8 +946,9 @@ export function AppController(props: {
                 )
               }
               asideExpanded={sidePanel.state.expanded}
+              asidePreparing={sidePanel.preparing !== undefined}
               aside={
-                sidePanel.state.open ? (
+                sidePanel.state.open || sidePanel.preparing ? (
                   <SidePanel
                     controls={sidePanel}
                     focusOnOpen={panelOpenedByUser}

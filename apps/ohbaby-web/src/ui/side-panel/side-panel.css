@@ -22,6 +22,18 @@
   );
 }
 
+/* A page that is getting ready: laid out at its real size where the panel will
+   be, but unseen, out of the flow and inert. Opacity, not visibility: browsers
+   stop drawing frames in hidden iframes. */
+.ohb-side-panel.is-preparing {
+  bottom: 0;
+  opacity: 0;
+  pointer-events: none;
+  position: absolute;
+  right: 0;
+  top: 0;
+}
+
 .ohb-side-panel-resize {
   bottom: 0;
   cursor: col-resize;

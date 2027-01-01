@@ -37,6 +37,25 @@ export function fileIcon(name: string): LucideIcon {
   return File;
 }
 
+/**
+ * A page the model made for this chat: an HTML file under the session root's
+ * own `visuals/`. The place decides, never the name or the content, so other
+ * HTML is never run.
+ */
+export function isVisualFile(ref: {
+  readonly root: string;
+  readonly path: string;
+}): boolean {
+  const parts = ref.path.split("/");
+  return (
+    ref.root === "session" &&
+    parts.length > 1 &&
+    parts[0] === "visuals" &&
+    parts.every((part) => part !== "" && part !== "." && part !== "..") &&
+    ref.path.endsWith(".html")
+  );
+}
+
 /** Markdown renders by default; its source stays one click away. */
 export function isMarkdown(name: string): boolean {
   return /\.(md|markdown)$/iu.test(name);

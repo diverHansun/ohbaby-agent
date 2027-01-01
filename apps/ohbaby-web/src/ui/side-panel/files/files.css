@@ -5,6 +5,7 @@
   flex: 1;
   min-height: 0;
   min-width: 0;
+  position: relative;
 }
 
 .ohb-files-preview-column {
@@ -13,6 +14,64 @@
   flex-direction: column;
   min-height: 0;
   min-width: 0;
+}
+
+/* A Visual runs over the viewer's body, below its 36px header. The stage is the
+   viewer's sibling in the same grid, so changing files never moves an iframe. */
+.ohb-files-preview-column.has-visual {
+  display: grid;
+  grid-template: 36px minmax(0, 1fr) auto / minmax(0, 1fr);
+}
+
+.ohb-files-preview-column.has-visual > .ohb-file-viewer {
+  grid-area: 1 / 1 / 3 / 2;
+}
+
+.ohb-visual-stage {
+  grid-area: 2 / 1;
+  min-height: 0;
+  min-width: 0;
+  pointer-events: none;
+  position: relative;
+}
+
+.ohb-visual-stage.is-covering {
+  background: var(--bg);
+  pointer-events: auto;
+}
+
+.ohb-visual-instance {
+  inset: 0;
+  overflow: hidden;
+  position: absolute;
+}
+
+/* Unseen but laid out at full size. Opacity, because browsers stop drawing
+   frames in iframes hidden by display or visibility. */
+.ohb-visual-stage.is-hidden,
+.ohb-visual-instance.is-starting,
+.ohb-files-preview-column.is-behind {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ohb-files-preview-column.is-behind {
+  inset: 0;
+  position: absolute;
+}
+
+.ohb-visual-stage-note {
+  align-items: center;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  display: flex;
+  font-size: 12.5px;
+  gap: 8px;
+  grid-area: 3 / 1;
+  justify-content: space-between;
+  margin: 0;
+  overflow-wrap: anywhere;
+  padding: 6px 8px 6px 14px;
 }
 
 .ohb-files-tree-column {
