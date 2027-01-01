@@ -136,6 +136,8 @@ flowchart TD
 }
 ```
 
+在 [Visual 的 Stage 2](../../problem-lists/2026-12-31-inline-visual/improve-1/02-optimization-plan-and-change-scope.md#stage-2svg-和-canvas) 中，Mermaid 将与 Visual 共用[右上角按钮的显示规则](../inline-visual/dfd-interface.md#34-dom-结果)。桌面端只在鼠标移到按钮区域或键盘聚焦时显示两枚图标，触屏继续常显。绘图逻辑不变。
+
 ## 4. Data Ownership & Responsibility（数据归属）
 
 | 数据 | 归属 | 本模块的权限 |
