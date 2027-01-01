@@ -173,6 +173,22 @@ describe("normalizeRunError", () => {
     });
   });
 
+  it("still reports a cut-off reply as one once its retries run out", () => {
+    const cause = Object.assign(new Error("socket"), { code: "ECONNRESET" });
+    expect(
+      normalizeRunError(
+        new ProviderRetryExhaustedError(
+          new ProviderStreamInterruptedError(cause),
+          5,
+        ),
+      ),
+    ).toMatchObject({
+      attempts: 5,
+      code: "PROVIDER_STREAM_INTERRUPTED",
+      retryable: true,
+    });
+  });
+
   it("handles cyclic causes and never copies secret-containing network messages", () => {
     const cause = {
       code: "ENOTFOUND",

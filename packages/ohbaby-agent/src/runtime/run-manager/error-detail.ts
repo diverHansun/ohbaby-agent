@@ -3,7 +3,6 @@ import {
   ModelObservationError,
   providerErrorDetail,
   ProviderRetryExhaustedError,
-  ProviderStreamInterruptedError,
 } from "ohbaby-llm";
 import { ToolDeliveryError } from "../../core/tool-scheduler/delivery.js";
 
@@ -40,11 +39,13 @@ export function normalizeRunError(
       source: "runtime",
     };
   }
+  // A cut-off reply stays one after its retries run out; `attempts` tells how
+  // many there were.
   const code =
-    error instanceof ProviderRetryExhaustedError
-      ? "PROVIDER_RETRY_EXHAUSTED"
-      : error instanceof ProviderStreamInterruptedError
-        ? "PROVIDER_STREAM_INTERRUPTED"
+    detail.kind === "stream_interrupted"
+      ? "PROVIDER_STREAM_INTERRUPTED"
+      : error instanceof ProviderRetryExhaustedError
+        ? "PROVIDER_RETRY_EXHAUSTED"
         : detail.statusCode === 401 || detail.statusCode === 403
           ? "PROVIDER_AUTH"
           : "PROVIDER_API";
