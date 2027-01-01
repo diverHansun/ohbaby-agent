@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   closeDatabase,
   closeDatabaseIfCurrent,
@@ -673,6 +673,36 @@ describe("services/database", () => {
         )
         .get("global", "persistentUiBackendLease"),
     ).toBeUndefined();
+  });
+
+  it("skips a migration another process applied after this one looked", async () => {
+    const dbPath = await tempDbPath();
+    const migrations: MigrationDefinition[] = [
+      { version: "001_base", sql: "CREATE TABLE item (id TEXT PRIMARY KEY);" },
+      { version: "002_column", sql: "ALTER TABLE item ADD COLUMN note TEXT;" },
+    ];
+    initDatabase({ dbPath, migrations: migrations.slice(0, 1) });
+    closeDatabase();
+
+    // The clock is read after the first look and before the write lock.
+    const now = vi.fn(() => {
+      const other = new NodeSqliteConnection(dbPath);
+      other.exec(migrations[1].sql);
+      other.exec("INSERT INTO migration VALUES ('002_column', 7)");
+      other.close();
+      return 9;
+    });
+    initDatabase({ dbPath, migrations, now });
+    expect(now).toHaveBeenCalledTimes(1);
+    expect(
+      getDatabase()
+        .prepare("SELECT applied_at FROM migration WHERE version = ?")
+        .get("002_column"),
+    ).toEqual({ applied_at: 7 });
+    // The transaction is closed: an ordinary write still works.
+    await withTransaction((tx) => {
+      tx.exec("INSERT INTO item VALUES ('a', 'b')");
+    });
   });
 
   it("rolls back a failed migration and exposes the failed version", async () => {

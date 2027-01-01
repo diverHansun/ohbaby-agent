@@ -4,7 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { initDatabase, closeDatabase, getDatabase } from "./index.js";
+import {
+  closeDatabase,
+  DatabaseBusyError,
+  getDatabase,
+  initDatabase,
+} from "./index.js";
 import { NodeSqliteConnection } from "./connection.js";
 
 it.each(["reopen", "same-connection", "journal-mode"] as const)(
@@ -49,8 +54,8 @@ it.each(["reopen", "same-connection", "journal-mode"] as const)(
         });
       };
       if (mode === "journal-mode") {
-        // Baseline limitation: SQLite does not wait for this journal conversion.
-        expect(initialize).toThrow("database is locked");
+        // The writer outlasts the short retries of this journal conversion.
+        expect(initialize).toThrow(DatabaseBusyError);
         expect(() => getDatabase()).toThrow("not initialized");
         await exited;
         initialize();

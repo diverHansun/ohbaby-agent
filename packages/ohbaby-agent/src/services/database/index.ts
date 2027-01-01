@@ -4,7 +4,7 @@ import { DatabaseNotInitializedError, MigrationError } from "./errors.js";
 import { INITIAL_MIGRATIONS } from "./migrations.js";
 import { SHELL_JOB_UNSETTLED_SQL } from "./schema.js";
 import { ensureDatabaseDirectory, resolveDatabasePath } from "./path.js";
-import { isSqliteBusy } from "./busy-retry.js";
+import { isSqliteBusy, runWithBusyRetry } from "./busy-retry.js";
 import { DatabaseBusyError } from "./errors.js";
 import {
   activateDatabaseWriteBudget,
@@ -120,10 +120,13 @@ function createScopedTransactionConnection(connection: DatabaseConnection): {
 }
 
 function initializePragma(connection: DatabaseConnection): void {
-  // Configure the startup budget before initialization writes. SQLite journal
-  // conversion can still reject immediately; failed initialization closes below.
+  // Configure the startup budget before initialization writes. Two processes
+  // creating the database collide on the journal conversion, which SQLite
+  // rejects at once instead of waiting; failed initialization closes below.
   connection.exec("PRAGMA busy_timeout = 5000");
-  connection.exec("PRAGMA journal_mode = WAL");
+  runWithBusyRetry(() => {
+    connection.exec("PRAGMA journal_mode = WAL");
+  });
   connection.exec("PRAGMA foreign_keys = ON");
 }
 
@@ -153,8 +156,13 @@ function applyMigration(
   migration: MigrationDefinition,
   appliedAt: number,
 ): void {
-  connection.exec("BEGIN");
+  connection.exec("BEGIN IMMEDIATE");
   try {
+    // Another process may have applied it while this one waited for the lock.
+    if (hasMigration(connection, migration)) {
+      connection.exec("ROLLBACK");
+      return;
+    }
     connection.exec(migration.sql);
     connection
       .prepare("INSERT INTO migration (version, applied_at) VALUES (?, ?)")
