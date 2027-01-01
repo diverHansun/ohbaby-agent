@@ -7,6 +7,7 @@ import type {
   InterfaceProviderRequest,
   InterfaceProviderStreamEvent,
 } from "ohbaby-llm";
+import { updateModelEntry } from "../config/llm/writer.js";
 import { createInProcessUiBackendClient } from "./ui-inprocess.js";
 
 function deferred(): { promise: Promise<void>; resolve(): void } {
@@ -16,6 +17,85 @@ function deferred(): { promise: Promise<void>; resolve(): void } {
   });
   return { promise, resolve };
 }
+
+it("refreshes final usage after a compact-window edit and applies the new limit on the next run", async () => {
+  const home = await mkdtemp(join(tmpdir(), "compact-window-edit-"));
+  vi.stubEnv("OHBABY_HOME", home);
+  const model = {
+    id: "a",
+    provider: "test",
+    model: "large",
+    baseUrl: "https://a.invalid/v1",
+    interfaceProvider: "openai-compatible",
+    contextWindowTokens: 1_000_000,
+    maxOutputTokens: 8192,
+    apiKeyEnv: "MISSING_COMPACT_TEST_KEY",
+  };
+  await writeFile(
+    join(home, "model.json"),
+    JSON.stringify({ schemaVersion: 2, activeProfileId: "a", models: [model] }),
+  );
+  const calls: InterfaceProviderRequest[] = [];
+  const client = createInProcessUiBackendClient({
+    workdir: home,
+    createLLMClient: (config) =>
+      Promise.resolve({
+        config,
+        provider: {
+          id: config.provider,
+          kind: config.interfaceProvider,
+          client: {},
+          isAbortError: () => false,
+          streamResponse(
+            request: InterfaceProviderRequest,
+          ): Promise<AsyncIterable<InterfaceProviderStreamEvent>> {
+            return Promise.resolve(
+              (async function* (): AsyncGenerator<InterfaceProviderStreamEvent> {
+                let textDelta = "done";
+                if (
+                  request.purpose === "agent-step" ||
+                  request.purpose === "context-summary"
+                ) {
+                  calls.push(request);
+                  if (calls.length === 1) {
+                    await updateModelEntry("a", {
+                      autoCompactWindowTokens: 40_000,
+                    });
+                    textDelta = " word".repeat(36_000);
+                  } else if (request.purpose === "context-summary")
+                    textDelta = "compact checkpoint marker";
+                }
+                yield { textDelta, finishReason: "stop" };
+              })(),
+            );
+          },
+        },
+      }),
+  });
+  const sessionId = "active";
+  try {
+    const first = await client.submitPromptAndWait("start", { sessionId });
+    expect(first.prompt.status).toBe("succeeded");
+    const usage = await client.getContextWindowUsage({ sessionId });
+    expect(usage?.contextWindowTokens).toBe(1_000_000);
+    expect(usage?.currentTokens).toBeGreaterThan(36_000);
+    const next = await client.submitPromptAndWait("continue", { sessionId });
+    expect(next.prompt.status).toBe("succeeded");
+    expect(calls.map((c) => c.purpose)).toEqual([
+      "agent-step",
+      "context-summary",
+      "agent-step",
+    ]);
+    expect(JSON.stringify(calls[2].messages)).toContain(
+      "compact checkpoint marker",
+    );
+    expect(calls[2].maxTokens).toBe(8192);
+  } finally {
+    await client.dispose();
+    vi.unstubAllEnvs();
+    await rm(home, { recursive: true, force: true });
+  }
+});
 
 it.each([false, true])(
   "keeps the selected model window and counts completed requests from both models (queued=%s)",
