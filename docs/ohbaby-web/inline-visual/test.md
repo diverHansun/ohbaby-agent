@@ -56,7 +56,7 @@
 | B-9 | 鼠标停在图上滚动 | 图没有超过 720 像素时，会话正常滚动。往上滚后新文字不会把读者拉回底部。主动滚回底部后继续跟随。鼠标停在图上不动、图变矮时，仍然跟随底部 |
 | B-10 | 用户消息、命令结果、文件预览里有 `visual` | 显示代码 |
 | B-11 | 图在报告 `ready` 前进入死循环 | 5 秒后显示源码和原因，会话可以继续使用 |
-| B-12 | Chrome、Edge、Safari、Firefox 和桌面版 | B-1、B-2、B-3、B-6、B-11 通过。桌面版额外确认图里拿不到 Node 能力 |
+| B-12 | Chrome、Edge、Safari、Firefox 和桌面版 | B-1、B-2、B-3、B-6 通过。Chrome、Edge 和桌面版验证 B-11，Safari、Firefox 记录 Stage 1 的阻塞限制。桌面版额外确认图里拿不到 Node 能力 |
 
 ## 3. Integration Points（集成点）
 
@@ -72,6 +72,6 @@
 
 规划阶段用临时页面在 Chrome 里验证过：沙箱和跳转拦截、单文件 Three.js、页面拼装顺序、错误文字、高度限制、离屏停帧、3D 名额释放。提示词试写得到的 14 张图也在隔离环境里运行过，在 700 和 320 像素两种宽度下都能启动。
 
-这些结果说明方案可行，**不能代替实施后的验收**。图里的控件没有逐个操作过；Safari、Firefox 和桌面版没有测过。
+这些结果说明方案可行，**不能代替实施后的验收**。临时页面的结果见 [Stage 1 实测](../../problem-lists/2026-12-31-inline-visual/improve-1/00-discussion.md)。
 
 验收标准见[议题的测试与验收](../../problem-lists/2026-12-31-inline-visual/improve-1/04-test-and-acceptance.md)。
