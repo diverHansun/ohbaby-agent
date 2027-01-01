@@ -1,5 +1,10 @@
 import type { UiPromptError, UiPromptSubmission } from "../contract/prompt.js";
-import type { UiMessage, UiRun } from "../contract/snapshot.js";
+import type {
+  UiMessage,
+  UiRun,
+  UiToolCall,
+  UiToolResult,
+} from "../contract/snapshot.js";
 
 /**
  * Turns as clients show them: one per ended main run, whether a user prompt,
@@ -22,8 +27,21 @@ export interface UiTurnTiming {
   readonly recovered: boolean;
 }
 
+/**
+ * How a turn that did not finish reads. `stopped` (by the user) and `shutdown`
+ * are normal ends; `interrupted` was cut off, which is not an error either;
+ * only `failed` is one.
+ */
+export type UiTurnEnding = "stopped" | "shutdown" | "interrupted" | "failed";
+
 export interface UiTurn {
-  /** One safe terminal error for this visible turn; prompt takes precedence. */
+  /**
+   * Absent for a turn that succeeded, and for one that failed or was cut off
+   * once the user has sent another prompt: the session keeps the record, but
+   * the conversation has moved on.
+   */
+  readonly ending?: UiTurnEnding;
+  /** Why it failed or was cut off; goes with `ending`. Prompt takes precedence. */
   readonly error?: UiPromptError;
   readonly runId: string;
   /** The user prompt that started the run, when there was one. */
@@ -38,6 +56,100 @@ const PENDING = new Set(["queued", "retained", "starting", "running"]);
 /** Whether a prompt can still change: queued, held back or running. */
 export function isPromptPending(prompt: UiPromptSubmission): boolean {
   return PENDING.has(prompt.status);
+}
+
+/** How an ended run or prompt reads, however long ago it was. */
+function turnEnding(
+  status: string | undefined,
+  error: UiPromptError | undefined,
+  runTerminalReason?: string,
+): UiTurnEnding | undefined {
+  if (status === "cancelled") return "stopped";
+  if (status === "failed")
+    // With a status the service itself refused partway, such as a rate limit.
+    return error?.code === "PROVIDER_STREAM_INTERRUPTED" &&
+      error.statusCode === undefined
+      ? "interrupted"
+      : "failed";
+  if (status !== "interrupted") return undefined;
+  if (error?.source === "runtime") {
+    const terminalReason = error.terminalReason ?? runTerminalReason;
+    // Successful aborts retain a generic marker alongside the concrete stop reason.
+    const reason =
+      (terminalReason === undefined || terminalReason === "cancelled") &&
+      error.code === "RUN_INTERRUPTED"
+        ? error.message
+        : terminalReason;
+    if (reason === "user-stop") return "stopped";
+    if (reason === "service-shutdown") return "shutdown";
+  }
+  return "interrupted";
+}
+
+/** Whether the user sent a prompt that ran after `endedAt`. */
+function hasLaterPrompt(
+  prompts: readonly UiPromptSubmission[],
+  sessionId: string | null,
+  endedAt: string,
+  ownPromptId?: string,
+): boolean {
+  const end = Date.parse(endedAt);
+  return prompts.some(
+    (prompt) =>
+      prompt.sessionId === sessionId &&
+      prompt.promptId !== ownPromptId &&
+      prompt.rewoundAt === undefined &&
+      // One queued during the turn counts from when it starts.
+      Date.parse(prompt.startedAt ?? prompt.createdAt) >= end,
+  );
+}
+
+/**
+ * How a prompt that did not finish reads now, by the rule of `UiTurn.ending`;
+ * for prompts that ended before their run could form a turn.
+ */
+export function promptEnding(
+  prompt: UiPromptSubmission,
+  prompts: readonly UiPromptSubmission[],
+  runTerminalReason?: string,
+): UiTurnEnding | undefined {
+  return currentEnding(
+    turnEnding(prompt.status, prompt.error, runTerminalReason),
+    () =>
+      hasLaterPrompt(
+        prompts,
+        prompt.sessionId,
+        prompt.endedAt ?? prompt.updatedAt,
+        prompt.promptId,
+      ),
+  );
+}
+
+/** A failure or cut-off stops showing once the user has moved on. */
+function currentEnding(
+  ending: UiTurnEnding | undefined,
+  movedOn: () => boolean,
+): UiTurnEnding | undefined {
+  return (ending === "failed" || ending === "interrupted") && movedOn()
+    ? undefined
+    : ending;
+}
+
+/**
+ * Whether the user ended this tool call, by stopping the turn or declining the
+ * call. That is not a failure. A denial by policy or auto-review is one: it
+ * also ends as `rejected`, so only the error text tells them apart.
+ */
+export function isToolStoppedByUser(
+  call: UiToolCall | undefined,
+  result: UiToolResult | undefined,
+): boolean {
+  const outcome = (result?.execution ?? call?.execution)?.outcome;
+  return (
+    outcome === "cancelled" ||
+    (outcome === "rejected" &&
+      result?.error?.startsWith("Tool rejected by user") === true)
+  );
 }
 
 /**
@@ -95,12 +207,23 @@ export function listEndedTurns(input: {
       const timing = turnTiming(run, prompt);
       if (!timing) return [];
       const opening = input.messages.find((message) => message.runId === runId);
+      const error = prompt?.error ?? run?.error;
+      const ending = currentEnding(
+        turnEnding(timing.status, error, run?.terminalReason),
+        () =>
+          hasLaterPrompt(
+            input.prompts,
+            input.sessionId,
+            timing.endedAt,
+            prompt?.promptId,
+          ),
+      );
       const turn: UiTurn = {
         runId,
         ...(prompt ? { prompt } : {}),
-        ...((timing.status === "failed" || timing.status === "interrupted") &&
-        (prompt?.error ?? run?.error)
-          ? { error: prompt?.error ?? run?.error }
+        ...(ending ? { ending } : {}),
+        ...((ending === "failed" || ending === "interrupted") && error
+          ? { error }
           : {}),
         trigger: turnTrigger(run, prompt, opening),
         timing,

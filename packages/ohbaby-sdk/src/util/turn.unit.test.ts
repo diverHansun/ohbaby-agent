@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { UiPromptSubmission } from "../contract/prompt.js";
-import type { UiMessage, UiRun } from "../contract/snapshot.js";
-import { listEndedTurns } from "./turn.js";
+import type { UiMessage, UiRun, UiToolResult } from "../contract/snapshot.js";
+import { isToolStoppedByUser, listEndedTurns, promptEnding } from "./turn.js";
 
 const prompt = (
   patch: Partial<UiPromptSubmission> = {},
@@ -146,5 +146,118 @@ describe("listEndedTurns", () => {
       messages: [answer("a-wake", "wake"), answer("a1", "r1")],
     });
     expect(turns.map((turn) => turn.runId)).toEqual(["wake", "r1"]);
+  });
+});
+
+describe("how an unfinished turn reads", () => {
+  const error = (
+    code: string,
+    patch: Partial<NonNullable<UiPromptSubmission["error"]>> = {},
+  ): NonNullable<UiPromptSubmission["error"]> => ({
+    code,
+    message: "Limited",
+    source: "provider",
+    retryable: true,
+    ...patch,
+  });
+  const stop = (reason: string): ReturnType<typeof error> =>
+    error("RUN_INTERRUPTED", {
+      message: reason,
+      source: "runtime",
+      terminalReason: "cancelled",
+    });
+  const failed = prompt({ status: "failed", error: error("PROVIDER_API") });
+  const later = (patch: Partial<UiPromptSubmission> = {}): UiPromptSubmission =>
+    prompt({
+      promptId: "p2",
+      runId: "r2",
+      userMessageId: "user2",
+      status: "running",
+      createdAt: "2026-01-01T00:01:00Z",
+      endedAt: undefined,
+      ...patch,
+    });
+  const ending = (
+    prompts: readonly UiPromptSubmission[],
+  ): { readonly ending?: string; readonly error?: string } => {
+    const turn = listEndedTurns({
+      sessionId: "s",
+      runs: [],
+      messages: [],
+      prompts,
+    }).find(({ runId }) => runId === "r1");
+    return { ending: turn?.ending, error: turn?.error?.message };
+  };
+
+  it.each([
+    ["cancelled", undefined, "stopped", undefined],
+    ["interrupted", stop("user-stop"), "stopped", undefined],
+    ["interrupted", stop("service-shutdown"), "shutdown", undefined],
+    ["interrupted", error("PROCESS_INTERRUPTED"), "interrupted", "Limited"],
+    ["failed", error("PROVIDER_STREAM_INTERRUPTED"), "interrupted", "Limited"],
+    [
+      "failed",
+      error("PROVIDER_STREAM_INTERRUPTED", { statusCode: 429 }),
+      "failed",
+      "Limited",
+    ],
+    ["failed", error("PROVIDER_API"), "failed", "Limited"],
+    ["succeeded", undefined, undefined, undefined],
+  ] as const)("reads %s as it ended (%#)", (status, cause, reads, message) => {
+    const own = prompt({ status, error: cause });
+    expect(ending([own])).toEqual({ ending: reads, error: message });
+    expect(promptEnding(own, [own])).toBe(reads);
+  });
+
+  it("drops a failure or cut-off, but not a stop, once the user sends again", () => {
+    for (const own of [
+      failed,
+      prompt({ status: "failed", error: error("PROVIDER_STREAM_INTERRUPTED") }),
+    ]) {
+      expect(ending([own, later()])).toEqual({});
+      expect(promptEnding(own, [own, later()])).toBeUndefined();
+    }
+    expect(ending([prompt({ status: "cancelled" }), later()]).ending).toBe(
+      "stopped",
+    );
+  });
+
+  it("keeps a failure past rewound prompts and other sessions", () => {
+    expect(
+      ending([failed, later({ rewoundAt: "2026-01-01T00:02:00Z" })]).ending,
+    ).toBe("failed");
+    expect(ending([failed, later({ sessionId: "side" })]).ending).toBe(
+      "failed",
+    );
+  });
+
+  it("counts a prompt queued during the turn from when it starts", () => {
+    const queued = {
+      createdAt: "2026-01-01T00:00:05Z",
+      status: "queued" as const,
+    };
+    expect(ending([failed, later(queued)]).ending).toBe("failed");
+    expect(
+      ending([failed, later({ ...queued, startedAt: "2026-01-01T00:00:16Z" })])
+        .ending,
+    ).toBeUndefined();
+  });
+
+  it("tells a call the user ended from one that failed or was denied", () => {
+    const ended = (
+      outcome: NonNullable<UiToolResult["execution"]>["outcome"],
+      text?: string,
+    ): boolean =>
+      isToolStoppedByUser(undefined, {
+        callId: "c",
+        output: "",
+        ...(text ? { error: text } : {}),
+        execution: { phase: "ended", createdAt: 0, phaseStartedAt: 0, outcome },
+      });
+    expect(ended("cancelled")).toBe(true);
+    expect(ended("rejected", "Tool rejected by user: bash")).toBe(true);
+    expect(ended("rejected", "Denied by policy")).toBe(false);
+    expect(ended("timed-out")).toBe(false);
+    expect(ended("error", "exit code 1")).toBe(false);
   });
 });
