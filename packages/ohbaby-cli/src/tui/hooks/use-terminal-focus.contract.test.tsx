@@ -112,6 +112,29 @@ describe("useTerminalFocus", () => {
     await app.stop();
   });
 
+  it("stays unfocused when the last key arrives together with leaving", async () => {
+    const app = mount();
+    await app.send("\r\x1b[O");
+    expect(app.focused()).toBe(false);
+    await app.send("x");
+    expect(app.focused()).toBe(true);
+    await app.stop();
+  });
+
+  it("recognizes a report cut in two, even after Ink gave up on it", async () => {
+    const app = mount();
+    app.input.write("\x1b[");
+    await app.send("O");
+    expect(app.focused()).toBe(false);
+    expect(app.keys).toEqual([]);
+    await app.send("\x1b[I");
+    await app.send("\x1b[");
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    await app.send("O");
+    expect(app.focused()).toBe(false);
+    await app.stop();
+  });
+
   it("turns reports off on exit, Ctrl+C included", async () => {
     const app = mount();
     await app.send("");

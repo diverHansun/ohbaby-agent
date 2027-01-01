@@ -1,5 +1,5 @@
 import { useInput, useStdin, useStdout } from "ink";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   createTerminalSequenceScanner,
   terminalInputText,
@@ -20,30 +20,32 @@ const FOCUS_OUT = "\x1b[O";
  * consumes the reports, so they never become prompt text.
  */
 export function useTerminalFocus(): boolean {
-  const { stdin, setRawMode, isRawModeSupported } = useStdin();
+  const { stdin, isRawModeSupported } = useStdin();
   const { stdout } = useStdout();
   const [focused, setFocused] = useState(true);
+  // Ink hands out the keys of a chunk only after the listener below has read
+  // all of it: Enter in the same chunk as a focus-out was typed before leaving.
+  const leftInChunk = useRef(false);
   useInput(() => {
-    setFocused(true);
+    if (!leftInChunk.current) setFocused(true);
   });
   useEffect(() => {
     if (!isRawModeSupported || !("isTTY" in stdout) || stdout.isTTY !== true)
       return;
     const scanner = createTerminalSequenceScanner();
     const handleData = (chunk: unknown): void => {
-      for (const sequence of scanner.push(terminalInputText(chunk))) {
-        if (sequence === FOCUS_IN) setFocused(true);
-        else if (sequence === FOCUS_OUT) setFocused(false);
-      }
+      const report = scanner
+        .push(terminalInputText(chunk))
+        .findLast((item) => item === FOCUS_IN || item === FOCUS_OUT);
+      leftInChunk.current = report === FOCUS_OUT;
+      if (report !== undefined) setFocused(report === FOCUS_IN);
     };
-    setRawMode(true);
     stdin.on("data", handleData);
     stdout.write(ENABLE_FOCUS_REPORTS);
     return (): void => {
       stdin.removeListener("data", handleData);
       stdout.write(DISABLE_FOCUS_REPORTS);
-      setRawMode(false);
     };
-  }, [isRawModeSupported, setRawMode, stdin, stdout]);
+  }, [isRawModeSupported, stdin, stdout]);
   return focused;
 }
