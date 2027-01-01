@@ -5,11 +5,12 @@ import {
   TranscriptAnchorContext,
   TranscriptWindowContext,
 } from "../../layout/context.js";
-import type {
-  UiMessage,
-  UiMessagePart,
-  UiToolCall,
-  UiToolResult,
+import {
+  isToolStoppedByUser,
+  type UiMessage,
+  type UiMessagePart,
+  type UiToolCall,
+  type UiToolResult,
 } from "ohbaby-sdk";
 import {
   Fragment,
@@ -45,6 +46,7 @@ import {
 } from "./parts/tool-marker.js";
 
 import {
+  isInterruptionNote,
   outputLimitLabel,
   type TranscriptItem,
 } from "../../store/transcript.js";
@@ -549,6 +551,7 @@ function renderSingleMessagePart(
 ): string {
   switch (part.type) {
     case "text":
+      if (isInterruptionNote(part)) return "";
       return message.role === "assistant"
         ? mdToAnsi(part.text, { width: partWidth, theme }).join("\n")
         : wrapAnsi(part.text, partWidth).join("\n");
@@ -567,7 +570,8 @@ function pairedPartColor(
   theme: Theme,
 ): string | undefined {
   if (part.kind === "tool") {
-    return part.call.status === "failed" || part.result?.error
+    return (part.call.status === "failed" || part.result?.error) &&
+      !isToolStoppedByUser(part.call, part.result)
       ? theme.tool.failed
       : theme.tool.name;
   }

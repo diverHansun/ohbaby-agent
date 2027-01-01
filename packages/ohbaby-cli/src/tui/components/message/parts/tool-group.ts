@@ -1,4 +1,8 @@
-import type { UiToolCall, UiToolResult } from "ohbaby-sdk";
+import {
+  isToolStoppedByUser,
+  type UiToolCall,
+  type UiToolResult,
+} from "ohbaby-sdk";
 import { truncateAnsi, visibleWidth } from "../../../render/wrap.js";
 import {
   lookupKind,
@@ -80,12 +84,11 @@ export function renderToolGroup(
   const markers = tools.map(({ call, result }) =>
     toolMarker(call, result, theme),
   );
-  const stopped = tools.filter((_, index) => markers[index].symbol === "✗");
-  const cancelled = stopped.filter(
-    ({ call, result }) =>
-      (result?.execution ?? call.execution)?.outcome === "cancelled",
+  const stopped = tools.filter(({ call, result }) =>
+    isToolStoppedByUser(call, result),
   ).length;
-  const failed = stopped.length - cancelled;
+  const failed =
+    markers.filter(({ symbol }) => symbol === "✗").length - stopped;
   const limits = toolLimits(tools.map((tool) => tool.result));
   return {
     marker: open
@@ -108,12 +111,12 @@ export function renderToolGroup(
               },
             ]
           : []),
-        ...(cancelled > 0
+        ...(stopped > 0
           ? [
               {
                 color: theme.text.dim,
                 separator: " · ",
-                text: `${String(cancelled)} cancelled`,
+                text: `${String(stopped)} stopped`,
               },
             ]
           : []),

@@ -589,25 +589,25 @@ export function OhbabyTerminalApp({
     [activeSessionId, prompts],
   );
   const runtime = useTuiStoreSelector(store, (state) => state.runtime);
-  // Runs whose failure the transcript already states; the status line then
-  // stays calm instead of repeating it (and losing it on the next prompt).
-  const turnErrorRunKey = useTuiStoreSelector(store, (state) =>
+  // Runs whose end the transcript already states; the status line then stays
+  // calm instead of repeating it.
+  const endedRunKey = useTuiStoreSelector(store, (state) =>
     selectCommittedItems(state)
       .flatMap((item) =>
-        item.turnCompletion?.error ? [item.turnCompletion.runId] : [],
+        item.turnCompletion ? [item.turnCompletion.runId] : [],
       )
       .join("\n"),
   );
-  const turnErrorRunIds = useMemo(
-    () => new Set(turnErrorRunKey.split("\n")),
-    [turnErrorRunKey],
+  const endedRunIds = useMemo(
+    () => new Set(endedRunKey.split("\n")),
+    [endedRunKey],
   );
   const runtimeErrorRunId = useTuiStoreSelector(
     store,
     (state) => state.runtimeErrorRunId,
   );
   const runtimeErrorFromRun =
-    runtimeErrorRunId !== undefined && turnErrorRunIds.has(runtimeErrorRunId);
+    runtimeErrorRunId !== undefined && endedRunIds.has(runtimeErrorRunId);
   const hasBackendDialog = permissions.length > 0 || interactions.length > 0;
   const hasDialog =
     hasBackendDialog ||
@@ -840,7 +840,7 @@ export function OhbabyTerminalApp({
             // A prompt whose turn ended says why in the transcript instead.
             !(
               latestPrompt.runId !== undefined &&
-              turnErrorRunIds.has(latestPrompt.runId)
+              endedRunIds.has(latestPrompt.runId)
             )
           ? `error: ${formatError(latestPrompt.error)}`
           : undefined;

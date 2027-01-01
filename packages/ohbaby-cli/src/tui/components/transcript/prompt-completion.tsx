@@ -1,13 +1,22 @@
 import { useExecutionDuration } from "../execution-duration.js";
-import { turnTriggerLabel, type UiPromptError, type UiTurn } from "ohbaby-sdk";
+import { turnTriggerLabel, type UiTurn, type UiTurnEnding } from "ohbaby-sdk";
 import { Box, Text } from "ink";
 import type { ReactElement } from "react";
 import { useTheme } from "../../theme/index.js";
 
+/** What an end line says for a turn that stopped short. */
+export const TURN_ENDING_TEXT: Readonly<Record<UiTurnEnding, string>> = {
+  failed: "Failed",
+  interrupted: "Interrupted, you can try again",
+  shutdown: "Service shut down",
+  stopped: "Stopped",
+};
+
 /**
- * A turn's end line: what started it when not the user, its result and total
- * time. A failed turn adds pi's red `Error:` line with the service's safe
- * reason and, when there was one, the HTTP status; it stays in the history.
+ * A turn's end line: what started it when not the user, how it stopped short
+ * and its total time. Below it, until the user sends the next prompt, why it
+ * was cut off, or pi's red `Error:` line when it failed, with the service's
+ * safe reason and, when there was one, the HTTP status.
  */
 export function PromptCompletion({
   turn,
@@ -15,28 +24,26 @@ export function PromptCompletion({
   readonly turn: UiTurn;
 }): ReactElement {
   const theme = useTheme();
-  const { timing } = turn;
+  const { ending, error, timing } = turn;
   const duration = useExecutionDuration(
     timing.id,
     timing.startedAt === undefined ? undefined : Date.parse(timing.startedAt),
     Date.parse(timing.endedAt),
   );
   const label = turnTriggerLabel(turn.trigger);
-  const result = timing.recovered
-    ? `${timing.status ?? "ended"} · End time unknown (recovered)`
-    : `${
-        timing.status === undefined || timing.status === "succeeded"
-          ? ""
-          : `${timing.status} · `
-      }Total ${duration ?? "—"}`;
-  const error =
-    turn.error && !isExpectedInterruption(timing.status, turn.error)
-      ? turn.error
-      : undefined;
+  const result = [
+    label,
+    ending && TURN_ENDING_TEXT[ending],
+    timing.recovered
+      ? "End time unknown (recovered)"
+      : `Total ${duration ?? "—"}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <Box marginBottom={1} flexDirection="column">
-      <Text dimColor>{label ? `${label} · ${result}` : result}</Text>
-      {error ? (
+      <Text dimColor>{result}</Text>
+      {error && ending === "failed" ? (
         <Text>
           <Text color={theme.status.error}>Error: {error.message}</Text>
           {error.statusCode === undefined ? null : (
@@ -46,22 +53,4 @@ export function PromptCompletion({
       ) : null}
     </Box>
   );
-}
-
-/**
- * A stop the user or the service meant (stop, shutdown) ends the turn
- * normally; it is not a failure to report. Same rule as the web client.
- */
-export function isExpectedInterruption(
-  status: string | undefined,
-  error: UiPromptError,
-): boolean {
-  if (status !== "interrupted" || error.source !== "runtime") return false;
-  const reason =
-    (error.terminalReason === undefined ||
-      error.terminalReason === "cancelled") &&
-    error.code === "RUN_INTERRUPTED"
-      ? error.message
-      : error.terminalReason;
-  return reason === "user-stop" || reason === "service-shutdown";
 }

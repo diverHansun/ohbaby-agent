@@ -5,9 +5,9 @@ import {
   compareUiPromptQueueOrder,
   listEndedTurns,
   type CoreAPI,
-  type UiPromptError,
   type UiEventHandler,
   type UiSessionView,
+  type UiTurn,
   type UiUnsubscribe,
 } from "ohbaby-sdk";
 import { randomUUID } from "node:crypto";
@@ -25,7 +25,7 @@ import { useTheme } from "../theme/index.js";
 import { usePermissionSync } from "../use-permission-sync.js";
 import { renderMessageParts } from "./message/message-row.js";
 import { TOOL_MARKER_WIDTH } from "./message/parts/tool-marker.js";
-import { isExpectedInterruption } from "./transcript/prompt-completion.js";
+import { TURN_ENDING_TEXT } from "./transcript/prompt-completion.js";
 import { turnStartedAt, WorkingSpinner } from "./working-spinner.js";
 import { Prompt, type PromptProps } from "./prompt/index.js";
 
@@ -180,8 +180,9 @@ export function SideChatPanel(props: {
     const shown = withoutRetriedAttempts(
       messages.slice(boundary + 1).filter(isVisibleTranscriptMessage),
     );
-    // A failed turn says why under its last message, as in the main chat.
-    const errorAfter = new Map<string, UiPromptError>();
+    // A turn that stopped short says so under its last message, as in the
+    // main chat.
+    const endingAfter = new Map<string, UiTurn>();
     if (view) {
       for (const turn of listEndedTurns({
         sessionId: sideChatId,
@@ -189,15 +190,11 @@ export function SideChatPanel(props: {
         prompts: view.prompts,
         messages,
       })) {
-        if (
-          !turn.error ||
-          isExpectedInterruption(turn.timing.status, turn.error)
-        )
-          continue;
+        if (!turn.ending) continue;
         const anchor =
           shown.findLast((message) => message.runId === turn.runId) ??
           shown.find((message) => message.id === turn.prompt?.userMessageId);
-        if (anchor) errorAfter.set(anchor.id, turn.error);
+        if (anchor) endingAfter.set(anchor.id, turn);
       }
     }
     return shown.flatMap((message) => {
@@ -237,18 +234,19 @@ export function SideChatPanel(props: {
               ),
             ]
           : parts.map((line) => `  ${line}`);
-      const error = errorAfter.get(message.id);
-      const errorLines = error
-        ? wrapAnsi(
-            paint(theme.status.error, `Error: ${error.message}`) +
-              (error.statusCode === undefined
-                ? ""
-                : chalk.dim(` HTTP ${String(error.statusCode)}`)),
-            width - 2,
-          ).map((line) => `  ${line}`)
+      const { ending, error } = endingAfter.get(message.id) ?? {};
+      const endingText =
+        ending === "failed" && error
+          ? paint(theme.status.error, `Error: ${error.message}`) +
+            (error.statusCode === undefined
+              ? ""
+              : chalk.dim(` HTTP ${String(error.statusCode)}`))
+          : ending && chalk.dim(TURN_ENDING_TEXT[ending]);
+      const endingLines = endingText
+        ? wrapAnsi(endingText, width - 2).map((line) => `  ${line}`)
         : [];
-      if (body.length === 0 && errorLines.length === 0) return [];
-      return [...body, ...errorLines, ""];
+      if (body.length === 0 && endingLines.length === 0) return [];
+      return [...body, ...endingLines, ""];
     });
   }, [
     view,

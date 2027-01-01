@@ -68,9 +68,14 @@ function snapshot(status: UiPromptSubmission["status"]): UiSnapshot {
   };
 }
 describe("TUI terminal prompt duration", () => {
-  it.each(["succeeded", "failed", "cancelled", "interrupted"] as const)(
+  it.each([
+    ["succeeded", undefined],
+    ["failed", "Failed"],
+    ["cancelled", "Stopped"],
+    ["interrupted", "Interrupted"],
+  ] as const)(
     "renders %s duration once across refresh and duplicate terminal events",
-    (status) => {
+    (status, ending) => {
       const original = snapshot(status);
       const store = createTuiStore(original);
       let app!: ReturnType<typeof render>;
@@ -80,7 +85,7 @@ describe("TUI terminal prompt duration", () => {
         );
       });
       expect(app.lastFrame()).toContain("Total 1m 1s");
-      if (status !== "succeeded") expect(app.lastFrame()).toContain(status);
+      if (ending) expect(app.lastFrame()).toContain(ending);
       else
         expect((app.lastFrame() ?? "").indexOf("Total")).toBeGreaterThan(
           (app.lastFrame() ?? "").indexOf("final answer"),

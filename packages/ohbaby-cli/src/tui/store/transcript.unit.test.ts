@@ -334,6 +334,54 @@ describe("turn end lines (turn-projection)", () => {
     });
   });
 
+  it("replaces a failed turn's line once the user sends the next prompt", () => {
+    const failed: UiPromptSubmission = {
+      ...prompt,
+      status: "failed",
+      error: {
+        code: "PROVIDER_API",
+        message: "Limited",
+        retryable: true,
+        source: "provider",
+      },
+    };
+    const session = {
+      sessionId: "s",
+      runs: [],
+      messages: messages.slice(0, 2),
+    };
+    const before = appendTurnCompletions(
+      advanceTranscriptCommit(undefined, session.messages, idle())
+        .committedItems,
+      { ...session, prompts: [failed] },
+    );
+    expect(before.at(-1)?.turnCompletion).toMatchObject({
+      ending: "failed",
+      error: { message: "Limited" },
+    });
+    expect(
+      appendTurnCompletions(before, { ...session, prompts: [failed] }),
+    ).toBe(before);
+    const after = appendTurnCompletions(before, {
+      ...session,
+      prompts: [
+        failed,
+        {
+          ...prompt,
+          promptId: "p2",
+          runId: "r2",
+          userMessageId: "user2",
+          status: "running",
+          createdAt: "2026-06-07T00:05:00.000Z",
+          endedAt: undefined,
+        },
+      ],
+    });
+    expect(after).toHaveLength(before.length);
+    expect(after.at(-1)?.turnCompletion?.ending).toBeUndefined();
+    expect(after.at(-1)?.turnCompletion?.error).toBeUndefined();
+  });
+
   it("never repeats a run and skips runs that wrote nothing visible (T17)", () => {
     const items = restore();
     const again = appendTurnCompletions(

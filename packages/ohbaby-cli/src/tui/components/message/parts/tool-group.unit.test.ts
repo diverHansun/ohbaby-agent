@@ -46,7 +46,7 @@ describe("renderToolGroup", () => {
     expect(group.text).toBe("Read 2 files, searched 2 patterns");
   });
 
-  it("says how many failed or were cancelled", () => {
+  it("says how many failed or were stopped", () => {
     const group = render([
       tool("read", "success", "a.ts"),
       tool("read", "error", "b.ts"),
@@ -54,7 +54,7 @@ describe("renderToolGroup", () => {
       tool("grep", "cancelled"),
     ]);
     expect(group.text).toBe(
-      "Read 2 files, searched 2 patterns · 2 failed · 1 cancelled",
+      "Read 2 files, searched 2 patterns · 2 failed · 1 stopped",
     );
     expect(group.marker.symbol).toBe("✓");
     expect(group.segments.find(({ text }) => text === "2 failed")?.color).toBe(

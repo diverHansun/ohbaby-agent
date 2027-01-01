@@ -127,7 +127,7 @@ export function ReplayableTranscript({
       part: cached?.part,
       turnCompletion,
       steerState,
-      fingerprint: `${id}:${cached?.fingerprint ?? steerState ?? (turnCompletion ? JSON.stringify([turnCompletion.trigger, turnCompletion.timing]) : "blank")}`,
+      fingerprint: `${id}:${cached?.fingerprint ?? steerState ?? (turnCompletion ? JSON.stringify([turnCompletion.trigger, turnCompletion.timing, turnCompletion.ending]) : "blank")}`,
     });
   };
   for (const item of items) {

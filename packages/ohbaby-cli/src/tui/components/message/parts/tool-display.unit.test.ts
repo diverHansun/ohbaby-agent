@@ -289,7 +289,7 @@ it.each(["timed_out", "cancelled"] as const)(
           { details: { kind: "bash", status } },
         ),
       ),
-    ).toContain(status === "timed_out" ? "Timed out" : "Cancelled");
+    ).toContain(status === "timed_out" ? "Timed out" : "Stopped");
   },
 );
 

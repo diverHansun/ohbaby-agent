@@ -230,15 +230,9 @@ export function applyTuiEvent(
     }
 
     case "run.interrupted":
+      // The turn's end line says how it ended.
       return event.sessionId === state.activeSessionId
-        ? clearReasoning(
-            appendCommandNotice(state, {
-              commandId: "run.interrupted",
-              kind: "result",
-              sessionId: event.sessionId,
-              text: "Interrupted",
-            }),
-          )
+        ? clearReasoning(state)
         : state;
 
     case "runtime.updated": {

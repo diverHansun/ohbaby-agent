@@ -244,9 +244,9 @@ describe("TUI main chain with real in-process backend", () => {
     const abortedFrame = await waitForFrame(
       app,
       (frame) =>
-        frame.includes("Interrupted") && !frame.includes("Permission:"),
+        frame.includes("Stopped · Total") && !frame.includes("Permission:"),
     );
-    expect(abortedFrame).toContain("Interrupted");
+    expect(abortedFrame).not.toContain("Interrupted");
     expect(abortedFrame).not.toContain("error: run aborted");
     expect(abortedFrame).not.toContain("status: error");
 

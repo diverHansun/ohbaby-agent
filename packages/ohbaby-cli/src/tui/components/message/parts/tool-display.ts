@@ -1,4 +1,8 @@
-import type { UiToolCall, UiToolResult } from "ohbaby-sdk";
+import {
+  isToolStoppedByUser,
+  type UiToolCall,
+  type UiToolResult,
+} from "ohbaby-sdk";
 import {
   sanitizeTerminalText,
   truncateAnsi,
@@ -77,9 +81,11 @@ export function renderToolDisplay(
       rows.push({ text: `${indent}${line}`, color, dimColor });
   };
   const execution = result?.execution ?? call.execution;
-  const error = result && toolError(result, expanded);
+  // The title already says what the user stopped or declined; no reason to add.
+  const stopped = isToolStoppedByUser(call, result);
+  const error = result && !stopped && toolError(result, expanded);
   if (error) body(`failed: ${error}`, theme.tool.failed);
-  else if (label.error)
+  else if (label.error && !stopped)
     body(
       label.error,
       execution?.phase === "awaiting-approval"
@@ -107,8 +113,8 @@ export function renderToolDisplay(
     !result?.error
   )
     body(
-      details.status === "timed_out" ? "Timed out" : "Cancelled",
-      theme.tool.failed,
+      details.status === "timed_out" ? "Timed out" : "Stopped",
+      details.status === "timed_out" ? theme.tool.failed : theme.text.dim,
     );
   if (!result) return rows;
   let content: ToolDisplayLine[] = [];

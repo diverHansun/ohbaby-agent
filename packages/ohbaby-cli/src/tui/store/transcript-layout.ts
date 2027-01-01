@@ -1,6 +1,10 @@
 import type { UiMessage, UiMessagePart } from "ohbaby-sdk";
 import type { TuiRuntimeStatus } from "./snapshot.js";
-import { outputLimitLabel, type TranscriptItem } from "./transcript.js";
+import {
+  isInterruptionNote,
+  outputLimitLabel,
+  type TranscriptItem,
+} from "./transcript.js";
 
 /** What a lookup tool looks at; a group's title counts by kind. */
 export type LookupKind = "read" | "list" | "search" | "webSearch" | "webFetch";
@@ -334,7 +338,7 @@ function sliceMessage(
 function isVisiblePart(part: UiMessagePart): boolean {
   switch (part.type) {
     case "text":
-      return part.text.trim() !== "";
+      return part.text.trim() !== "" && !isInterruptionNote(part);
     case "reasoning":
       return part.saveState === "failed";
     case "image":

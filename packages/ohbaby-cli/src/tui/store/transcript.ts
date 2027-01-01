@@ -4,6 +4,7 @@ import {
   listEndedTurns,
   listRetriedAttemptIds,
   type UiMessage,
+  type UiMessagePart,
   type UiPromptSubmission,
   type UiRun,
   type UiTurn,
@@ -399,6 +400,11 @@ function reuseLiveMessage(
   return previous;
 }
 
+/** The note saved on a cut-off reply is for the model, not for people. */
+export function isInterruptionNote(part: UiMessagePart): boolean {
+  return part.metadata?.kind === "lifecycle-interruption";
+}
+
 export function isVisibleTranscriptMessage(message: UiMessage): boolean {
   return (
     message.runtimeInputKind !== "subagent-status" &&
@@ -506,7 +512,8 @@ function hasPendingOrRunningTool(message: UiMessage): boolean {
 
 /**
  * Adds an end line for each newly ended turn (`listEndedTurns`), once per run.
- * Lines are append-only during live use, like message fragments. When the
+ * Lines are append-only during live use, like message fragments, except that a
+ * failed turn's line is replaced once it no longer says so. When the
  * transcript is being restored, each line goes after the last item of its run
  * (or its prompt's user message) instead of at the end. A line whose turn has
  * no message left on screen (a rewound turn) is dropped with it.
@@ -523,14 +530,21 @@ export function appendTurnCompletions(
   restoring = false,
 ): readonly TranscriptItem[] {
   items = dropOrphanTurnCompletions(items);
-  const seen = new Set(
-    items.flatMap((item) =>
-      item.turnCompletion ? [item.turnCompletion.runId] : [],
-    ),
+  const ended = new Map(
+    listEndedTurns(session).map((turn) => [turn.runId, turn] as const),
   );
-  const pending = listEndedTurns(session).filter(
-    (turn) => !seen.has(turn.runId),
-  );
+  const seen = new Set<string>();
+  const current = items.map((item) => {
+    if (!item.turnCompletion) return item;
+    const { ending, runId } = item.turnCompletion;
+    seen.add(runId);
+    const turn = ended.get(runId);
+    return turn && turn.ending !== ending
+      ? { ...item, turnCompletion: turn }
+      : item;
+  });
+  if (current.some((item, index) => item !== items[index])) items = current;
+  const pending = [...ended.values()].filter((turn) => !seen.has(turn.runId));
   if (pending.length === 0) return items;
   const next = [...items];
   for (const turn of pending) {

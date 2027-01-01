@@ -1289,7 +1289,7 @@ describe("TUI store event reducer", () => {
     expect(state.commandNotices).toHaveLength(0);
   });
 
-  it("shows active run interruption as a lightweight command notice", () => {
+  it("leaves an interrupted run to its end line, without a notice", () => {
     const state = applyTuiEvent(createStateFromSnapshot(snapshot()), {
       runId: "run_1",
       sessionId: "session_1",
@@ -1297,14 +1297,7 @@ describe("TUI store event reducer", () => {
       type: "run.interrupted",
     });
 
-    expect(state.commandNotices).toMatchObject([
-      {
-        commandId: "run.interrupted",
-        kind: "result",
-        sessionId: "session_1",
-        text: "Interrupted",
-      },
-    ]);
+    expect(state.commandNotices).toHaveLength(0);
   });
 
   it("ignores run interruption notices from inactive sessions", () => {

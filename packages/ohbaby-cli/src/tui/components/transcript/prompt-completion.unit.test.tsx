@@ -6,6 +6,7 @@ import { PromptCompletion } from "./prompt-completion.js";
 const turn: UiTurn = {
   runId: "run_1",
   trigger: "user",
+  ending: "failed",
   timing: {
     id: "prompt_1",
     startedAt: "2026-01-01T00:00:00Z",
@@ -23,10 +24,13 @@ const turn: UiTurn = {
   },
 };
 
+const frameOf = (shown: UiTurn): string =>
+  render(<PromptCompletion turn={shown} />).lastFrame() ?? "";
+
 describe("turn end line", () => {
-  it("keeps a failed turn's reason in the history, with only the HTTP status", () => {
-    const frame = render(<PromptCompletion turn={turn} />).lastFrame() ?? "";
-    expect(frame).toContain("failed · Total 12s");
+  it("says why a turn failed, with only the HTTP status", () => {
+    const frame = frameOf(turn);
+    expect(frame).toContain("Failed · Total 12s");
     expect(frame).toContain(
       "Error: Requests are temporarily limited. Please try again later. HTTP 429",
     );
@@ -34,24 +38,19 @@ describe("turn end line", () => {
     expect(frame).not.toContain("PROVIDER_RETRY_EXHAUSTED");
   });
 
-  it("says nothing more for a stop the user asked for", () => {
-    const frame =
-      render(
-        <PromptCompletion
-          turn={{
-            ...turn,
-            timing: { ...turn.timing, status: "interrupted" },
-            error: {
-              code: "RUN_INTERRUPTED",
-              message: "user-stop",
-              retryable: true,
-              source: "runtime",
-              terminalReason: "user-stop",
-            },
-          }}
-        />,
-      ).lastFrame() ?? "";
-    expect(frame).toContain("interrupted · Total 12s");
-    expect(frame).not.toContain("Error:");
+  it.each([
+    ["stopped", "Stopped · Total 12s"],
+    ["shutdown", "Service shut down · Total 12s"],
+    ["interrupted", "Interrupted, you can try again · Total 12s"],
+    [undefined, "Total 12s"],
+  ] as const)("keeps %s to one line, without an error", (ending, line) => {
+    const { error } = turn;
+    expect(
+      frameOf({
+        ...turn,
+        ending,
+        error: ending === "interrupted" ? error : undefined,
+      }).trim(),
+    ).toBe(line);
   });
 });

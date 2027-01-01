@@ -2,6 +2,7 @@ import {
   createDurationAnchor,
   elapsedDurationMs,
   formatDurationSeconds,
+  isToolStoppedByUser,
   type UiToolCall,
   type UiToolExecution,
   type UiToolResult,
@@ -29,6 +30,8 @@ export function toolMarker(
   result: UiToolResult | undefined,
   theme: Theme,
 ): ToolMarker {
+  if (isToolStoppedByUser(call, result))
+    return { color: theme.text.dim, symbol: "✗" };
   const execution = result?.execution ?? call.execution;
   const done: ToolMarker = { color: theme.tool.success, symbol: "✓" };
   const running: ToolMarker = { color: theme.status.accent, symbol: "●" };
@@ -36,7 +39,6 @@ export function toolMarker(
     case "success":
       return done;
     case "cancelled":
-      return { color: theme.text.dim, symbol: "✗" };
     case "error":
     case "rejected":
     case "timed-out":
@@ -67,6 +69,8 @@ export function toolMarker(
 
 /** Why a call did not succeed, in the words the title carries. */
 export function toolOutcomeText(execution: UiToolExecution): string {
+  if (execution.outcome === "cancelled") return " · stopped";
+  if (execution.outcome === "rejected") return " · rejected";
   return execution.outcome && execution.outcome !== "success"
     ? ` ⚠ ${execution.outcome}`
     : "";
