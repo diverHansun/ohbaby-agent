@@ -1,4 +1,16 @@
-# 可交互解释图（visual）：数据流与接口
+# Visual 会话文件的数据流与接口
+
+模型使用已有 Write、Read、Edit 和绝对路径 Markdown 链接。仅会话根下 `visuals/` 内以 `.html` 结尾的文本进入运行环境。3D 页面在 head 中声明 `<meta name="ohbaby-visual" content="three">`。预览与单文件下载共用文件解析和依赖装配。源码视图、复制和模型修改均使用原文。
+
+预览只接收当前实例的就绪和错误消息，不用高度消息调整聊天布局。下载的 HTML 自带隔离页面和所需依赖，可断网打开。
+
+参见[第二轮实现方案](../../problem-lists/2026-12-31-inline-visual/improve-2/02-optimization-plan-and-change-scope.md)和[测试与验收](../../problem-lists/2026-12-31-inline-visual/improve-2/04-test-and-acceptance.md)。
+
+---
+
+## 首轮内联设计归档
+
+以下记录 2026-12-31 的实现。旧 `visual` 围栏现按普通代码显示，不再运行。
 
 > 前置：[architecture.md](architecture.md)。
 

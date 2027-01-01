@@ -1210,7 +1210,6 @@ export const ja = {
   "shared.sync":
     "サービスとの同期が失われました。解消しない場合はページを再読み込みしてください。",
   "shared.visual": "操作できる図",
-  "shared.visualDrawing": "図を作成中です。回答が完了すると表示されます",
   "shared.visualError": "図の操作中にエラーが発生しました：{reason}",
   "shared.visualFailed": "図を表示できませんでした：{reason}",
   "shared.visualThree": "Three.js を読み込めませんでした",
@@ -1220,9 +1219,6 @@ export const ja = {
   "panel.visualPrevious": "前回成功したプレビューを表示中",
   "shared.visualLoop": "ループが長く続いたため、描画を停止しました。",
   "shared.visualTimeout": "5 秒以内に起動しませんでした",
-  "shared.visualTooLong": "コードが 50,000 文字を超えています",
-  "shared.visualUnfinished":
-    "回答が完了していないため、図は作成されませんでした",
 
   "shell.cleanupUnconfirmed":
     "前回の終了時に、ohbaby はクリーンアップの完了を確認できませんでした。タスクを再実行する前に、タスクの状態を確認してください。",

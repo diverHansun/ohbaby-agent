@@ -8,11 +8,8 @@ import type { VisualOutline } from "./visual-file-page.js";
  * parsers and Three.js load on first use.
  */
 
-/** Longer files only show as source. Counted before anything is added. */
-export const VISUAL_FILE_LIMIT = 50_000;
-
 export interface VisualFailure {
-  readonly kind: "tooLong" | "invalid" | "three" | "loop" | "timeout" | "error";
+  readonly kind: "invalid" | "three" | "loop" | "timeout" | "error";
   /** What the browser or parser said. */
   readonly detail?: string;
 }
@@ -31,11 +28,10 @@ export function visualFailureText({
 }: VisualFailure): string {
   if (kind === "loop") return t("shared.visualLoop");
   const reason = {
-    tooLong: () => t("shared.visualTooLong"),
-    invalid: () => t("shared.visualInvalid"),
-    three: () => t("shared.visualThree"),
-    timeout: () => t("shared.visualTimeout"),
-    error: () => detail,
+    invalid: (): string => t("shared.visualInvalid"),
+    three: (): string => t("shared.visualThree"),
+    timeout: (): string => t("shared.visualTimeout"),
+    error: (): string => detail,
   }[kind]();
   return t("shared.visualFailed", { reason });
 }
@@ -47,8 +43,6 @@ async function withPage<T>(
   text: string,
   build: (page: PageBuilder, outline: VisualOutline, three?: string) => T,
 ): Promise<T> {
-  if (text.length > VISUAL_FILE_LIMIT)
-    throw new VisualFileError({ kind: "tooLong" });
   const page = await import("./visual-file-page.js");
   const outline = page.outlineVisual(text);
   if (!outline) throw new VisualFileError({ kind: "invalid" });

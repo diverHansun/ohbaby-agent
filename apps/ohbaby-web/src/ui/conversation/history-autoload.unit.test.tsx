@@ -246,60 +246,25 @@ describe("following a changing stream", () => {
   );
 });
 
-/**
- * A visual's iframe takes the wheel, and Chrome may send no pointerover either:
- * the page sees only scroll events.
- */
-describe("scrolling with the pointer over a visual", () => {
-  async function overVisual(): Promise<ReturnType<typeof harness>> {
+describe("scrolls the user did not make", () => {
+  async function atBottom(): Promise<ReturnType<typeof harness>> {
     const h = harness({ historyHasMore: false });
     await settle();
-    const stream = h.stream();
-    scrollTo(stream, 700);
-    const frame = document.createElement("div");
-    frame.className = "ohb-visual-frame";
-    frame.append(document.createElement("iframe"));
-    stream.append(frame);
+    scrollTo(h.stream(), 700);
     return h;
   }
 
-  it("stops following on the way up and resumes at the bottom without pointerover or wheel", async () => {
-    const h = await overVisual();
+  it("keeps following a scroll without user input", async () => {
+    const h = await atBottom();
     const stream = h.stream();
-    scrollTo(stream, 550);
-    h.render({ messages: rows("m", 12) });
-    await settle();
-    expect(stream.scrollTop).toBe(550);
-    scrollTo(stream, 900);
-    h.render({ messages: rows("m", 14) });
-    await settle();
-    expect(stream.scrollTop).toBe(1100);
-  });
-
-  it("resumes at the bottom however long the reader paused", async () => {
-    const h = await overVisual();
-    const stream = h.stream();
-    scrollTo(stream, 400);
-    await settle(1000);
-    scrollTo(stream, 700);
-    h.render({ messages: rows("m", 12) });
-    await settle();
-    expect(stream.scrollTop).toBe(900);
-  });
-
-  it("keeps following a scroll without user input when there is no visual", async () => {
-    const h = harness({ historyHasMore: false });
-    await settle();
-    const stream = h.stream();
-    scrollTo(stream, 700);
     scrollTo(stream, 550);
     h.render({ messages: rows("m", 12) });
     await settle();
     expect(stream.scrollTop).toBe(900);
   });
 
-  it("does not take a clamped saved position for the user's scroll", async () => {
-    const h = await overVisual();
+  it("keeps following after a saved position is clamped", async () => {
+    const h = await atBottom();
     const stream = h.stream();
     h.render({
       sessionId: "other",
@@ -314,7 +279,7 @@ describe("scrolling with the pointer over a visual", () => {
   });
 
   it("keeps following when the content gets shorter", async () => {
-    const h = await overVisual();
+    const h = await atBottom();
     const stream = h.stream();
     h.render({ messages: rows("m", 6) });
     scrollTo(stream, 300);
@@ -323,9 +288,10 @@ describe("scrolling with the pointer over a visual", () => {
     expect(stream.scrollTop).toBe(500);
   });
 
-  it("does not take a jump the page made for the user's scroll", async () => {
-    const h = await overVisual();
+  it("does not follow after the page jumps to a message at the bottom", async () => {
+    const h = await atBottom();
     const stream = h.stream();
+    stream.dispatchEvent(new Event("pointerdown"));
     scrollTo(stream, 0);
     h.render({ anchorMessageId: "m9", anchorToken: "1" });
     expect(stream.scrollTop).toBe(700);

@@ -4,7 +4,6 @@ import { buildVisualFile, outlineVisual } from "./visual-file-page.js";
 import {
   downloadVisual,
   prepareVisualFile,
-  VISUAL_FILE_LIMIT,
   visualFailureText,
 } from "./visual-file.js";
 
@@ -62,13 +61,10 @@ describe("recognising a complete file", () => {
       expect(outlineVisual(text)?.three).toBe(false);
   });
 
-  it("counts the file's own characters", async () => {
-    const empty = page("").length;
-    const full = page("x".repeat(VISUAL_FILE_LIMIT - empty));
-    await expect(prepareVisualFile(full)).resolves.toBeDefined();
-    await expect(prepareVisualFile(`${full} `)).rejects.toMatchObject({
-      failure: { kind: "tooLong" },
-    });
+  it("accepts long pages returned by Files without a separate character limit", async () => {
+    const full = page("图".repeat(65_536) + "<script>draw()</script>");
+    const preview = await prepareVisualFile(full);
+    expect(preview.html).toContain("<script>draw()</script>");
   });
 });
 

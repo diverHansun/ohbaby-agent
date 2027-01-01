@@ -37,7 +37,7 @@ function standalone(loopMessage: string): string {
   return `(() => {${loopCheckScript(`
       const note = document.createElement("div");
       note.setAttribute("role", "alert");
-      note.style.cssText = "position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;padding:24px;background:#fff;color:#111;font:16px/1.5 system-ui,sans-serif";
+      note.style.cssText = "position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;padding:24px;background:Canvas;color:CanvasText;font:16px/1.5 system-ui,sans-serif";
       note.textContent = ${text};
       document.documentElement.append(note);`)}
 })();`;
@@ -161,7 +161,7 @@ export function buildVisualFile(
 <title>${name}</title>
 <style>
 html, body { height: 100%; margin: 0; overflow: hidden; }
-iframe { display: block; width: 100%; height: 100%; border: 0; background: #fff; color-scheme: light; }
+iframe { display: block; width: 100%; height: 100%; border: 0; background: Canvas; color-scheme: light; }
 </style>
 </head>
 <body>

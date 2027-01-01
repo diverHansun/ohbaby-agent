@@ -1,4 +1,14 @@
-# 可交互解释图（visual）：测试设计
+# Visual 会话文件的测试
+
+现行用例覆盖候选页就绪、来源和作用域、更新失败、窄屏、SSH、图形文件、离线下载及历史消息。实现测试位于 Web 的 `ui/side-panel/files/`、`ui/shared/visual-*` 和 Agent 的 `execution/remote/host.e2e.test.ts`。实测范围和未测项以本轮记录为准。
+
+参见[第二轮实现方案](../../problem-lists/2026-12-31-inline-visual/improve-2/02-optimization-plan-and-change-scope.md)和[测试与验收](../../problem-lists/2026-12-31-inline-visual/improve-2/04-test-and-acceptance.md)。
+
+---
+
+## 首轮内联设计归档
+
+以下记录 2026-12-31 的实现。旧 `visual` 围栏现按普通代码显示，不再运行。
 
 > 前置：[goals-duty.md](goals-duty.md)、[dfd-interface.md](dfd-interface.md)。遵循 [Web 测试规范](../test.md)。
 

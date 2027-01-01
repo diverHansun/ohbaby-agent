@@ -43,7 +43,7 @@ export function startVisual(
   // A page brings its own colours. Without them it gets what a browser gives
   // a page, not the app's dark background behind black text.
   iframe.style.cssText =
-    "position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff;color-scheme:light;opacity:0;pointer-events:none";
+    "position:absolute;inset:0;width:100%;height:100%;border:0;background:Canvas;color-scheme:light;opacity:0;pointer-events:none";
   iframe.inert = true;
   iframe.tabIndex = -1;
 

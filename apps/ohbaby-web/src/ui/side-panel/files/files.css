@@ -35,6 +35,13 @@
   position: relative;
 }
 
+/* A fast drag across the embedded page can lose pointer capture in Chrome. */
+.ohb-side-panel:has(:is(.ohb-side-panel-resize, .ohb-files-divider):active)
+  .ohb-visual-stage
+  iframe {
+  pointer-events: none;
+}
+
 .ohb-visual-stage.is-covering {
   background: var(--bg);
   pointer-events: auto;

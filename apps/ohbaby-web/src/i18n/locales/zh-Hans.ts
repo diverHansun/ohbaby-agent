@@ -1098,7 +1098,6 @@ export const zhHans = {
   "shared.scrollMermaid": "可滚动的 Mermaid 图表",
   "shared.sync": "与你的服务失去同步。如果未自动恢复，请重新加载页面。",
   "shared.visual": "可交互的图",
-  "shared.visualDrawing": "正在画图，完成后显示",
   "shared.visualError": "图里有操作出错：{reason}",
   "shared.visualFailed": "图没有画出来：{reason}",
   "shared.visualThree": "Three.js 加载失败",
@@ -1107,8 +1106,6 @@ export const zhHans = {
   "panel.visualPrevious": "正在显示上一次成功的预览",
   "shared.visualLoop": "图中的循环运行时间过长，已停止绘制。",
   "shared.visualTimeout": "5 秒内没有启动",
-  "shared.visualTooLong": "代码超过 50,000 个字符",
-  "shared.visualUnfinished": "回答未完成，图没有生成",
 
   "shell.cleanupUnconfirmed":
     "上次退出时，ohbaby 未能确认清理是否完成。重新运行任务前，请先检查任务状态。",

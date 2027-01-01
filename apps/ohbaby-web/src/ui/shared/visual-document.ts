@@ -1,9 +1,4 @@
-/**
- * Builds the page a `visual` block runs in. The page is a sandboxed iframe's
- * `srcdoc`: the policy keeps it offline, the runtime reports to the chat, and
- * the model's HTML comes last, so an unclosed tag cannot swallow the rest.
- */
-
+/** Shared offline policy and runtime for session Visual pages. */
 export const VISUAL_POLICY = [
   "default-src 'none'",
   "script-src 'unsafe-inline'",
@@ -55,55 +50,3 @@ export const VISUAL_REPORTS = `
   addEventListener("unhandledrejection", (event) => {
     send({ type: "error", message: String(event.reason?.message ?? event.reason) });
   });`;
-
-/**
- * Adds `ready` and `height` for the chat. The height is the content's own, not
- * the viewport's, so the iframe can shrink again. `ready` measures directly:
- * a ResizeObserver does not fire in an iframe that is off screen.
- */
-const RUNTIME = `(() => {${VISUAL_REPORTS}
-  const height = () => Math.ceil(Math.max(
-    document.documentElement.getBoundingClientRect().height,
-    document.body.scrollHeight,
-  ));
-  addEventListener("load", () => {
-    send({ type: "ready", height: height() });
-    const observer = new ResizeObserver(() => send({ type: "height", height: height() }));
-    observer.observe(document.documentElement);
-    observer.observe(document.body);
-  });
-})();`;
-
-export interface VisualTheme {
-  readonly fontUi: string;
-  readonly text: string;
-}
-
-/**
- * Only text defaults come from ohbaby, and the model's CSS can override them.
- * Controls keep the browser's look unless the model styles them. `three` is
- * the Three.js script, for the visuals that ask for it.
- */
-export function buildVisualDocument({
-  code,
-  theme,
-  three,
-}: {
-  readonly code: string;
-  readonly theme: VisualTheme;
-  readonly three?: string;
-}): string {
-  return `<!doctype html>
-<html>
-<head>
-<meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="${VISUAL_POLICY}">
-<style>
-:root { --font-ui: ${theme.fontUi}; --text: ${theme.text}; }
-body { margin: 0; padding: 0; background: transparent; color: var(--text); font: 14px/1.5 var(--font-ui); }
-</style>
-<script>${RUNTIME}</script>${three ? `\n<script>${three}</script>` : ""}
-</head>
-<body>
-${code}`;
-}

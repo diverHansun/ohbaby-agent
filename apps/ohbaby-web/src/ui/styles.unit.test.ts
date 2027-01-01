@@ -183,23 +183,18 @@ describe("web layout styles", () => {
   it("shows a drawing's buttons from their own area, not the whole block", () => {
     expect(css).not.toMatch(/\.ohb-code-block:hover/u);
     expect(css).toMatch(
-      /\.ohb-code-block:not\(\[data-mermaid-state\], \[data-visual-state\]\):hover\s*> \.ohb-code-copy,/u,
+      /\.ohb-code-block:not\(\[data-mermaid-state\]\):hover\s*> \.ohb-code-copy,/u,
     );
     expect(css).toContain(
       ".ohb-code-block:has(> button:is(:hover, :focus-visible)) > button",
     );
   });
 
-  it("keeps a visual's buttons and their touch targets above its iframe", () => {
-    // The buttons end at 6 + 22 = 28px, their touch targets 11px lower.
-    expectCssRule(".ohb-code-copy,\n.ohb-mermaid-toggle,\n.ohb-visual-toggle", [
+  it("gives a diagram's buttons 44px touch targets that do not overlap", () => {
+    expectCssRule(".ohb-code-copy,\n.ohb-mermaid-toggle", [
       "height: 22px",
       "top: 6px",
-    ]);
-    // The script sets the height inline, so the strip must add to it.
-    expectCssRule(".ohb-visual-frame", [
-      "box-sizing: content-box",
-      "padding-top: 32px",
+      "width: 24px",
     ]);
     const touch = [
       ...css.matchAll(
@@ -209,9 +204,11 @@ describe("web layout styles", () => {
       .map((match) => match[1])
       .join("\n");
     expect(touch).toMatch(
-      /\.ohb-visual-toggle::after\s*\{[^}]*inset: -11px -10px/u,
+      /\.ohb-code-copy::after,\s*\.ohb-mermaid-toggle::after\s*\{[^}]*inset: -11px -10px/u,
     );
-    expect(touch).toMatch(/\.ohb-visual-frame\s*\{[^}]*padding-top: 40px/u);
+    expect(touch).toMatch(
+      /\.ohb-code-block\[data-mermaid-state\] \.ohb-code-copy\s*\{[^}]*right: 50px/u,
+    );
   });
 
   it("reveals the tool disclosure arrow only on interaction or while open", () => {

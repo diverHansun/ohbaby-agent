@@ -4,6 +4,7 @@ import { Marked } from "marked";
 import { act, StrictMode, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MessageRow } from "../conversation/MessageRow.js";
 import { MarkdownBlock, StreamingMarkdown } from "./MarkdownBlock.js";
 import { renderMarkdown } from "./markdown-renderer.js";
 
@@ -843,5 +844,63 @@ describe("remote images (R1-R10)", () => {
       "https://ci.example/",
     );
     open.mockRestore();
+  });
+});
+
+/** Answers from before visuals became files still hold these fences. */
+describe("old visual fences", () => {
+  const PAGE = "<p>hi</p>\n<script>while (true) {}</script>";
+
+  function answer(text: string, status: "completed" | "streaming"): Element {
+    const container = document.createElement("div");
+    document.body.append(container);
+    act(() => {
+      createRoot(container).render(
+        <MessageRow
+          message={{
+            id: "a1",
+            role: "assistant",
+            createdAt: "2027-01-01T00:00:00Z",
+            status,
+            parts: [{ type: "text", text }],
+          }}
+        />,
+      );
+    });
+    return container;
+  }
+
+  it.each([
+    ["finished", `\`\`\`visual\n${PAGE}\n\`\`\``, "completed"],
+    ["for Three.js", `\`\`\`visual three\n${PAGE}\n\`\`\``, "completed"],
+    ["unclosed", `\`\`\`visual\n${PAGE}`, "completed"],
+    ["still streaming", `\`\`\`visual\n${PAGE}`, "streaming"],
+  ] as const)("shows one %s as code to copy", async (_name, text, status) => {
+    const container = answer(text, status);
+    const pre = container.querySelector<HTMLElement>(".ohb-code-block > pre");
+    expect(pre?.hidden).toBe(false);
+    expect(pre?.textContent.trimEnd()).toBe(PAGE);
+    expect(container.querySelector("iframe, script")).toBeNull();
+    const copy = container.querySelector<HTMLButtonElement>(".ohb-code-copy");
+    if (!copy) throw new Error("no button");
+    await click(copy);
+    expect(writeText).toHaveBeenCalledWith(PAGE);
+  });
+
+  it("leaves the Mermaid and math blocks around one alone", () => {
+    const html = renderMarkdown(
+      [
+        "```mermaid\nflowchart TD\n  A --> B\n```",
+        `\`\`\`visual\n${PAGE}\n\`\`\``,
+        "```math\nx^2\n```",
+      ].join("\n\n"),
+      { math: true },
+    );
+    const holder = document.createElement("div");
+    holder.innerHTML = html;
+    const blocks = [
+      ...holder.querySelectorAll<HTMLElement>(".ohb-code-block"),
+    ].map((block) => Object.keys(block.dataset));
+    expect(blocks).toEqual([["mermaid"], [], ["math", "display", "tex"]]);
   });
 });

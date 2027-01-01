@@ -179,11 +179,11 @@ describe("math syntax", () => {
   });
 
   it.each([
-    ["~~~~visual\nx\n~~~", false],
-    ["```visual\nx\n~~~", false],
-    ["~~~visual\nx\n```", false],
-    ["~~~visual\nx\n~~~~", true],
-    ["  ```visual\nx\n ```  \n", true],
+    ["~~~~math\nx\n~~~", false],
+    ["```math\nx\n~~~", false],
+    ["~~~math\nx\n```", false],
+    ["~~~math\nx\n~~~~", true],
+    ["  ```math\nx\n ```  \n", true],
   ])("isClosedFence compares both fences: %j", (raw, closed) => {
     expect(isClosedFence(raw)).toBe(closed);
   });

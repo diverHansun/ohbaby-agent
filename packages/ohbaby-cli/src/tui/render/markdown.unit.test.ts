@@ -368,69 +368,15 @@ describe.each([false, true])("image addresses (hyperlinks: %s)", (links) => {
   });
 });
 
-describe("interactive visuals", () => {
-  const render = (source: string): string =>
-    stripVTControlCharacters(mdToAnsi(source, { width: 160 }).join("\n"));
-  const hint =
-    "Interactive visual · open this session in the desktop app or run `ohbaby serve`";
-  it.each([
-    "```visual\nsecret\n```",
-    "> ```visual\n>secret\n>```",
-    "```visual\n```~\nsecret\n```",
-    "- ```visual\n  <div\n  >\n  secret\n  ```",
-    "> ```visual\n> <div\n> >\n> secret\n> ```",
-    "~~~VISUAL three\nsecret\n~~~~",
-    "- ```visual\n  secret\n  ```",
-    "> ```visual\n> secret\n> ```",
-    "1. step\n\n   ```visual\n   secret\n   ```",
-    "> - ```visual\n>   secret\n>   ```",
-  ])("keeps the hint and surrounding text for %j", (block) => {
-    const text = render("Before\n\n" + block + "\n\nAfter");
-    expect(text).toContain(hint);
-    expect(text).toContain("Before");
-    expect(text).toContain("After");
-    expect(text).not.toContain("secret");
-  });
-  it("does not merge separate quotes across an unquoted blank line", () => {
-    const text = render(
-      "> ```visual\n> secret\n\n> After\n\n> ```js\n> ordinary()\n> ```",
+it.each(["visual", "visual three"])(
+  "shows legacy %s fences as ordinary code",
+  (lang) => {
+    const text = stripVTControlCharacters(
+      mdToAnsi("~~~" + lang + "\n<canvas></canvas>\n~~~", { width: 160 }).join(
+        "\n",
+      ),
     );
-    for (const word of ["secret", "After", "ordinary()"])
-      expect(text).toContain(word);
-  });
-  it.each([
-    ["Before", "---\nAfter"],
-    ["- previous", "- next"],
-    ["|A|B|\n|-|-|\n|1|2|", "After"],
-  ])("keeps a block boundary after %s", (before, after) => {
-    const text = render(before + "\n~~~visual\nsecret\n~~~\n" + after);
-    expect(text).toBe(render(before + "\n\n" + hint + "\n\n" + after));
-  });
-  it("keeps an indented fence separate from a horizontal rule", () => {
-    expect(render("Before\n  ~~~visual\n  secret\n  ~~~\n---\nAfter")).toBe(
-      render("Before\n\n  " + hint + "\n\n---\nAfter"),
-    );
-  });
-  it("hides the source from the first streamed opening line", () => {
-    for (const tail of ["", "\n", "\nsecret", "\nsecret\n`", "\nsecret\n```"])
-      expect(render("```visual" + tail).trim()).toBe(hint);
-  });
-  it.each([
-    "- ```visual\n  secret\n- After",
-    "> ```visual\n> secret\nAfter",
-    "> > ```visual\n> > secret\n> After",
-    "1. step\n\n   ```visual\n   secret\n\nAfter",
-  ])("preserves content beyond the container of %j", (block) => {
-    const text = render(block + "\n\n```js\nordinary()\n```");
-    for (const label of ["secret", "After", "ordinary()"])
-      expect(text).toContain(label);
-    expect(text).not.toContain(hint);
-  });
-  it.each([
-    "```html\nsecret\n```",
-    "```visually\nsecret\n```",
-    "````md\n```visual\nsecret\n```\n````",
-  ])("leaves other code intact: %j", (block) => {
-    expect(render(block)).toContain("secret");
-  });
-});
+    expect(text).toContain("<canvas></canvas>");
+    expect(text).not.toContain("ohbaby serve");
+  },
+);

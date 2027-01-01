@@ -1,6 +1,6 @@
 # 2. 优化方案与改动面
 
-[00](00-discussion.md) 记录已确认的产品范围。本页给出实现建议，[01](01-problem-analysis-and-current-state.md) 列出代码依据，[04](04-test-and-acceptance.md) 规定验收方法。
+[00](00-discussion.md) 记录已确认的产品范围。本页记录实现方案，[01](01-problem-analysis-and-current-state.md) 列出代码依据，[04](04-test-and-acceptance.md) 规定验收方法。
 
 ## 2.1 从一次对话到一份文件
 
@@ -41,10 +41,10 @@
 
 ```markdown
 ## Visuals
-- For an interactive explanation, write a complete, self-contained HTML page (doctype, html, head and body) under visuals/ in this session's scratch directory. Use inline CSS and JavaScript, SVG or Canvas. Keep static diagrams in Mermaid and formulas in LaTeX.
-- For 3D, put <meta name="ohbaby-visual" content="three"> in the head and use the provided global THREE. No add-ons, external requests or browser storage.
-- Make the visual clear, elegant and easy to understand. Design and style its controls to suit it, drawing inspiration from open-source UI libraries if helpful. Keep labels and controls readable on narrow screens. Check calculations at thresholds and on both sides. Round only for display.
-- To revise a visual, read and edit the same file. After creating or updating it, link the file by absolute path in your final answer and explain the key point. If you cannot save it, say so.
+- When an interactive explanation would help, write a complete `.html` page (doctype, html, head, body) with inline CSS and JavaScript under `visuals/` in this session's scratch directory. Use the scratch path given by the environment (the current directory when indicated). If you can't save it there, say so and explain in text. Use Mermaid for static diagrams and LaTeX for formulas.
+- Design the visuals and controls to fit the idea. Feel free to borrow ideas from open-source UI libraries. Keep it clear and readable on narrow screens. Check calculations at and around thresholds, rounding only for display.
+- Draw with SVG or Canvas. For 3D, add `<meta name="ohbaby-visual" content="three">` in the head and use the built-in global `THREE` (no add-ons). The page runs offline. No external resources or browser storage.
+- To revise a visual, read and edit the same file. After saving, link it by absolute path in your final answer and explain the key insight.
 ```
 
 文件名可能对应多张候选图且上下文不能消除歧义时再询问。写入受限时不声称已经生成，不擅自换到项目或临时目录。产品开发、普通网页和用户明确指定的文件任务遵循原任务要求。
@@ -104,7 +104,7 @@
 
 ### 共用一条文档处理路径
 
-1. 只处理 Files 返回的 UTF-8 文本。区分[文件预览的 1 MiB 读取上限](../../../../packages/ohbaby-sdk/src/contract/files.ts#L193)和[脚本运行前的 50,000 字符限制](../../../../apps/ohbaby-web/src/ui/shared/interactive-visual.ts#L18)。后者按注入库之前的源码计算。先沿用现有限制，避免在主线程同步解析 1 MiB 的脚本。超过运行上限但可读取时显示源码和原因。后续依据真实演示的体积和解析耗时再调整。
+1. 只处理 Files 返回的 UTF-8 文本。沿用[文本预览的 1 MiB 读取上限](../../../../packages/ohbaby-sdk/src/contract/files.ts#L193)。Visual 不另数字符，模型无需估算长度。Three.js 在文件读取后加入。
 2. 用已有 parse5 解析完整 HTML。要求有文档声明和明确的 html、head、body 起始标签，不能把解析器为片段自动补的节点当成原文。只认 head 中的依赖声明，按节点位置处理。相同文本出现在注释、脚本、示例代码里都不生效。保留声明、原有样式与脚本顺序，不再把文档套入第二个 body。源文件始终只读。
 3. 运行副本先处理模型脚本和事件处理器的循环检查，再加入现有离线策略、可覆盖的默认排版和启动脚本。策略在任何模型内容之前生效。需要 3D 时才加载 `loadThreeSource()` 返回的经典脚本文本，保留许可声明，放在场景脚本前。不要给库插入循环检查，也不要把 Vite 模块文件本身塞进页面。
 4. 预览只用 `sandbox="allow-scripts"` 的 iframe。沿用宿主页的 `frame-src 'none'`、子页面离线策略和 250 ms 同步循环检查。只接受当前实例的就绪、异常、超时信号，不开放文件或宿主操作。按页面逻辑响应容器尺寸，不设置消息高度上限，不替模型重绘 Canvas。

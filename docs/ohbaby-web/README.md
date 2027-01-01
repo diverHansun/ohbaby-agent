@@ -28,7 +28,7 @@ web 端是 daemon 会话状态的**投影与 adapter**，不持有独立事实�
 | [`session-archive/`](./session-archive/README.md) | Web-only session 归档语义、REST/API 设计、侧边栏交互与实现计划 |
 | [`markdown-mermaid/`](./markdown-mermaid/goals-duty.md) | 助手回答里的 Mermaid 图表：懒加载 Pele、失败退回代码、安全边界与验收（已实施，见 [验收记录](./markdown-mermaid/acceptance.md)） |
 | [`markdown-math/`](./markdown-math/goals-duty.md) | 助手回答里的 LaTeX 公式：五种写法、输出中显示、懒加载 KaTeX、安全边界与验收（已实施，见 [验收记录](./markdown-math/acceptance.md)） |
-| [`inline-visual/`](./inline-visual/goals-duty.md) | 助手回答里的可交互解释图（`visual` 代码块）：SVG、Canvas 和 Three.js，沙箱 iframe 运行，支持源码切换和复制 |
+| [`inline-visual/`](./inline-visual/goals-duty.md) | Visual 会话文件。支持本地与 SSH，在 Files 中预览交互图、查看源码和下载离线 HTML |
 
 ## 版本范围与当前演进
 

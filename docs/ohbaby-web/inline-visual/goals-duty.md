@@ -1,4 +1,14 @@
-# 可交互解释图（visual）：目标与职责
+# Visual 会话文件的目标与职责
+
+模型按需写一份完整的 HTML 到当前会话的 `visuals/`。左侧回答保留讲解和文件链接，右侧 Files 负责展示、操作、源码和下载。追问时直接读改同一个文件，早先的链接也指向最新版本。项目网页保持原有行为。会话 HTML 和 JSONL 导出不额外读取文件。
+
+参见[第二轮实现方案](../../problem-lists/2026-12-31-inline-visual/improve-2/02-optimization-plan-and-change-scope.md)和[测试与验收](../../problem-lists/2026-12-31-inline-visual/improve-2/04-test-and-acceptance.md)。
+
+---
+
+## 首轮内联设计归档
+
+以下记录 2026-12-31 的实现。旧 `visual` 围栏现按普通代码显示，不再运行。
 
 > 状态：设计已定稿，尚未实施（2026-12-31）。
 >

@@ -1,4 +1,14 @@
-# 可交互解释图（visual）：非功能约束
+# Visual 会话文件的运行约束
+
+Files 的文本读取上限为 1 MiB，Visual 不另设字符上限。预览运行在仅允许脚本的隔离 iframe 中。复用离线策略、循环检查、启动超时与错误反馈。循环检查覆盖可解析的脚本和行内事件，无法保证任意 JavaScript 都会在限定时间内结束。Three.js 按需加载。宿主只提供可覆盖的基础排版，页面自行设计控件，并适应侧栏宽度。
+
+参见[第二轮实现方案](../../problem-lists/2026-12-31-inline-visual/improve-2/02-optimization-plan-and-change-scope.md)和[测试与验收](../../problem-lists/2026-12-31-inline-visual/improve-2/04-test-and-acceptance.md)。
+
+---
+
+## 首轮内联设计归档
+
+以下记录 2026-12-31 的实现。旧 `visual` 围栏现按普通代码显示，不再运行。
 
 > 前置：[goals-duty.md](goals-duty.md)、[dfd-interface.md](dfd-interface.md)。
 >

@@ -1250,8 +1250,6 @@ export const de = {
   "shared.sync":
     "Synchronisierung mit deinen Diensten verloren. Lade die Seite neu, falls dies bestehen bleibt.",
   "shared.visual": "Interaktive Grafik",
-  "shared.visualDrawing":
-    "Grafik wird erstellt. Sie erscheint, wenn die Antwort fertig ist.",
   "shared.visualError": "In dieser Grafik ist ein Fehler aufgetreten: {reason}",
   "shared.visualFailed": "Grafik konnte nicht angezeigt werden: {reason}",
   "shared.visualThree": "Three.js konnte nicht geladen werden",
@@ -1262,9 +1260,6 @@ export const de = {
   "shared.visualLoop":
     "Die Darstellung wurde gestoppt, weil eine Schleife zu lange lief.",
   "shared.visualTimeout": "nicht innerhalb von 5 Sekunden gestartet",
-  "shared.visualTooLong": "der Code hat mehr als 50.000 Zeichen",
-  "shared.visualUnfinished":
-    "Die Antwort wurde nicht abgeschlossen, daher gibt es keine Grafik.",
 
   "shell.cleanupUnconfirmed":
     "Beim letzten Beenden konnte ohbaby nicht bestätigen, dass die Bereinigung abgeschlossen wurde. Prüfen Sie den Aufgabenstatus, bevor Sie Aufgaben erneut ausführen.",

@@ -263,12 +263,14 @@ describe("system prompt template assets", () => {
     expect(SUBAGENT_BASE_PROMPT).not.toContain("## Images");
   });
 
-  it("describes inline visuals only to the primary agent", () => {
+  it("describes file-based visuals only to the primary agent", () => {
     const section =
       PRIMARY_BASE_PROMPT.split("## Visuals\n")[1]?.split("\n# Tool Use\n");
     expect(section).toHaveLength(2);
-    expect(section[0]).toContain("`visual`");
-    expect(section[0]).toContain("`visual three`");
+    expect(section[0]).toContain("visuals/");
+    expect(section[0]).toContain('<meta name="ohbaby-visual" content="three">');
+    expect(section[0]).toContain("absolute path");
+    expect(section[0]).not.toContain("visual three");
     expect(SUBAGENT_BASE_PROMPT).not.toContain("## Visuals");
   });
 });
