@@ -139,12 +139,13 @@ describe("ToolCard", () => {
       undefined,
     );
     expect(name()?.textContent).toBe("Ran");
-    expect(
-      app.container.querySelector(".ohb-tool-duration")?.textContent,
-    ).toContain("1m 1s");
+    expect(app.container.querySelector(".ohb-tool-duration")?.textContent).toBe(
+      "Stopped",
+    );
+    expect(app.container.textContent).toContain("1m 1s");
     expect(
       app.container.querySelector("button")?.getAttribute("aria-label"),
-    ).toContain("cancelled");
+    ).toContain("Stopped");
     expect(app.container.textContent).not.toContain("⚠");
     expect(
       app.container.querySelector(".ohb-tool-details")?.textContent,
@@ -299,22 +300,23 @@ describe("ToolCard", () => {
       expect(container.textContent).not.toContain("failed internally");
       expect(
         container.querySelector("button")?.getAttribute("aria-label"),
-      ).toContain(outcome ?? "error");
+      ).toContain(outcome === "cancelled" ? "Stopped" : (outcome ?? "error"));
       expect(container.textContent).not.toContain("⚠");
       act(() => container.querySelector("button")?.click());
       expect(container.textContent).toContain("failed internally");
       if (outcome !== undefined) {
         expect(container.textContent).toContain(`"outcome": "${outcome}"`);
-        expect(container.querySelector(".ohb-tool-duration")?.textContent).toBe(
-          "2s",
-        );
+        expect(
+          [...container.querySelectorAll(".ohb-tool-duration")].at(-1)
+            ?.textContent,
+        ).toBe("2s");
       } else {
         expect(container.textContent).not.toContain('"phase"');
       }
     },
   );
 
-  it.each(["error", "cancelled", "timed-out"] as const)(
+  it.each(["error", "timed-out"] as const)(
     "keeps Bash %s details without the warning decoration",
     (outcome) => {
       const app = mountCard(
@@ -344,6 +346,36 @@ describe("ToolCard", () => {
       act(() => app.container.querySelector("button")?.click());
       expect(app.container.textContent).toContain("real error");
       expect(app.container.textContent).toContain(outcome);
+    },
+  );
+
+  it.each([
+    ["cancelled", "Tool call was cancelled", "Stopped"],
+    ["rejected", "Tool rejected by user: bash", "rejected"],
+  ] as const)(
+    "shows a call the user %s as a quiet end, not a failure",
+    (outcome, error, label) => {
+      const app = mountCard(
+        toolCall({
+          status: "failed",
+          execution: {
+            phase: "ended",
+            createdAt: 1000,
+            phaseStartedAt: 4000,
+            executionStartedAt: 1000,
+            endedAt: 4000,
+            outcome,
+          },
+        }),
+        { callId: "call_bash", error, output: "partial output" },
+      );
+      expect(
+        app.container.querySelector(".ohb-tool-panel")?.classList,
+      ).not.toContain("ohb-tool-red");
+      expect(app.container.querySelector("button")?.textContent).toContain(
+        label,
+      );
+      expect(app.container.textContent).not.toContain(error);
     },
   );
 

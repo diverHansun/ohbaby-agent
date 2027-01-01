@@ -1,7 +1,7 @@
 import { t } from "../../i18n/index.js";
-import type { UiPromptSubmission } from "ohbaby-sdk";
+import { promptEnding, type UiPromptSubmission } from "ohbaby-sdk";
 import type { PromptProjectionModel } from "../conversation/ConversationStream.js";
-import { isExpectedInterruption } from "../conversation/run-process.js";
+import { interruptionText } from "../conversation/ExecutionProgress.js";
 import type { ViewModel } from "./selectors.js";
 
 /** A prompt this browser submitted, tracked until the server-side record takes over. */
@@ -70,22 +70,6 @@ export function localAttemptSessionMatches(
   );
 }
 
-export function isExpectedPromptInterruption(
-  prompt: UiPromptSubmission,
-  view: ViewModel,
-): boolean {
-  if (prompt.error === undefined) return false;
-  const run = view.snapshot?.runs.find(
-    (candidate) =>
-      candidate.id === prompt.runId && candidate.sessionId === prompt.sessionId,
-  );
-  return isExpectedInterruption(
-    prompt.status,
-    prompt.error,
-    run?.terminalReason,
-  );
-}
-
 function imageNames(names: readonly string[] | undefined): {
   readonly imageNames?: readonly string[];
 } {
@@ -125,19 +109,30 @@ export function selectPromptProjection(input: {
       ];
     }
     if (prompt.status === "failed" || prompt.status === "interrupted") {
+      const ending = promptEnding(
+        prompt,
+        prompts,
+        input.view.snapshot?.runs.find((run) => run.id === prompt.runId)
+          ?.terminalReason,
+      );
       return [
         {
           clientRequestId: prompt.clientRequestId,
           createdAt: prompt.createdAt,
-          error: isExpectedPromptInterruption(prompt, input.view)
-            ? undefined
-            : (prompt.error?.message ??
-              (prompt.status === "failed"
-                ? t("run.promptFailed")
-                : t("run.interruptedPrompt"))),
+          error:
+            ending === "failed"
+              ? (prompt.error?.message ?? t("run.promptFailed"))
+              : undefined,
           id: prompt.userMessageId,
           label:
-            prompt.status === "failed" ? t("run.failed") : t("run.interrupted"),
+            ending === undefined
+              ? undefined
+              : ending === "interrupted"
+                ? // Not an error: its reason is the quiet label itself.
+                  ((prompt.error && interruptionText(prompt.error)) ??
+                  prompt.error?.message ??
+                  t("run.interruptedPrompt"))
+                : t(`conversation.${ending}`),
           ...imageNames(prompt.imageNames),
           text: prompt.text,
         },

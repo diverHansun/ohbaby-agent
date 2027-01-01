@@ -1,4 +1,9 @@
-import type { UiMessage, UiToolCall, UiToolResult } from "ohbaby-sdk";
+import {
+  isToolStoppedByUser,
+  type UiMessage,
+  type UiToolCall,
+  type UiToolResult,
+} from "ohbaby-sdk";
 import type { ReasoningViewState } from "../../api/daemon/wire.js";
 import { rowEntries } from "./message-parts.js";
 import { isCompactionMessage } from "./message-text.js";
@@ -91,8 +96,6 @@ export function projectActivityGroups(input: {
   readonly reasoning: Readonly<Partial<Record<string, ReasoningViewState>>>;
   /** The run at work now; every other run has ended. */
   readonly activeRunId?: string;
-  /** Turns whose error line replaces their interruption note. */
-  readonly failedRunIds?: ReadonlySet<string>;
 }): ActivityProjection {
   const groupOf = new Map<string, ActivityGroup>();
   const blank = new Set<string>();
@@ -170,10 +173,7 @@ export function projectActivityGroups(input: {
         live.content,
         runEnded || live.folded,
       );
-    const hideNote =
-      message.runId !== undefined &&
-      input.failedRunIds?.has(message.runId) === true;
-    for (const entry of rowEntries(message, hideNote).entries) {
+    for (const entry of rowEntries(message).entries) {
       const key = activityKey(message.id, entry);
       if (entry.kind === "part") {
         if (entry.part.type === "reasoning")
@@ -248,6 +248,12 @@ export function activityRow(
 export function activityFailures(group: ActivityGroup): number {
   return group.finished.filter((tool) => toolFailed(tool.call, tool.result))
     .length;
+}
+
+export function activityStops(group: ActivityGroup): number {
+  return group.finished.filter((tool) =>
+    isToolStoppedByUser(tool.call, tool.result),
+  ).length;
 }
 
 /** The group's finished calls by kind, in the order each kind first appears. */

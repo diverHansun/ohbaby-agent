@@ -1,6 +1,6 @@
 import { plural, t, useI18n } from "../../i18n/index.js";
 import { ChevronRight, CircleAlert } from "lucide-react";
-import type { UiPromptError, UiRun } from "ohbaby-sdk";
+import type { UiPromptError, UiRun, UiTurnEnding } from "ohbaby-sdk";
 import { type ReactElement, useEffect, useState } from "react";
 import type { ActivityMotion } from "./activity-mark.js";
 import { ActivityMark } from "./ActivityMark.js";
@@ -175,15 +175,17 @@ function FlipNumber({ value }: { readonly value: number }): ReactElement {
 }
 
 /**
- * A turn's end line: total time and, unless it succeeded, how it ended. The
+ * A turn's end line: total time and, when it stopped short, how. The
  * name predates turns by run; it now serves any turn, with or without a prompt
  * (turn-projection 00 P12).
  */
 export function PromptDuration({
   timing,
+  ending,
   disclosure,
 }: {
   readonly timing: TurnTiming;
+  readonly ending?: UiTurnEnding;
   readonly disclosure?: {
     readonly open: boolean;
     readonly controls: string;
@@ -197,13 +199,10 @@ export function PromptDuration({
     timing.startedAt === undefined ? undefined : Date.parse(timing.startedAt),
     Date.parse(timing.endedAt),
   );
-  const status =
-    timing.status === undefined || timing.status === "succeeded"
-      ? ""
-      : `${terminalStatus(timing.status)} · `;
-  const label = timing.recovered
-    ? `${terminalStatus(timing.status ?? "ended")} · ${t("conversation.recovered")}`
-    : status + t("conversation.total", { duration: duration ?? "—" });
+  const time = timing.recovered
+    ? t("conversation.recovered")
+    : t("conversation.total", { duration: duration ?? "—" });
+  const label = ending ? `${t(`conversation.${ending}`)} · ${time}` : time;
   return disclosure ? (
     <div className="ohb-run-header">
       <button
@@ -228,14 +227,17 @@ export function PromptDuration({
 }
 
 /**
- * Why a turn failed, said once at its end and kept with the history: the
- * service's safe reason, plus the HTTP status when there was one, for anyone
- * reporting the problem. Quiet text rather than a card, and nothing to close.
+ * Why a turn failed or was cut off, said at its end until the user sends the
+ * next prompt: the service's safe reason, plus the HTTP status when there was
+ * one, for anyone reporting the problem. Quiet text rather than a card, and
+ * nothing to close. Only a failure carries the error icon.
  */
 export function TurnError({
+  ending,
   error,
   relatedSubagents,
 }: {
+  readonly ending: UiTurnEnding | undefined;
   readonly error: UiPromptError;
   readonly relatedSubagents?: readonly {
     readonly executionId: string;
@@ -246,9 +248,11 @@ export function TurnError({
   const { t } = useI18n();
   return (
     <div className="ohb-turn-error">
-      <CircleAlert size={14} aria-hidden="true" />
+      {ending === "failed" ? (
+        <CircleAlert size={14} aria-hidden="true" />
+      ) : null}
       <p>
-        {error.message}
+        {interruptionText(error) ?? error.message}
         {relatedSubagents?.length ? (
           <small>
             {t("conversation.trigger")}{" "}
@@ -281,15 +285,15 @@ export function TurnError({
   );
 }
 
-function terminalStatus(status: string): string {
-  switch (status) {
-    case "succeeded":
-    case "failed":
-    case "cancelled":
-    case "interrupted":
-    case "ended":
-      return t(`conversation.${status}`);
+/** The app's own words for a cut-off turn; other reasons show as received. */
+export function interruptionText(error: UiPromptError): string | undefined {
+  // A status means the service gave its own reason.
+  if (error.statusCode !== undefined) return undefined;
+  switch (error.code) {
+    case "PROVIDER_STREAM_INTERRUPTED":
+    case "PROCESS_INTERRUPTED":
+      return t("conversation.interrupted");
     default:
-      return status;
+      return undefined;
   }
 }

@@ -341,7 +341,7 @@ describe("message copy buttons", () => {
       ],
       [prompt("run", { status: "cancelled" })],
     );
-    expect(view.textContent).toContain("[Response cancelled by the user.]");
+    expect(view.textContent).not.toContain("[Response cancelled by the user.]");
     const copy = copyButtonsIn(view).get("partial");
     if (!copy) throw new Error("no copy button on the stopped reply");
     await click(copy);

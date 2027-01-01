@@ -8195,9 +8195,12 @@ it("keeps failed command feedback inside the composer and dismisses it accessibl
   expect(app.container.querySelector("textarea")?.value).toBe("next draft");
 });
 
-it.each(["user-stop", "service-shutdown"])(
+it.each([
+  ["user-stop", "Stopped"],
+  ["service-shutdown", "Service shut down"],
+])(
   "keeps an expected %s prompt readable without inline failure before formal message arrives",
-  (reason) => {
+  (reason, label) => {
     const fake = createFakeRuntime({
       snapshot: {
         ...snapshotWithStatus({ kind: "idle" }),
@@ -8217,7 +8220,7 @@ it.each(["user-stop", "service-shutdown"])(
     });
     const app = mountApp(fake.runtime);
     expect(app.container.textContent).toContain("server projected prompt");
-    expect(app.container.textContent).toContain("Interrupted");
+    expect(app.container.textContent).toContain(label);
     expect(app.container.querySelector('[role="alert"]')).toBeNull();
   },
 );

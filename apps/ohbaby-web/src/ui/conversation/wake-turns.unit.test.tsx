@@ -63,7 +63,7 @@ it("keeps a wake-up that failed before writing where it happened", () => {
   expect(times()).toEqual([
     "Total 8s",
     "Total 6s",
-    "failed · Total 5s",
+    "Failed · Total 5s",
     "Total 12s",
   ]);
   const errors = container.querySelectorAll(".ohb-turn-error");

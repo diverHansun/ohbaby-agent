@@ -41,9 +41,9 @@ export function MessageRow(props: {
   readonly reasoning?: ReasoningViewState;
   readonly beforeText?: ReactNode;
   readonly reasoningHidden?: boolean;
-  /** The turn's error line already says why it stopped; skip the app's note. */
-  readonly hideInterruptionNote?: boolean;
   readonly reasoningIdPrefix?: string;
+  /** The turn's end, right under text that breaks off. */
+  readonly afterText?: ReactNode;
   /** The action row under the body (copy, and later Edit and fork). */
   readonly actions?: ReactNode;
   /** A search jump's token for this message: a folded user message opens. */
@@ -70,7 +70,6 @@ export function MessageRow(props: {
       props.message.runId === props.activeRunId);
   const { entries: pairedParts, parts: visibleParts } = rowEntries(
     props.message,
-    props.hideInterruptionNote,
   );
   const imageParts = messageImageParts(props.message);
   const firstText = pairedParts.findIndex(
@@ -246,6 +245,7 @@ export function MessageRow(props: {
           ) : null}
         </div>
       )}
+      {props.afterText}
       {props.actions}
     </article>
   );
@@ -317,11 +317,6 @@ function MessagePart(props: {
           label={
             <>
               {t("conversation.thought")}
-              {props.part.endReason === "interrupted"
-                ? ` · ${t("conversation.interrupted")}`
-                : props.part.endReason === "failed"
-                  ? ` · ${t("conversation.failed")}`
-                  : ""}
               {props.part.saveState === "pending"
                 ? ` · ${t("conversation.saving")}`
                 : props.part.saveState === "failed"

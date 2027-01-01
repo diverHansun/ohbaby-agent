@@ -4,6 +4,7 @@ import { plural, useI18n } from "../../i18n/index.js";
 import {
   activityFailures,
   activityKinds,
+  activityStops,
   type ActivityGroup,
 } from "./activity-groups.js";
 import { shellCleanupUnknown, toolIcon, toolLimits } from "./tool-card.js";
@@ -21,6 +22,7 @@ export function ActivityGroupTitle(props: {
   const { t } = useI18n();
   const { group } = props;
   const failed = activityFailures(group);
+  const stopped = activityStops(group);
   const limits = props.open
     ? ""
     : toolLimits(
@@ -59,6 +61,16 @@ export function ActivityGroupTitle(props: {
               <span className="ohb-activity-kind ohb-activity-failed">
                 {t(`conversation.activity.failed.${plural(failed)}`, {
                   count: failed,
+                })}
+              </span>
+            </>
+          )}
+          {stopped === 0 ? null : (
+            <>
+              {" · "}
+              <span className="ohb-activity-kind">
+                {t(`conversation.activity.stopped.${plural(stopped)}`, {
+                  count: stopped,
                 })}
               </span>
             </>

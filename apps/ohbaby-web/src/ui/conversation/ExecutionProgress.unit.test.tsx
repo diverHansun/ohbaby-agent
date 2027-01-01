@@ -19,9 +19,9 @@ it("shows the result and total, and never times a recovered closure", () => {
   };
   try {
     act(() => {
-      root.render(<PromptDuration timing={timing} />);
+      root.render(<PromptDuration timing={timing} ending="stopped" />);
     });
-    expect(container.textContent).toBe("interrupted · Total 2s");
+    expect(container.textContent).toBe("Stopped · Total 2s");
     act(() => {
       root.render(
         <PromptDuration timing={{ ...timing, status: "succeeded" }} />,

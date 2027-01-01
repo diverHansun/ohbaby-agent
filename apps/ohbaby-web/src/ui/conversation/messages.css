@@ -477,6 +477,20 @@
   margin: 4px 0 16px;
 }
 
+/* Under an answer that breaks off: part of the text, above its actions. */
+.ohb-message > .ohb-prompt-duration {
+  margin: 10px 0 4px;
+}
+
+.ohb-message > .ohb-turn-error {
+  margin: 4px 0;
+}
+
+/* Without an end line between them, thinking needs its own gap to the text. */
+.ohb-reasoning + .ohb-markdown {
+  margin-top: 10px;
+}
+
 /* A failed turn's reason: one quiet line where the turn ends, not a card. */
 .ohb-turn-error {
   align-items: flex-start;

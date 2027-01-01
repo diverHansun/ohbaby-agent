@@ -10,11 +10,12 @@ import {
   TriangleAlert,
   Wrench,
 } from "lucide-react";
-import type {
-  UiMessagePart,
-  UiToolCall,
-  UiToolExecution,
-  UiToolResult,
+import {
+  isToolStoppedByUser,
+  type UiMessagePart,
+  type UiToolCall,
+  type UiToolExecution,
+  type UiToolResult,
 } from "ohbaby-sdk";
 import type { ReactElement } from "react";
 import { useContext, useState } from "react";
@@ -82,10 +83,12 @@ export function pairToolParts(
   });
 }
 
+/** A call the user stopped or declined did not fail (`isToolStoppedByUser`). */
 export function toolFailed(
   call: UiToolCall | undefined,
   result: UiToolResult | undefined,
 ): boolean {
+  if (isToolStoppedByUser(call, result)) return false;
   const outcome = (result?.execution ?? call?.execution)?.outcome;
   return (
     call?.status === "failed" ||
@@ -131,6 +134,7 @@ export function ToolCard(props: {
       execution={execution}
       duration={duration}
       abnormal={abnormal ?? (failed ? "error" : undefined)}
+      failed={failed}
       accent={failed ? "red" : toolAccent(props.call.name)}
       input={JSON.stringify(props.call.input, null, 2)}
       onToggle={() => {
@@ -163,6 +167,7 @@ export function OrphanToolResultCard(props: {
   const toolKey = props.result.callId;
   const open = tools ? (tools.get(toolKey) ?? false) : localOpen;
   const execution = props.result.execution;
+  const failed = toolFailed(undefined, props.result);
   const duration = useExecutionDuration(
     toolKey,
     execution?.executionStartedAt,
@@ -178,8 +183,9 @@ export function OrphanToolResultCard(props: {
             ? "error"
             : undefined
       }
+      failed={failed}
       duration={duration}
-      accent={toolFailed(undefined, props.result) ? "red" : "green"}
+      accent={failed ? "red" : "green"}
       onToggle={() => {
         tools?.set(toolKey, !open);
         setOpen((value) => !value);
@@ -228,6 +234,7 @@ function ToolPanel(props: {
   readonly execution?: UiToolExecution;
   readonly duration?: string;
   readonly abnormal?: Exclude<UiToolExecution["outcome"], "success">;
+  readonly failed: boolean;
   readonly accent: "blue" | "gold" | "green" | "red";
   readonly input?: string;
   readonly onToggle: () => void;
@@ -254,7 +261,12 @@ function ToolPanel(props: {
           result.callId !== props.placement?.sshPromptCallId
         ? result.error?.split("\n", 1)[0]
         : undefined;
-  const Icon = props.abnormal ? TriangleAlert : toolIcon(props.name);
+  const Icon = props.failed ? TriangleAlert : toolIcon(props.name);
+  const outcome =
+    props.abnormal &&
+    t(
+      `conversation.${props.abnormal === "cancelled" ? "stopped" : props.abnormal}`,
+    );
   return (
     <div
       className={`ohb-tool-panel ohb-tool-${props.accent}${props.placement?.className ?? ""}`}
@@ -263,7 +275,7 @@ function ToolPanel(props: {
     >
       <button
         aria-expanded={props.open}
-        aria-label={`${props.title}${props.abnormal ? ` · ${t(`conversation.${props.abnormal}`)}` : ""}`}
+        aria-label={`${props.title}${outcome ? ` · ${outcome}` : ""}`}
         onClick={props.onToggle}
         type="button"
       >
@@ -272,6 +284,10 @@ function ToolPanel(props: {
           {props.title}
         </span>
         <span className="ohb-tool-summary">{props.summary}</span>
+        {/* A failure has its colour and icon; a stop only has this word. */}
+        {outcome && !props.failed ? (
+          <span className="ohb-tool-duration">{outcome}</span>
+        ) : null}
         {/* Under a second there is nothing to tell. */}
         {props.duration === undefined || props.duration === "0s" ? null : (
           <span className="ohb-tool-duration">{props.duration}</span>

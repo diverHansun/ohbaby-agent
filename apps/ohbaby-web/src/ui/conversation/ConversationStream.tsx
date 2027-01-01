@@ -20,16 +20,18 @@ import type {
   UiPromptError,
   UiPromptSubmission,
   UiRun,
+  UiTurnEnding,
   UiUnconsumedSteer,
   UiWebCommandCatalog,
 } from "ohbaby-sdk";
-import { listRetriedAttemptIds } from "ohbaby-sdk";
+import { listRetriedAttemptIds, promptEnding } from "ohbaby-sdk";
 import type { ReactNode } from "react";
 import type { ReasoningViewState } from "../../api/daemon/wire.js";
 import {
   RunStatusRow,
   TurnError,
   PromptDuration,
+  interruptionText,
 } from "./ExecutionProgress.js";
 import {
   LoaderCircle,
@@ -69,11 +71,7 @@ import {
   SshAccessPrompt,
   useSshPromptAccess,
 } from "../ssh/SshAccessPrompt.js";
-import {
-  isExpectedInterruption,
-  projectRunProcesses,
-  type RunProcess,
-} from "./run-process.js";
+import { projectRunProcesses, type RunProcess } from "./run-process.js";
 import { isNearBottom, scrollToBottom, scrollsNested } from "./streamScroll.js";
 
 export interface PromptProjectionModel {
@@ -396,9 +394,8 @@ export function ConversationStream(props: {
   const beforeProcess = new Map<string, RunProcess[]>();
   const terminalAfter = new Map<string, RunProcess[]>();
   const processOwners = new Map<string, RunProcess>();
-  // A failed turn's reason closes the turn, after its last message.
+  // Why a turn failed or was cut off closes it, after its last message.
   const errorAfter = new Map<string, RunProcess[]>();
-  const failedRunIds = new Set<string>();
   let previousAnchor: string | undefined;
   const leadingProcesses: RunProcess[] = [];
   for (const process of processes) {
@@ -407,14 +404,16 @@ export function ConversationStream(props: {
     if (anchor) previousAnchor = anchor;
     else leadingProcesses.push(process);
     if (anchor) {
-      const map = process.answerId ? beforeAnswer : terminalAfter;
+      // A turn that stopped short says so where its text breaks off.
+      const map =
+        process.answerId &&
+        (process.timing.status ?? "succeeded") === "succeeded"
+          ? beforeAnswer
+          : terminalAfter;
       map.set(anchor, [...(map.get(anchor) ?? []), process]);
     }
-    if (process.error) {
-      failedRunIds.add(process.runId);
-      if (anchor)
-        errorAfter.set(anchor, [...(errorAfter.get(anchor) ?? []), process]);
-    }
+    if (process.error && anchor)
+      errorAfter.set(anchor, [...(errorAfter.get(anchor) ?? []), process]);
     if (process.foldable) {
       const start = process.processIds.at(0) ?? process.answerId;
       if (start)
@@ -428,7 +427,6 @@ export function ConversationStream(props: {
   const [openTools, setOpenTools] = useState<ReadonlySet<string>>(new Set());
   const activity = projectActivityGroups({
     activeRunId: props.isRunning ? props.activeRun?.id : undefined,
-    failedRunIds,
     messages: timelineItems.flatMap((item) =>
       item.kind === "message" ? [item.message] : [],
     ),
@@ -473,27 +471,35 @@ export function ConversationStream(props: {
   };
   // A prompt that failed before its turn could form still answers under its message.
   const turnRunIds = new Set(processes.map((process) => process.runId));
-  const promptErrorAfter = new Map<string, UiPromptError>();
+  const promptErrorAfter = new Map<
+    string,
+    { readonly ending: UiTurnEnding; readonly error: UiPromptError }
+  >();
   for (const prompt of props.prompts) {
     if (
       prompt.sessionId !== props.sessionId ||
       prompt.error === undefined ||
-      (prompt.status !== "failed" && prompt.status !== "interrupted") ||
-      (prompt.runId !== undefined && turnRunIds.has(prompt.runId)) ||
-      isExpectedInterruption(
-        prompt.status,
-        prompt.error,
-        props.runs?.find((run) => run.id === prompt.runId)?.terminalReason,
-      )
+      (prompt.runId !== undefined && turnRunIds.has(prompt.runId))
     )
       continue;
-    promptErrorAfter.set(prompt.userMessageId, prompt.error);
+    const ending = promptEnding(
+      prompt,
+      props.prompts,
+      props.runs?.find((run) => run.id === prompt.runId)?.terminalReason,
+    );
+    if (ending === "failed" || ending === "interrupted")
+      promptErrorAfter.set(prompt.userMessageId, {
+        ending,
+        error: prompt.error,
+      });
   }
   // A failure is announced once, and only for a turn seen running here;
   // failures already in the history when it loads stay quiet.
   const latestFailure = processes.filter((process) => process.error).at(-1);
   const failedRunId = latestFailure?.runId;
-  const failureMessage = latestFailure?.error?.message;
+  const failureMessage =
+    latestFailure?.error &&
+    (interruptionText(latestFailure.error) ?? latestFailure.error.message);
   const activeRunId = props.isRunning ? props.activeRun?.id : undefined;
   const watchedRunId = useRef<string | undefined>(undefined);
   const [failureAnnouncement, setFailureAnnouncement] = useState("");
@@ -734,12 +740,16 @@ export function ConversationStream(props: {
   const focusedProcessElement = useRef<HTMLElement | null>(null);
   const handledAnchor = useRef<string | undefined>(undefined);
   const toggleAnchor = useRef<{ id: string; offset: number } | null>(null);
-  const renderPromptError = (error: UiPromptError | undefined): ReactNode =>
-    error ? <TurnError error={error} /> : null;
+  const renderPromptError = (messageId: string): ReactNode => {
+    const problem = promptErrorAfter.get(messageId);
+    return problem ? <TurnError {...problem} /> : null;
+  };
   const renderTurnError = (process: RunProcess): ReactNode =>
-    process.error ? (
+    // The end line already has the app's own words for a cut-off turn.
+    process.error && !interruptionText(process.error) ? (
       <TurnError
         key={`error:${process.runId}`}
+        ending={process.ending}
         error={process.error}
         relatedSubagents={props.resultSources?.filter(
           (source) => source.runId === process.runId,
@@ -821,6 +831,7 @@ export function ConversationStream(props: {
       <PromptDuration
         key={process.runId}
         timing={process.timing}
+        ending={process.ending}
         disclosure={
           process.foldable
             ? {
@@ -841,6 +852,18 @@ export function ConversationStream(props: {
         }
       />
     );
+  };
+  /**
+   * How the turns anchored to a message ended and why. Under an answer that
+   * breaks off it belongs to the text, above the message's actions.
+   */
+  const turnEnd = (id: string, inAnswer: boolean): ReactNode[] => {
+    const here = (process: RunProcess): boolean =>
+      (process.answerId === id) === inAnswer;
+    return [
+      ...(terminalAfter.get(id) ?? []).filter(here).map(renderDuration),
+      ...(errorAfter.get(id) ?? []).filter(here).map(renderTurnError),
+    ];
   };
   /** Everything in the row is folded away and nothing else hangs under it. */
   const isEmptyRow = (id: string): boolean =>
@@ -1368,10 +1391,6 @@ export function ConversationStream(props: {
                       )?.state
                     }
                     reasoning={props.reasoningByMessageId[item.message.id]}
-                    hideInterruptionNote={
-                      item.message.runId !== undefined &&
-                      failedRunIds.has(item.message.runId)
-                    }
                     reasoningIdPrefix={`${messageDomId(item.message.id)}-reasoning`}
                     reasoningHidden={(
                       beforeAnswer.get(item.message.id) ?? []
@@ -1379,6 +1398,7 @@ export function ConversationStream(props: {
                     beforeText={(beforeAnswer.get(item.message.id) ?? [])
                       .filter((process) => !process.foldable)
                       .map(renderDuration)}
+                    afterText={turnEnd(item.message.id, true)}
                     actions={messageActions(item.message)}
                     expandSignal={
                       props.anchorMessageId === item.message.id
@@ -1387,12 +1407,11 @@ export function ConversationStream(props: {
                     }
                   />
                 )}
-                {(terminalAfter.get(item.message.id) ?? []).map(renderDuration)}
+                {turnEnd(item.message.id, false)}
                 {undoRevert && undoAfterId === item.message.id
                   ? undoRow()
                   : null}
-                {(errorAfter.get(item.message.id) ?? []).map(renderTurnError)}
-                {renderPromptError(promptErrorAfter.get(item.message.id))}
+                {renderPromptError(item.message.id)}
               </div>
             </Fragment>
           ) : (

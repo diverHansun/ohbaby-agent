@@ -8,6 +8,7 @@ import type {
 import { describe, expect, it } from "vitest";
 import {
   activityFailures,
+  activityStops,
   activityHidden,
   activityKinds,
   activityRow,
@@ -210,7 +211,7 @@ describe("projectActivityGroups", () => {
     expect(activityRow(projection, () => true, "2").empty).toBe(true);
   });
 
-  it("counts failures as the cards do (T7)", () => {
+  it("counts failures and stops as the cards do (T7)", () => {
     const outcome = (value: UiToolExecution["outcome"]): UiToolExecution =>
       execution({ endedAt: 1, outcome: value, phase: "ended" });
     const { groups } = project([
@@ -219,12 +220,22 @@ describe("projectActivityGroups", () => {
         ...tool("error", "read", {}, { error: "ENOENT" }),
         ...tool("timeout", "bash", {}, { execution: outcome("timed-out") }),
         ...tool("cancel", "bash", {}, { execution: outcome("cancelled") }),
-        ...tool("reject", "bash", {}, { execution: outcome("rejected") }),
+        ...tool("denied", "bash", {}, { execution: outcome("rejected") }),
+        ...tool(
+          "declined",
+          "bash",
+          {},
+          {
+            error: "Tool rejected by user: bash",
+            execution: outcome("rejected"),
+          },
+        ),
         ...tool("legacy", "bash", {}, null, { status: "failed" }),
       ]),
     ]);
-    expect(groups[0].finished).toHaveLength(6);
-    expect(activityFailures(groups[0])).toBe(5);
+    expect(groups[0].finished).toHaveLength(7);
+    expect(activityFailures(groups[0])).toBe(4);
+    expect(activityStops(groups[0])).toBe(2);
   });
 
   it.each([
@@ -299,7 +310,7 @@ describe("projectActivityGroups", () => {
     expect([...groups[0].exposed]).toEqual([groups[0].tools[2].key]);
   });
 
-  it("skips an interruption note its turn's error replaces", () => {
+  it("never shows the interruption note kept for the model", () => {
     const messages = [
       step("1", [
         ...tool("a"),
@@ -311,10 +322,7 @@ describe("projectActivityGroups", () => {
       ]),
       step("2", tool("b")),
     ];
-    expect(project(messages).calls).toEqual([]);
-    expect(project(messages, { failedRunIds: new Set(["run"]) }).calls).toEqual(
-      [["a", "b"]],
-    );
+    expect(project(messages).calls).toEqual([["a", "b"]]);
   });
 
   it("leaves a call at work to the status row until it ends (T23)", () => {

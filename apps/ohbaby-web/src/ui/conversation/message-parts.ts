@@ -78,19 +78,17 @@ export function filterTodoToolMessages(
   });
 }
 
-/** The parts a row draws in order, each call paired with its result. */
-export function rowEntries(
-  message: UiMessage,
-  hideInterruptionNote = false,
-): {
+/**
+ * The parts a row draws in order, each call paired with its result. The note
+ * the service saves on a cut-off reply is for the model; people read the
+ * turn's end line.
+ */
+export function rowEntries(message: UiMessage): {
   readonly parts: readonly UiMessagePart[];
   readonly entries: readonly PairedToolPart[];
 } {
   const parts = filterTodoToolParts(message.parts).filter(
-    (part) =>
-      !(
-        hideInterruptionNote && part.metadata?.kind === "lifecycle-interruption"
-      ),
+    (part) => part.metadata?.kind !== "lifecycle-interruption",
   );
   return {
     entries: pairToolParts(parts.filter((part) => part.type !== "image")),
