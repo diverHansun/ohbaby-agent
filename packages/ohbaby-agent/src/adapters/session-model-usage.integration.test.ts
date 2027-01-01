@@ -61,9 +61,11 @@ it("refreshes final usage after a compact-window edit and applies the new limit 
                     await updateModelEntry("a", {
                       autoCompactWindowTokens: 40_000,
                     });
-                    textDelta = " word".repeat(36_000);
-                  } else if (request.purpose === "context-summary")
+                  }
+                  if (request.purpose === "context-summary")
                     textDelta = "compact checkpoint marker";
+                  else if (calls.length <= 3)
+                    textDelta = " word".repeat(36_000);
                 }
                 yield { textDelta, finishReason: "stop" };
               })(),
@@ -90,6 +92,14 @@ it("refreshes final usage after a compact-window edit and applies the new limit 
       "compact checkpoint marker",
     );
     expect(calls[2].maxTokens).toBe(8192);
+
+    expect(
+      (await client.getContextWindowUsage({ sessionId }))?.currentTokens,
+    ).toBeGreaterThan(36_000);
+    await updateModelEntry("a", { autoCompactWindowTokens: null });
+    const last = await client.submitPromptAndWait("once more", { sessionId });
+    expect(last.prompt.status).toBe("succeeded");
+    expect(calls.slice(3).map((c) => c.purpose)).toEqual(["agent-step"]);
   } finally {
     await client.dispose();
     vi.unstubAllEnvs();
