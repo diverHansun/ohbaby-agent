@@ -1233,15 +1233,15 @@ export const es = {
   "shared.sync":
     "Se perdió la sincronización con tus servicios. Recarga la página si no se soluciona.",
   "shared.visual": "Gráfico interactivo",
-  "shared.visualDrawing": "Dibujando. Se mostrará cuando termine la respuesta.",
   "shared.visualError": "Algo falló en este gráfico: {reason}",
   "shared.visualFailed": "No se pudo mostrar el gráfico: {reason}",
   "shared.visualThree": "no se pudo cargar Three.js",
+  "shared.visualInvalid": "Documento HTML incompleto",
+  "panel.visualInterrupted":
+    "Interrumpido. Actualiza los archivos para ver el dibujo más reciente.",
+  "panel.visualPrevious": "Se muestra la última vista previa correcta",
   "shared.visualLoop": "Se detuvo el dibujo porque un bucle tardó demasiado.",
   "shared.visualTimeout": "no se inició en 5 segundos",
-  "shared.visualTooLong": "el código supera los 50.000 caracteres",
-  "shared.visualUnfinished":
-    "La respuesta no terminó, así que no se generó el gráfico.",
 
   "shell.cleanupUnconfirmed":
     "La última vez que se cerró, ohbaby no pudo confirmar que la limpieza hubiera terminado. Comprueba el estado de las tareas antes de volver a ejecutarlas.",

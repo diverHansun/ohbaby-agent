@@ -26,7 +26,7 @@ export function formatFileSize(bytes: number): string {
 // The server previews these as images; SVG comes back as its source text.
 const IMAGE = /\.(png|jpe?g|gif|webp)$/iu;
 const CODE =
-  /\.(ts|tsx|js|jsx|mjs|cjs|json|py|rb|go|rs|java|kt|swift|c|h|cpp|cs|php|sh|zsh|bash|sql|html|svg|css|scss|ya?ml|toml|xml)$/iu;
+  /\.(ts|tsx|js|jsx|mjs|cjs|json|py|rb|go|rs|java|kt|swift|c|h|cpp|cs|php|sh|zsh|bash|sql|html|svg|css|scss|ya?ml|toml|xml|mmd|mermaid)$/iu;
 const TEXT = /\.(md|markdown|txt|log|csv|tsv|output|diff|patch)$/iu;
 
 /** A row icon guessed from the name; the server decides what can be shown. */
@@ -37,7 +37,34 @@ export function fileIcon(name: string): LucideIcon {
   return File;
 }
 
-/** Markdown renders by default; its source stays one click away. */
-export function isMarkdown(name: string): boolean {
-  return /\.(md|markdown)$/iu.test(name);
+/**
+ * A page the model made for this chat: an HTML file under the session root's
+ * own `visuals/`. The place decides, never the name or the content, so other
+ * HTML is never run.
+ */
+export function isVisualFile(ref: {
+  readonly root: string;
+  readonly path: string;
+}): boolean {
+  const parts = ref.path.split("/");
+  return (
+    ref.root === "session" &&
+    parts.length > 1 &&
+    parts[0] === "visuals" &&
+    parts.every((part) => part !== "" && part !== "." && part !== "..") &&
+    ref.path.endsWith(".html")
+  );
+}
+
+/**
+ * Text files that render by default; their source stays one click away.
+ * Anything else, HTML included, shows as source.
+ */
+export function renderedKind(
+  name: string,
+): "markdown" | "svg" | "mermaid" | undefined {
+  if (/\.(md|markdown)$/iu.test(name)) return "markdown";
+  if (/\.svg$/iu.test(name)) return "svg";
+  if (/\.(mmd|mermaid)$/iu.test(name)) return "mermaid";
+  return undefined;
 }

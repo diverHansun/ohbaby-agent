@@ -9,6 +9,13 @@ it.each([
   ["a panel beside the chat", 1_400, { aside: "files" }, false],
   ["a maximized panel", 1_400, { aside: "files", asideExpanded: true }, true],
   ["a panel in a narrow window", 800, { aside: "files" }, true],
+  ["an unseen preview", 800, { aside: "files", asidePreparing: true }, false],
+  [
+    "a pending expanded preview",
+    1400,
+    { aside: "files", asidePreparing: true, asideExpanded: true },
+    false,
+  ],
   ["a blocking layer", 1_400, { blocking: "offline" }, true],
 ])(
   "tells the sidebar whether %s covers the chat",

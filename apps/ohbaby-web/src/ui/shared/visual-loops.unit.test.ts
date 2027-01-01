@@ -1,6 +1,6 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { buildVisualDocument } from "./visual-document.js";
+import { buildVisualPreview } from "./visual-file-page.js";
 import { guardVisualLoops } from "./visual-loops.js";
 
 function scripts(html: string): string[] {
@@ -57,12 +57,10 @@ describe("visual loop checks", () => {
   });
 
   it("resets the time budget between frames and interrupts a busy turn", () => {
-    const html = buildVisualDocument({
-      code: guardVisualLoops(
-        "<script>function frame() { for (let i=0;i<48;i++) step(); }</script>",
-      ),
-      theme: { fontUi: "sans-serif", text: "black" },
-    });
+    const html = buildVisualPreview(
+      "<script>function frame() { for (let i=0;i<48;i++) step(); }</script>",
+      0,
+    );
     let now = 0;
     let cost = 1;
     let flush = (): void => undefined;

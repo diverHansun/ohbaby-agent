@@ -34,6 +34,8 @@ export function AppShell(props: {
   readonly main: ReactNode;
   /** The right panel; undefined while it is closed. */
   readonly aside?: ReactNode;
+  /** The panel only prepares a page unseen; the chat stays as if it were closed. */
+  readonly asidePreparing?: boolean;
   /** The right panel covers the main area, like a maximized pane. */
   readonly asideExpanded?: boolean;
   readonly overlays?: ReactNode;
@@ -75,14 +77,14 @@ export function AppShell(props: {
       document.removeEventListener("keydown", shortcut);
     };
   }, [props.onSearch]);
+  const asideOpen = props.aside !== undefined && props.asidePreparing !== true;
   const blocked = props.blocking !== undefined && props.blocking !== null;
   // Below 1024px or when expanded the right panel covers the chat.
   const mainCovered =
-    blocked ||
-    (props.aside !== undefined && (narrow || props.asideExpanded === true));
+    blocked || (asideOpen && (narrow || props.asideExpanded === true));
   return (
     <div
-      className={`ohb-shell${sidebarOpen ? " is-sidebar-open" : ""}${props.aside !== undefined && props.asideExpanded ? " is-aside-expanded" : ""}`}
+      className={`ohb-shell${sidebarOpen ? " is-sidebar-open" : ""}${asideOpen && props.asideExpanded ? " is-aside-expanded" : ""}`}
     >
       <div className="ohb-shell-sidebar" inert={!sidebarOpen || blocked}>
         {props.renderSidebar(close, dismissDrawer, mainCovered)}

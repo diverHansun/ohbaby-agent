@@ -13,8 +13,6 @@ import { markdownMessages } from "./mock-markdown.js";
 import { recallStep } from "./mock-recall.js";
 import { wakeTurnChat, type WakeTurnStage } from "./mock-wake-turns.js";
 import { skillMessages, skillPrompts } from "./mock-skill-messages.js";
-import { VISUAL_LOOP_SAMPLE, visualMessages } from "./mock-visual.js";
-import VISUAL_THREE_SAMPLE from "./mock-visual-three.md?raw";
 
 /**
  * Dev-only scenarios for `vite dev` with `?mock=<name>` (06 §5). improve-1 ships
@@ -1265,38 +1263,4 @@ export const mockScenarios: Readonly<Record<string, () => MockScenario>> = {
       ...typicalSessions(),
     ]),
   }),
-  /** Interactive visuals and their failures; `&stream=1` replays them. */
-  ...Object.fromEntries(
-    [
-      { name: "visual", messages: visualMessages },
-      {
-        name: "visual-loop",
-        messages: (): readonly UiMessage[] =>
-          markdownMessages(VISUAL_LOOP_SAMPLE),
-      },
-      {
-        name: "visual-three",
-        messages: (): readonly UiMessage[] =>
-          markdownMessages(VISUAL_THREE_SAMPLE),
-      },
-    ].map(({ name, messages }) => [
-      name,
-      (): MockScenario => ({
-        snapshot: {
-          ...base,
-          activeSessionId: "visual_session",
-          sessions: [
-            session("visual_session", "可交互的图", 1, messages()),
-            ...history,
-          ],
-        },
-        workspace,
-        model,
-        sessions: byRecency([
-          globalRow("visual_session", "可交互的图", 1, agentWorkspace),
-          ...typicalSessions(),
-        ]),
-      }),
-    ]),
-  ),
 };

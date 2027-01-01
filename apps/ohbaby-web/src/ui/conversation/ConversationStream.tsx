@@ -1177,20 +1177,8 @@ export function ConversationStream(props: {
         maybeLoadEarlier(element, true);
       } else markUserScroll();
     };
-    /**
-     * How far the user scrolled over a visual. Its iframe takes the wheel and
-     * pointer events, so this page may see only the scroll itself.
-     * `readingPosition.top` already holds every position the page set, so
-     * while the stream has a visual, the rest is the user's.
-     */
-    const visualScroll = (): number => {
-      const moved = element.scrollTop - readingPosition.top;
-      // Following the newest output moves down by itself.
-      if (moved === 0 || (stickToBottomRef.current && moved > 0)) return 0;
-      return element.querySelector(".ohb-visual-frame iframe") ? moved : 0;
-    };
     const onScroll = (): void => {
-      let movedUp = element.scrollTop < lastTop;
+      const movedUp = element.scrollTop < lastTop;
       const maxTop = element.scrollHeight - element.clientHeight;
       // Folding can move the viewport up even after a click or wheel at the
       // bottom. The old position no longer fits the shortened stream.
@@ -1200,12 +1188,6 @@ export function ConversationStream(props: {
         isNearBottom(element)
       ) {
         userScroll = false;
-      } else {
-        const moved = visualScroll();
-        if (moved !== 0) {
-          userScroll = true;
-          movedUp = moved < 0;
-        }
       }
       lastTop = element.scrollTop;
       // Only a user scroll heading down can re-arm following.

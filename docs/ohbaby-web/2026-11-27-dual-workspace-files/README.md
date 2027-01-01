@@ -2,6 +2,12 @@
 
 本目录按 `plan-frontend-design` **精简模式**撰写，覆盖 `apps/ohbaby-web` 右侧栏 `Files` 面板升级（Stage 3）的行为、布局、交互、接口映射与前端验收口径。原 Stage 4（右键 `Attach as context (@)`）和 `Open in > Terminal` 已于 2026-11-28 移出本期，见 [00 §5 变更记录](00-goal-duty.md#5-变更记录)。
 
+## 图形文件预览（2027-01-01）
+
+当前会话的 `visuals/*.html` 支持交互预览和单文件下载，子目录同样适用。模型在最终回答中给出链接后，宽屏空闲时可自动展示。源码始终取自本地或 SSH 会话文件，下载时再打包 Three.js。普通 HTML 只看源码。独立 SVG 用图片预览，`.mmd` 和 `.mermaid` 复用会话图表渲染器。三类预览都能切换到源码，带行号的链接直接定位源码。
+
+详见 [Visual 展示流程](../inline-visual/architecture.md) 和 [验收记录](../../problem-lists/2026-12-31-inline-visual/improve-2/04-test-and-acceptance.md)。下文记录初版 Files 设计。
+
 ## 双向关联文档
 
 - **议题总纲与棕场计划（`plan-code-improvement`）**：[docs/problem-lists/2026-11-27-dual-workspace-files/README.md](../../problem-lists/2026-11-27-dual-workspace-files/README.md)（对应 [02 优化方案](../../problem-lists/2026-11-27-dual-workspace-files/improve-1/02-optimization-plan-and-change-scope.md) Stage 3）

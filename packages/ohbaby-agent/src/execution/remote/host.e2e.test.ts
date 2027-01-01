@@ -2295,6 +2295,40 @@ it("managed SSH tools and Files share only the owning session's scratch", async 
   };
   const files = await sshFiles(lease, { sessionId: "main" }, signal);
   expect(files.directory).toBe(scratch);
+  // Session pages are created under a new subdirectory and edited in place.
+  const page = join(scratch, "visuals", "spring.html");
+  await trackCommitLock(
+    join("sessions", "main", "scratch", "visuals", "spring.html"),
+    home,
+  );
+  const visual = { workspace: "pi", file_path: page };
+  const originalPage =
+    "<!doctype html><html><head></head><body>v1</body></html>";
+  const created = await execute("create-visual", "write", {
+    ...visual,
+    content: originalPage,
+  });
+  expect(created.status, created.error?.message).toBe("success");
+  expect((await execute("read-visual", "read", visual)).output).toContain(
+    originalPage,
+  );
+  const updated = await execute("revise-visual", "edit", {
+    ...visual,
+    old_string: "v1",
+    new_string: "v2",
+  });
+  expect(updated.status, updated.error?.message).toBe("success");
+  const revised = await files.files.readBounded({
+    filePath: page,
+    limit: 1024,
+    label: "Preview",
+  });
+  expect(Buffer.from(revised).toString()).toBe(
+    originalPage.replace("v1", "v2"),
+  );
+  await expect(stat(join(root, "visuals"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
   expect(
     Buffer.from(
       await files.files.readBounded({

@@ -43,6 +43,7 @@ export interface FilesTabState {
     readonly line?: number;
     /** Increments on each line jump so re-clicking the same line scrolls again. */
     readonly jumpToken?: number;
+    readonly source?: boolean;
   };
   /** A chat link whose scope couldn't be loaded. */
   readonly outside?: {

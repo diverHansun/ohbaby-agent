@@ -5,12 +5,13 @@ import type {
   UiBackendClient,
 } from "ohbaby-sdk";
 import type { TerminalApi } from "../../api/daemon/terminals.js";
-import type { ReactElement } from "react";
+import type { ComponentType, ReactElement } from "react";
 import type { SubagentReadingCache } from "../session/SubagentConversationBody.js";
 import type { SidePageTab, SidePanelTab } from "./side-pages.js";
 import type { ViewerAction } from "./files/FileViewer.js";
 import type { FilesStore } from "./files/files-store.js";
 import { FilesView } from "./files/FilesView.js";
+import type { VisualPreviewProps } from "./files/VisualStage.js";
 import { SubagentsPage } from "./subagents/SubagentsPage.js";
 import { TerminalPage } from "./terminal/TerminalPage.js";
 import type { SideChatConnection } from "../../runtime/side-chat.js";
@@ -22,7 +23,7 @@ import {
 } from "../shared/background-tasks.js";
 import { BackgroundTasksPage } from "./background-tasks/BackgroundTasksPage.js";
 import { BrowserPage } from "./browser/BrowserPage.js";
-import type { SidePanelControls } from "./use-side-panel.js";
+import type { SidePanelControls, StagedFile } from "./use-side-panel.js";
 
 /** What the Files pages share; the shell keeps it (dual-workspace-files 06 §2.2). */
 export interface FilesPageContext {
@@ -40,6 +41,13 @@ export interface FilesPageContext {
   ) => void;
   readonly onCopy?: (text: string) => void;
   readonly onDownload: (ref: ViewerAction) => void;
+  /** Runs this chat's Visuals; absent, they show as source like other HTML. */
+  readonly visualPreview?: ComponentType<VisualPreviewProps>;
+  /** The Visual that is starting unseen (see `SidePanelControls.stageFile`). */
+  readonly staged?: StagedFile;
+  /** The whole panel is still unseen, so its page reads and writes nothing. */
+  readonly preparing?: boolean;
+  readonly onStaged?: (id: string, failure?: string) => void;
 }
 
 /** What pages may need from the app; each page takes only its part. */
@@ -190,6 +198,14 @@ export function SidePanelPage(props: {
           onOpenIn={context.files.onOpenIn}
           onCopy={context.files.onCopy}
           onDownload={context.files.onDownload}
+          visualPreview={context.files.visualPreview}
+          staged={
+            context.files.staged?.tabId === tab.id
+              ? context.files.staged
+              : undefined
+          }
+          preparing={context.files.preparing}
+          onStaged={context.files.onStaged}
         />,
       );
     }

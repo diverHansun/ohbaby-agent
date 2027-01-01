@@ -1175,15 +1175,15 @@ export const en = {
   "shared.sync":
     "Lost sync with your services. Reload the page if this doesn't clear.",
   "shared.visual": "Interactive visual",
-  "shared.visualDrawing": "Drawing. It shows when the answer is done.",
   "shared.visualError": "Something in this drawing failed: {reason}",
   "shared.visualFailed": "Couldn't show this drawing: {reason}",
   "shared.visualThree": "Three.js failed to load",
+  "shared.visualInvalid": "Incomplete HTML document",
+  "panel.visualInterrupted":
+    "Interrupted. Refresh Files to check the latest drawing.",
+  "panel.visualPrevious": "Showing the last successful preview",
   "shared.visualLoop": "Drawing stopped because a loop ran too long.",
   "shared.visualTimeout": "it didn't start within 5 seconds",
-  "shared.visualTooLong": "the code is over 50,000 characters",
-  "shared.visualUnfinished":
-    "The answer didn't finish, so there is no drawing.",
 
   "shell.cleanupUnconfirmed":
     "ohbaby couldn’t confirm that cleanup finished when it last quit. Check task status before running tasks again.",

@@ -1107,14 +1107,14 @@ export const zhHant = {
   "shared.scrollMermaid": "可捲動的 Mermaid 圖表",
   "shared.sync": "與你的服務失去同步。如果未自動恢復，請重新載入頁面。",
   "shared.visual": "可互動的圖",
-  "shared.visualDrawing": "正在畫圖，完成後顯示",
   "shared.visualError": "圖裡有操作出錯：{reason}",
   "shared.visualFailed": "圖沒有畫出來：{reason}",
   "shared.visualThree": "Three.js 載入失敗",
+  "shared.visualInvalid": "HTML 文件不完整",
+  "panel.visualInterrupted": "操作已中斷。請重新整理檔案查看最新圖形。",
+  "panel.visualPrevious": "正在顯示上一次成功的預覽",
   "shared.visualLoop": "圖中的迴圈執行時間過長，已停止繪製。",
   "shared.visualTimeout": "5 秒內沒有啟動",
-  "shared.visualTooLong": "程式碼超過 50,000 個字元",
-  "shared.visualUnfinished": "回答未完成，圖沒有產生",
 
   "shell.cleanupUnconfirmed":
     "上次結束時，ohbaby 未能確認清理是否完成。重新執行任務前，請先檢查任務狀態。",

@@ -152,8 +152,15 @@ export async function resolveScratchRoot(
 }
 
 /** Display path of the scratch root, whether or not it exists yet. */
-export function scratchDisplayPath(ownerId: string): string {
-  return path.join(resolveOhbabyHome(), "sessions", ownerId, "scratch");
+export async function scratchDisplayPath(ownerId: string): Promise<string> {
+  // Match session storage before the first write too. A cached scope must not
+  // change from /var to /private/var when the scratch directory appears.
+  const home = resolveOhbabyHome();
+  const parent = await fs.realpath(home).catch((error: unknown) => {
+    if (errnoCode(error) === "ENOENT") return home;
+    throw error;
+  });
+  return path.join(parent, "sessions", ownerId, "scratch");
 }
 
 export async function resolveWorkspaceRoot(

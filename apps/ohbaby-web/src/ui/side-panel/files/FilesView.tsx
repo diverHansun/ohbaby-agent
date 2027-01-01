@@ -6,6 +6,7 @@ import type {
   FileRoot,
 } from "ohbaby-sdk";
 import {
+  type ComponentType,
   type ReactElement,
   useEffect,
   useLayoutEffect,
@@ -15,6 +16,7 @@ import {
 } from "react";
 import { IconButton } from "../../shared/IconButton.js";
 import { anchorBelow, type MenuAnchor } from "../../shared/Menu.js";
+import { downloadVisual } from "../../shared/visual-file.js";
 import { FileMenu } from "./FileMenu.js";
 import {
   FileTree,
@@ -49,7 +51,14 @@ import {
   withPlace,
   withPrimaryFolder,
 } from "./files-tab.js";
+import { isVisualFile } from "./file-format.js";
 import { fileManagerName } from "./use-files-panel.js";
+import {
+  type StagedVisual,
+  type VisualPreviewProps,
+  VisualStage,
+  useVisualStage,
+} from "./VisualStage.js";
 
 /** Below this the page is one column (03 §5), measured on the page itself. */
 export const FILES_NARROW_WIDTH = 560;
@@ -145,9 +154,17 @@ export function FilesView(props: {
   ) => void;
   readonly onCopy?: (text: string) => void;
   readonly onDownload: (ref: ViewerAction) => void;
+  /** Runs this chat's Visuals; absent, they show as source. */
+  readonly visualPreview?: ComponentType<VisualPreviewProps>;
+  /** A Visual that starts unseen in this tab, over what it shows now. */
+  readonly staged?: StagedVisual;
+  /** Nobody sees this page yet: it reads nothing and keeps its tab as it is. */
+  readonly preparing?: boolean;
+  readonly onStaged?: (id: string, failure?: string) => void;
 }): ReactElement {
   const { t } = useI18n();
-  const { store, state, onChange } = props;
+  const { store, state, onChange, staged } = props;
+  const preparing = props.preparing === true;
   const fileManager = fileManagerName(props.targets);
   const draft = store.rootSessionId === "draft";
   const previewMenuTrigger = useRef<HTMLButtonElement>(null);
@@ -225,19 +242,28 @@ export function FilesView(props: {
 
   // Refs without a folder mean the primary one: name it once it is known.
   const ready = scope.status === "ready";
+  const { onStaged } = props;
   useEffect(() => {
-    if (!ready) return;
+    if (staged && !ready) onStaged?.(staged.id, t("panel.filesError"));
+  }, [staged, ready, onStaged, t]);
+  useEffect(() => {
+    if (!ready || preparing) return;
     const pinned = withPrimaryFolder(state, scope.workspaceDirectory);
     if (pinned !== state) onChange(pinned);
-  }, [ready, state, scope.workspaceDirectory, onChange]);
+  }, [ready, preparing, state, scope.workspaceDirectory, onChange]);
 
   // Coming back to a tab: show the cache at once and read it again quietly.
+  // A Visual that just started was read for that, so only its folders are.
+  const justRead = useRef(preparing);
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || preparing) return;
+    const skipPreview = justRead.current;
+    justRead.current = false;
     for (const dir of shownDirs(expanded))
       if (store.directory(root, dir, folder)?.listing)
         store.loadDirectory(root, dir, { silent: true, workspace: folder });
     if (
+      !skipPreview &&
       preview &&
       store.preview(preview.root, preview.path, preview.workspace)?.content
     )
@@ -245,13 +271,13 @@ export function FilesView(props: {
         silent: true,
         workspace: preview.workspace,
       });
-    // Only on mount, a new store or a new generation.
-  }, [store, ready, scope.fileGeneration]);
+    // Only once shown, a new store or a new generation.
+  }, [store, ready, preparing, scope.fileGeneration]);
 
   // Anything shown that was never read (or was dropped) is read now.
   const version = store.getVersion();
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || preparing) return;
     for (const dir of shownDirs(expanded))
       if (!store.directory(root, dir, folder))
         store.loadDirectory(root, dir, { workspace: folder });
@@ -318,6 +344,7 @@ export function FilesView(props: {
   }, [
     store,
     ready,
+    preparing,
     version,
     root,
     folder,
@@ -328,6 +355,56 @@ export function FilesView(props: {
     state,
     onChange,
   ]);
+
+  const outside =
+    state.outside ??
+    (preview &&
+    store.preview(preview.root, preview.path, preview.workspace)?.error ===
+      "local-only"
+      ? preview
+      : undefined);
+  const hasViewer = preview !== undefined || outside !== undefined;
+  const view = narrow
+    ? hasViewer && state.narrowView !== "tree"
+      ? "preview"
+      : "tree"
+    : "both";
+
+  const Preview = props.visualPreview;
+  const visual =
+    Preview && ready && !outside && preview && isVisualFile(preview)
+      ? preview
+      : undefined;
+  const visualState = visual && store.preview(visual.root, visual.path);
+  const visualContent = visualState?.content;
+  const visualText =
+    visualContent?.kind === "text" ? visualContent.text : undefined;
+  // Deleted, refused or no longer a text: what ran before goes too.
+  const unreadable =
+    (visualState?.error !== undefined && visualState.error !== "failed") ||
+    (visualContent !== undefined && visualText === undefined) ||
+    (previewEntry !== undefined && isDeadLink(previewEntry));
+  // The preview whose source the user asked for; opening a file again makes a
+  // new one, which shows the Visual. A link to a line wants the source.
+
+  const source =
+    visual !== undefined &&
+    (visual.line !== undefined || visual.source === true);
+  const stageShown = visual !== undefined || staged !== undefined;
+  // Behind the tree of a narrow page the Visual goes on, unseen.
+  const behindTree = view === "tree" && visual !== undefined;
+  const stageHidden = behindTree || source;
+  const stage = useVisualStage({
+    path: unreadable ? undefined : visual?.path,
+    text: visualText,
+    staged,
+    onStaged: props.onStaged,
+    hidden: stageHidden,
+  });
+  /** The Visual whose download failed. */
+  const [unsaved, setUnsaved] = useState<string>();
+  /** The Visual the user left for the tree: coming back is their own doing. */
+  const leftVisual = useRef<string>(undefined);
 
   if (
     scope.status === "error" &&
@@ -360,19 +437,6 @@ export function FilesView(props: {
     store.directory(entryRoot, "", workspace)?.listing?.rootPath ??
     store.folderOf(entryRoot, workspace);
 
-  const outside =
-    state.outside ??
-    (preview &&
-    store.preview(preview.root, preview.path, preview.workspace)?.error ===
-      "local-only"
-      ? preview
-      : undefined);
-  const hasViewer = preview !== undefined || outside !== undefined;
-  const view = narrow
-    ? hasViewer && state.narrowView !== "tree"
-      ? "preview"
-      : "tree"
-    : "both";
   // The tree hides only while there is something to read beside it.
   const treeShown =
     ready &&
@@ -584,9 +648,50 @@ export function FilesView(props: {
     },
     onBack: (): void => {
       backToTree.current = true;
+      leftVisual.current = stage.shown?.id;
       onChange({ ...state, narrowView: "tree" });
     },
   };
+  const { shown: running, failed } = stage;
+  const covered =
+    !source && (running !== undefined || stage.next !== undefined);
+  // Only what ran can be saved, and only while it is still the file.
+  const saveVisual =
+    running && running.text === visualText
+      ? (): void => {
+          setUnsaved(undefined);
+          downloadVisual(running.text, baseName(running.path)).catch(() => {
+            setUnsaved(running.id);
+          });
+        }
+      : undefined;
+  const toggleSource = (): void => {
+    if (visual)
+      onChange({
+        ...state,
+        preview: { ...visual, line: undefined, source: !source },
+      });
+  };
+  const previous = (reason: string): string =>
+    running ? `${t("panel.visualPrevious")} · ${reason}` : reason;
+  const note =
+    !behindTree && saveVisual && unsaved === running?.id
+      ? { text: t("panel.downloadError"), onRetry: saveVisual }
+      : stageHidden
+        ? undefined
+        : failed
+          ? {
+              text: previous(failed.reason),
+              onRetry: stage.retry,
+            }
+          : visual && covered && visualState?.error === "failed"
+            ? {
+                text: previous(t("panel.fileError")),
+                onRetry: (): void => {
+                  store.loadPreview(visual.root, visual.path);
+                },
+              }
+            : undefined;
   const viewer = outside ? (
     <OutsideViewer {...viewerLayout} outside={outside} />
   ) : preview ? (
@@ -608,6 +713,22 @@ export function FilesView(props: {
       menuOpen={menu?.ref === preview && menu.generation === generation}
       menuTrigger={previewMenuTrigger}
       onMenu={previewPath === undefined ? undefined : openPreviewMenu}
+      quiet={
+        preparing ||
+        (running?.unasked === true && leftVisual.current !== running.id)
+      }
+      visual={
+        visual && {
+          source,
+          covered,
+          // Nothing but the source is left of a Visual that did not run.
+          onToggle:
+            visualText !== undefined && (source || running || !failed)
+              ? toggleSource
+              : undefined,
+          onDownload: saveVisual,
+        }
+      }
     />
   ) : (
     <ViewerEmpty />
@@ -626,8 +747,21 @@ export function FilesView(props: {
       ref={pageRef}
       className={`ohb-files-view${view === "both" ? " is-wide" : " is-narrow"}`}
     >
-      {view !== "tree" ? (
-        <div className="ohb-files-preview-column">{viewer}</div>
+      {view !== "tree" || behindTree ? (
+        <div
+          className={`ohb-files-preview-column${Preview && stageShown ? " has-visual" : ""}${behindTree ? " is-behind" : ""}`}
+          inert={behindTree}
+        >
+          {viewer}
+          {Preview && stageShown ? (
+            <VisualStage
+              Preview={Preview}
+              stage={stage}
+              hidden={stageHidden}
+              note={note}
+            />
+          ) : null}
+        </div>
       ) : null}
       {view === "both" && treeShown ? (
         <div

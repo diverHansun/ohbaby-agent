@@ -1,4 +1,16 @@
-# 可交互解释图（visual）：架构设计
+# Visual 会话文件的架构
+
+会话层的 `useVisualAnswer` 只追踪当前窗口看到的活跃回合，等成功状态和最终回答都到齐。`visual-links` 用 Markdown 解析结果与 Files 路径规则验证链接。FilesStore 通过现有接口取得会话根和文件内容，SSH 也使用执行端的会话根。
+
+侧栏在实际宽度下准备预览。`VisualStage` 等 `VisualFrame` 就绪才显示同一个 iframe，保留已运行的页面直到新版可用。用户切换页面或会话时取消候选。窗口不足 1024px 或用户正在看别的内容时，由用户点击打开。
+
+参见[第二轮实现方案](../../problem-lists/2026-12-31-inline-visual/improve-2/02-optimization-plan-and-change-scope.md)和[测试与验收](../../problem-lists/2026-12-31-inline-visual/improve-2/04-test-and-acceptance.md)。
+
+---
+
+## 首轮内联设计归档
+
+以下记录 2026-12-31 的实现。旧 `visual` 围栏现按普通代码显示，不再运行。
 
 > 前置：[goals-duty.md](goals-duty.md)。
 

@@ -34,7 +34,8 @@ const FIRST_TILE = ".ohb-side-panel-launcher button:not(:disabled)";
  * The right panel (03 §4.9): tabs, a New tab button, a resize handle, an
  * expand toggle and the launcher. It is rendered only while open, so
  * collapsing it unmounts the pages and releases their reads; tab state stays
- * with the caller.
+ * with the caller. While `controls.preparing` is set it is there but unseen and
+ * inert; opening then only changes its class, so the page inside goes on.
  */
 export function SidePanel(props: {
   readonly controls: SidePanelControls;
@@ -72,8 +73,8 @@ export function SidePanel(props: {
   ) => void;
 }): ReactElement {
   const { t } = useI18n();
+  const { preparing } = props.controls;
   const {
-    state,
     setOpen,
     setWidth,
     setExpanded,
@@ -82,6 +83,7 @@ export function SidePanel(props: {
     moveTab,
     closeTab,
   } = props.controls;
+  const state = preparing ?? props.controls.state;
   const tabList = useRef<HTMLDivElement>(null);
   const tabDrag = useTabDrag({
     list: tabList,
@@ -173,11 +175,17 @@ export function SidePanel(props: {
   useLayoutEffect(() => {
     const element = panel.current;
     // A page that already took focus (a detail heading) keeps it.
-    if (!focusOnOpen || !element || element.contains(document.activeElement))
+    if (
+      !focusOnOpen ||
+      preparing ||
+      !element ||
+      element.contains(document.activeElement)
+    )
       return;
     element
       .querySelector<HTMLElement>(`${SELECTED_TAB}, ${FIRST_TILE}`)
       ?.focus({ preventScroll: true });
+    // Not on `preparing`: a page that shows by itself leaves focus alone.
   }, [focusOnOpen]);
   useLayoutEffect(() => {
     // A new tab can land past the end of a full strip.
@@ -204,7 +212,8 @@ export function SidePanel(props: {
   return (
     <aside
       ref={panel}
-      className="ohb-side-panel"
+      className={`ohb-side-panel${preparing ? " is-preparing" : ""}`}
+      inert={preparing !== undefined}
       aria-label={t("panel.title")}
       onKeyDown={(event) => {
         // Where the panel covers the chat, Escape is the way back (03 §5).

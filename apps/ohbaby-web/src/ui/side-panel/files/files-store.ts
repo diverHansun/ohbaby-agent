@@ -1,3 +1,4 @@
+import { isVisualFile } from "./file-format.js";
 import type {
   DirectoryListing,
   FileRoot,
@@ -130,6 +131,25 @@ export class FilesStore {
   private readonly previews = new Map<string, PreviewState>();
   private readonly directoryLoads = new Map<string, Load>();
   private readonly previewLoads = new Map<string, Load>();
+  private scopeRevision = 0;
+  private writingVisual = false;
+  private readonly deferredVisuals = new Set<string>();
+
+  /** Ignore incidental refreshes while the agent may still be editing the page. */
+  setVisualWriteActive(active: boolean): void {
+    this.writingVisual = active;
+  }
+
+  finishVisualWrite(success: boolean): Set<string> {
+    this.writingVisual = false;
+    const changed = new Set(this.deferredVisuals);
+    this.deferredVisuals.clear();
+    if (success) {
+      for (const path of changed)
+        this.loadPreview("session", path, { silent: true });
+    }
+    return changed;
+  }
   private retainedRefs: readonly PreviewRef[] = [];
   private scopeLoad: AbortController | undefined;
   /** The chat may have left this instance: ask before using its binding. */
@@ -243,6 +263,7 @@ export class FilesStore {
     this.scopeLoad?.abort();
     this.resolveScopeWaiters(undefined);
     for (const preview of this.previews.values()) revokePreview(preview);
+    this.deferredVisuals.clear();
     this.previews.clear();
     this.listeners.clear();
     this.resetListeners.clear();
@@ -435,6 +456,7 @@ export class FilesStore {
     this.abortAll();
     this.directories.clear();
     for (const preview of this.previews.values()) revokePreview(preview);
+    this.deferredVisuals.clear();
     this.previews.clear();
     this.scopeState = {
       status: "loading",
@@ -783,6 +805,125 @@ export class FilesStore {
     }
   }
 
+  /**
+   * A closed SSH tab deliberately has no background loads. Resolve an explicit
+   * link without waking its tree, and only connect on a user's click.
+   */
+  async sessionFileScope(
+    signal: AbortSignal,
+    manual: boolean,
+  ): Promise<FilesScopeState | undefined> {
+    if (signal.aborted || this.disposed || this.rootSessionId === "draft")
+      return;
+    if (
+      !this.suspended &&
+      this.scopeState.status === "ready" &&
+      this.scopeState.sessionRootPath
+    )
+      return this.scopeState;
+    if (!this.onDemand && this.scopeState.status === "loading") {
+      const scope = await this.waitForScope(signal);
+      if (scope?.sessionRootPath || !this.remote) return scope;
+    }
+    const revision = this.scopeRevision;
+    const before = this.scopeState.fileGeneration;
+    const current = (): boolean =>
+      !signal.aborted &&
+      !this.disposed &&
+      revision === this.scopeRevision &&
+      this.scopeState.fileGeneration === before;
+    const scope = await this.api
+      .scope(this.rootSessionId, signal)
+      .catch((error: unknown) => {
+        if (current()) this.settledByScope(error);
+        throw error;
+      });
+    if (!current() || scope.sessionId !== this.rootSessionId) return;
+    let root = scope.sessionRootPath;
+    if (!root && manual && scope.remote) {
+      const listing = await this.api
+        .list({
+          rootSessionId: this.rootSessionId,
+          fileGeneration: scope.fileGeneration,
+          root: "session",
+          path: "",
+          signal,
+        })
+        .catch((error: unknown) => {
+          if (current()) this.settledByScope(error);
+          throw error;
+        });
+      if (!current() || listing.fileGeneration !== scope.fileGeneration) return;
+      root = listing.rootPath;
+    }
+    if (!root) return;
+    if (scope.remote) {
+      this.onDevice = true;
+      this.suspended = !this.visible;
+    }
+    this.acceptScope(
+      scope.fileGeneration,
+      scope.workspaceDirectory,
+      scope.additionalWorkspaceDirectories ?? [],
+      root,
+    );
+    return this.scopeState;
+  }
+
+  /** Read the candidate once. Only a page that started can replace the visible one. */
+  async prepareVisual(
+    path: string,
+    signal: AbortSignal,
+  ): Promise<
+    | {
+        content: Extract<FilePreviewContent, { kind: "text" }>;
+        accept: () => boolean;
+      }
+    | undefined
+  > {
+    const revision = this.scopeRevision;
+    const generation = this.scopeState.fileGeneration;
+    if (!generation || this.disposed || signal.aborted) return;
+    const key = this.key("session", path);
+    const current = (): boolean =>
+      !signal.aborted &&
+      !this.disposed &&
+      revision === this.scopeRevision &&
+      this.scopeState.fileGeneration === generation;
+    const content = await this.api
+      .read({
+        rootSessionId: this.rootSessionId,
+        fileGeneration: generation,
+        root: "session",
+        path,
+        signal,
+      })
+      .catch((error: unknown) => {
+        if (current()) this.settledByScope(error);
+        throw error;
+      });
+    if (content.kind === "image") URL.revokeObjectURL(content.url);
+    if (
+      !current() ||
+      content.fileGeneration !== generation ||
+      content.kind !== "text"
+    )
+      return;
+    return {
+      content,
+      accept: (): boolean => {
+        if (!current()) return false;
+        this.previewLoads.get(key)?.controller.abort();
+        this.previewLoads.delete(key);
+        const before = this.previews.get(key);
+        if (before) revokePreview(before);
+        this.previews.set(key, { content, loading: false });
+        this.emit();
+        return true;
+      },
+    };
+  }
+
   loadPreview(
     root: PreviewRoot,
     path: string,
@@ -790,6 +931,10 @@ export class FilesStore {
   ): void {
     const generation = this.scopeState.fileGeneration;
     if (generation === undefined || this.disposed || this.suspended) return;
+    if (options.silent && this.writingVisual && isVisualFile({ root, path })) {
+      this.deferredVisuals.add(path);
+      return;
+    }
     const workspace = this.folderOf(root, options.workspace);
     const key = refKey(root, path, workspace);
     this.previewLoads.get(key)?.controller.abort();
@@ -943,6 +1088,7 @@ export class FilesStore {
   private receive(event: FilesSseEvent): void {
     if (this.disposed || event.sessionId !== this.rootSessionId) return;
     if (event.type === "files.scope-changed") {
+      this.scopeRevision++;
       // Only a new primary can move the chat to another instance.
       if (event.fileGeneration !== this.scopeState.fileGeneration)
         this.refreshScope(

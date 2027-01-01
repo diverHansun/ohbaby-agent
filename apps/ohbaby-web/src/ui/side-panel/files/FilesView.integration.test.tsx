@@ -1128,6 +1128,72 @@ describe("Files view", () => {
     }
   });
 
+  it("draws Mermaid files, switches to their source and explains a syntax error", async () => {
+    const flow = "flowchart TD\n  A --> B\n";
+    const api = fakeApi({
+      tree: {
+        workspace: {
+          "": [file("flow.mmd"), file("bad.mermaid"), file("page.html")],
+        },
+      },
+      contents: {
+        "workspace:flow.mmd": text("flow.mmd", flow),
+        "workspace:bad.mermaid": text(
+          "bad.mermaid",
+          "flowchart TD\n  A --> [[[",
+        ),
+        "workspace:page.html": text("page.html", "<h1>Hi</h1>"),
+      },
+    });
+    const { view } = await render(api, {
+      preview: { root: "workspace", path: "flow.mmd" },
+    });
+    await vi.waitFor(async () => {
+      await settle();
+      expect(view.querySelector(".ohb-mermaid-diagram > svg")).not.toBeNull();
+    });
+    await click(button(view, "Show source"));
+    expect(view.querySelector(".ohb-mermaid-diagram")).toBeNull();
+    expect(view.querySelector(".ohb-file-text")?.textContent).toBe(flow);
+
+    await click(row(view, "bad.mermaid"));
+    await vi.waitFor(async () => {
+      await settle();
+      expect(
+        view.querySelector(".ohb-file-drawing-error")?.textContent,
+      ).toContain("line 2");
+    });
+    expect(view.querySelectorAll(".ohb-file-line")).toHaveLength(2);
+
+    // A web page stays source, with nothing to switch to.
+    await click(row(view, "page.html"));
+    expect(view.querySelector(".ohb-file-text")?.textContent).toContain(
+      "<h1>Hi</h1>",
+    );
+    expect(() => button(view, "Show source")).toThrow();
+  });
+
+  it("opens an SVG or Mermaid link to a line in the source", async () => {
+    const api = fakeApi({
+      tree: { workspace: { "": [file("logo.svg"), file("flow.mmd")] } },
+      contents: {
+        "workspace:logo.svg": text("logo.svg", "<svg>\n</svg>"),
+        "workspace:flow.mmd": text("flow.mmd", "flowchart TD\n  A --> B"),
+      },
+    });
+    for (const path of ["logo.svg", "flow.mmd"]) {
+      const { view } = await render(api, {
+        preview: { root: "workspace", path, line: 2, jumpToken: 1 },
+      });
+      expect(
+        view
+          .querySelector('.ohb-file-line[data-line="2"]')
+          ?.classList.contains("is-line-target"),
+      ).toBe(true);
+      expect(button(view, "Show rendered")).toBeTruthy();
+    }
+  });
+
   it("navigates from a workspace Markdown document to a host document and resolves its relative images and links", async () => {
     const api = fakeApi({
       rootPath: "/canonical/repo",

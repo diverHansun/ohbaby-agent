@@ -272,8 +272,8 @@ function messagePartKey(
 function MessagePart(props: {
   readonly isStreaming: boolean;
   /**
-   * Assistant answers show formulas, and once finished Mermaid diagrams,
-   * interactive visuals and remote images.
+   * Assistant answers show formulas, and once finished Mermaid diagrams and
+   * remote images.
    */
   readonly rich: boolean;
   readonly part: UiMessagePart;
@@ -289,17 +289,11 @@ function MessagePart(props: {
       return null;
     case "text":
       return props.isStreaming ? (
-        <StreamingMarkdown
-          text={props.part.text}
-          math={props.rich}
-          visuals={props.rich}
-          fileLinks
-        />
+        <StreamingMarkdown text={props.part.text} math={props.rich} fileLinks />
       ) : (
         <MarkdownBlock
           text={props.part.text}
           diagrams={props.rich}
-          visuals={props.rich}
           math={props.rich}
           fileLinks
           loadImage={props.loadImage}
