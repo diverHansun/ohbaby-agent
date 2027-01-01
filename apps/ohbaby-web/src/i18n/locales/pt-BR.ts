@@ -1224,6 +1224,8 @@ export const ptBR = {
   "shared.visualError": "Algo falhou neste gráfico: {reason}",
   "shared.visualFailed": "Não foi possível exibir o gráfico: {reason}",
   "shared.visualThree": "não foi possível carregar o Three.js",
+  "shared.visualLoop":
+    "O desenho foi interrompido porque um laço demorou demais.",
   "shared.visualTimeout": "não iniciou em 5 segundos",
   "shared.visualTooLong": "o código tem mais de 50.000 caracteres",
   "shared.visualUnfinished":

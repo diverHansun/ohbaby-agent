@@ -22,6 +22,21 @@ const POLICY = [
  */
 const RUNTIME = `(() => {
   const send = (message) => parent.postMessage(message, "*");
+  // The parent timer cannot interrupt a loop on a shared UI thread. Give
+  // each synchronous turn its own budget, including clicks and animation frames.
+  let deadline, checks = 0;
+  globalThis.__ohbabyCheckLoop = () => {
+    // Reading the clock on every pixel is expensive. Sample every 16 steps.
+    if (checks++ % 16 !== 0) return;
+    const now = performance.now();
+    if (deadline === undefined) {
+      deadline = now + 250;
+      queueMicrotask(() => { deadline = undefined; checks = 0; });
+    } else if (now >= deadline) {
+      send({ type: "loop" });
+      throw new Error("Visual loop timed out");
+    }
+  };
   const height = () => Math.ceil(Math.max(
     document.documentElement.getBoundingClientRect().height,
     document.body.scrollHeight,

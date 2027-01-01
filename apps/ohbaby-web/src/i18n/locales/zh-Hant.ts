@@ -1110,6 +1110,7 @@ export const zhHant = {
   "shared.visualError": "圖裡有操作出錯：{reason}",
   "shared.visualFailed": "圖沒有畫出來：{reason}",
   "shared.visualThree": "Three.js 載入失敗",
+  "shared.visualLoop": "圖中的迴圈執行時間過長，已停止繪製。",
   "shared.visualTimeout": "5 秒內沒有啟動",
   "shared.visualTooLong": "程式碼超過 50,000 個字元",
   "shared.visualUnfinished": "回答未完成，圖沒有產生",

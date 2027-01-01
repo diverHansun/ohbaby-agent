@@ -127,7 +127,7 @@ function enhanceBlock(block: HTMLElement, pre: HTMLElement): () => void {
   let timer: number | undefined;
   let toggle: HTMLButtonElement | undefined;
   const isThree = block.dataset.visualKind === "three";
-  // Both only matter for 3D.
+  let guarded: string | undefined;
   let visible = false;
   let loading = false;
 
@@ -177,7 +177,9 @@ function enhanceBlock(block: HTMLElement, pre: HTMLElement): () => void {
       unknown
     >;
     const starting = block.dataset.visualState === "starting";
-    if (type === "ready" && starting) {
+    if (type === "loop") {
+      fail(t("shared.visualLoop"));
+    } else if (type === "ready" && starting) {
       window.clearTimeout(timer);
       setHeight(height);
       toggle ??= addViewToggle(block, frame, pre, "ohb-visual-toggle");
@@ -193,7 +195,7 @@ function enhanceBlock(block: HTMLElement, pre: HTMLElement): () => void {
   const start = (three?: string): void => {
     const style = getComputedStyle(document.documentElement);
     const html = buildVisualDocument({
-      code,
+      code: guarded ?? code,
       theme: {
         fontUi: style.getPropertyValue("--font-ui").trim(),
         text: style.getPropertyValue("--text").trim(),
@@ -211,25 +213,45 @@ function enhanceBlock(block: HTMLElement, pre: HTMLElement): () => void {
       fail(t("shared.visualFailed", { reason: t("shared.visualTimeout") }));
     }, START_TIMEOUT_MS);
   };
-  const startThree = async (): Promise<void> => {
+  // Cleanup can remove the frame during either dynamic import.
+  const mounted = (): boolean => frame.isConnected;
+  const prepare = async (): Promise<void> => {
     if (loading || running.includes(self)) return;
     loading = true;
-    const three = await fetchThree();
+    try {
+      // Keep both parsers off the initial path. A do loop also contains
+      // "while". Character references can encode a keyword in an attribute.
+      if (guarded === undefined && /\b(for|while)\b|&#/u.test(code)) {
+        const { guardVisualLoops } = await import("./visual-loops.js");
+        if (!mounted()) return;
+        guarded = guardVisualLoops(code);
+      }
+    } catch (error) {
+      if (mounted())
+        fail(
+          t("shared.visualFailed", {
+            reason: String(error).slice(0, MAX_REASON),
+          }),
+        );
+      return;
+    }
+    const three = isThree ? await fetchThree() : undefined;
     loading = false;
-    // It may have left the screen or the page; coming back tries again.
-    if (!visible || !block.isConnected) return;
-    if (three === undefined) {
+    if (!mounted() || (isThree && !visible)) return;
+    if (isThree && three === undefined) {
       fail(t("shared.visualFailed", { reason: t("shared.visualThree") }));
       return;
     }
     start(three);
-    running.push(self);
-    queueRecount();
+    if (isThree) {
+      running.push(self);
+      queueRecount();
+    }
   };
   const onSight = (isVisible: boolean): void => {
     visible = isVisible;
     if (visible) {
-      void startThree();
+      void prepare();
       return;
     }
     // Seen until now, so it is the last in line to be released.
@@ -254,7 +276,7 @@ function enhanceBlock(block: HTMLElement, pre: HTMLElement): () => void {
           onSight(entries.at(-1)?.isIntersecting === true);
         } else if (entries.some((entry) => entry.isIntersecting)) {
           observer?.disconnect();
-          start();
+          void prepare();
         }
       },
       {

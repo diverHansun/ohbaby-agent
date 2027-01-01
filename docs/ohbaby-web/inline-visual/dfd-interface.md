@@ -27,21 +27,25 @@ flowchart TD
   D -- 是 --> E{不超过 50,000 字符?}
   E -- 否 --> Y[显示源码和原因]
   E -- 是 --> F[放好占位，等它靠近或进入屏幕]
-  F --> G[需要时加载 Three.js]
+  F --> L{需要的循环检查已准备好?}
+  L -- 否 --> Y
+  L -- 是 --> G[需要时加载 Three.js]
   G --> H[拼成页面，放进沙箱 iframe]
   H --> I{5 秒内启动且没有报错?}
   I -- 否 --> Y
   I -- 是 --> J[显示图，按内容设置高度]
-  J --> K[之后报错：保留图，下方显示原因]
+  J --> K[一般错误时保留图并提示原因]
+  J -- 循环超时 --> Y
 ```
 
 1. 渲染器遇到 `visual` 代码块，在外层写入本页随机的防伪标记。代码块没有闭合时另外注明。
 2. 输出过程中，每次更新 DOM 后都把带标记的源码隐藏，换成一行提示。这一步在浏览器绘制前完成，源码不会闪现。
 3. 消息结束后，`MarkdownBlock` 写入完整 HTML，在 `useLayoutEffect` 里启动增强层，同步隐藏源码并放好占位。不能像 Mermaid 那样用 `useEffect`，否则浏览器可能先画出整段源码。没有闭合或超长的代码块直接显示源码和原因。用户中途停止时也按代码块是否闭合判断。
 4. 其余的图先放一个 240 像素高的占位。普通图进入“屏幕上下各一屏”的范围时运行，3D 图进入屏幕时运行。`IntersectionObserver` 的 `root` 必须是图所在的 `.ohb-stream`，不指定的话预先运行不会生效。
-5. Three.js 加载完成后，先确认增强层没有被清理、代码块还在页面上、图仍在屏幕内，再创建 iframe；不满足就放弃这次启动，图回到占位状态。先把空 iframe 插入页面并读取一次 `clientWidth`，再设置 `srcdoc`。否则 Chrome 偶尔会让脚本在布局前读到宽度 0，按这个宽度创建的画布会一直空白。启动超时为 5 秒，不含 Three.js 的加载时间。iframe 的 `load` 事件触发时，它报告“已启动”和内容高度。
-6. “已启动”之前收到错误或超时，都算没画出来：移除 iframe，停止监听它的消息，显示源码和原因。之后迟到的“已启动”不再起作用。
-7. 启动以后内容高度变化时，iframe 再次报告，父页面限制在 720 像素以内。
+5. 图中出现 `for`、`while` 或数字字符引用时，按需加载 `visual-loops.ts`。`parse5` 定位脚本和事件属性，`acorn` 和 `acorn-walk` 找到循环体。只修改送入沙箱的副本，不改消息、复制内容和内置 Three.js。加载或解析失败时显示源码和原因。
+6. Three.js 加载完成后，先确认增强层没有被清理、代码块还在页面上、图仍在屏幕内，再创建 iframe；不满足就放弃这次启动，图回到占位状态。先把空 iframe 插入页面并读取一次 `clientWidth`，再设置 `srcdoc`。否则 Chrome 偶尔会让脚本在布局前读到宽度 0，按这个宽度创建的画布会一直空白。启动超时为 5 秒，不含 Three.js 的加载时间。iframe 的 `load` 事件触发时，它报告“已启动”和内容高度。
+7. “已启动”之前收到错误或超时，都算没画出来：移除 iframe，停止监听它的消息，显示源码和原因。之后迟到的“已启动”不再起作用。
+8. 启动以后内容高度变化时，iframe 再次报告，父页面限制在 720 像素以内。
 
 ### 2.2 3D 图的数量
 
@@ -72,6 +76,7 @@ flowchart TD
 | 代码块标记 `data-visual` | 值等于本页随机标记才算真实。同时写出 `data-visual-kind="three"` 和 `data-visual-open`，分别表示需要 Three.js、代码块没有闭合 |
 | `showPendingVisuals(root, token)` | 输出过程中使用：隐藏源码，显示等待提示 |
 | `enhanceVisuals(root, token)` | 消息完成后使用：处理 `root` 下的真实代码块，返回 `{ cancel }` |
+| `guardVisualLoops(html)` | 在内联脚本及事件处理器的循环体里插入耗时检查 |
 | `buildVisualDocument({ code, theme, three })` | 返回完整的 `srcdoc` 文本 |
 | `loadThreeSource()` | 返回 Three.js 的脚本文本，全局变量名为 `THREE` |
 | `MarkdownBlock`、`StreamingMarkdown` 的 `visuals` 属性 | 可选布尔值，默认关闭 |
@@ -100,6 +105,7 @@ ohbaby 不向 iframe 注入按钮、滑块等控件的样式，也不强制控�
 |---|---|---|
 | `ready` | `height` | 页面加载完成。高度在这里直接测量，不等 `ResizeObserver`：屏幕外的 iframe 不会触发它 |
 | `height` | `height` | 内容高度变化 |
+| `loop` | 无 | 同步循环超时。无论图是否已经启动，都移除该图并显示源码和原因 |
 | `error` | `message` | 脚本错误或未处理的 Promise 异常。不包括图片、字体等资源加载失败，因为图可能仍然可用；也不包括浏览器的 `ResizeObserver loop` 提示 |
 
 父页面只接受 `event.source` 等于该 iframe 的 `contentWindow` 的消息。`height` 必须是大于 0 的有限数字，图隐藏时可能报告 0；`message` 当作纯文本显示，最多 300 个字符。父页面不向 iframe 发消息。

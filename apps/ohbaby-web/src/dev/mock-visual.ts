@@ -5,8 +5,7 @@ import sample from "./mock-visual.md?raw";
 /**
  * `?mock=visual` shows `visual` blocks: SVG, Canvas, 3D, the height limit and
  * every kind of failure. `&stream=1` replays the answer, as in `?mock=markdown`.
- * `?mock=visual-loop` has one that never starts; it is apart because all
- * visuals share a process, so it would freeze the others too.
+ * `?mock=visual-loop` tests a loop on startup and another on a click.
  */
 const visual = (html: string): string => `\`\`\`visual\n${html}\n\`\`\``;
 
@@ -18,8 +17,10 @@ export const VISUAL_SAMPLE = [
 ].join("\n\n");
 
 export const VISUAL_LOOP_SAMPLE = [
-  "这张图在启动前进入死循环，5 秒后显示源码和原因：",
+  "这张图在启动时进入死循环，应很快显示源码和原因：",
   visual("<p>死循环</p>\n<script>\n  while (true) {}\n</script>"),
+  visual('<button onclick="for (;;) {}">点击测试死循环</button>'),
+  visual('<button onclick="this.textContent = 42">测试后续交互</button>'),
   "后面的文字照常可以选中和滚动。",
 ].join("\n\n");
 

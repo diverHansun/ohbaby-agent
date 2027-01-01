@@ -1236,6 +1236,7 @@ export const es = {
   "shared.visualError": "Algo falló en este gráfico: {reason}",
   "shared.visualFailed": "No se pudo mostrar el gráfico: {reason}",
   "shared.visualThree": "no se pudo cargar Three.js",
+  "shared.visualLoop": "Se detuvo el dibujo porque un bucle tardó demasiado.",
   "shared.visualTimeout": "no se inició en 5 segundos",
   "shared.visualTooLong": "el código supera los 50.000 caracteres",
   "shared.visualUnfinished":

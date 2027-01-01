@@ -256,6 +256,52 @@ describe("running a finished visual", () => {
     failed();
   });
 
+  it.each([false, true])(
+    "stops a looping visual and restores its original source (ready: %s)",
+    async (ready) => {
+      const code = "<script>while (true) {}</script>";
+      const { container } = mount(<MarkdownBlock text={fence(code)} visuals />);
+      intersect();
+      await vi.dynamicImportSettled();
+      const [iframe] = iframes(container);
+      expect(iframe.srcdoc).toContain("while (true) {__ohbabyCheckLoop();}");
+      const page = iframe.contentWindow;
+      if (ready) post(page, { type: "ready", height: 100 });
+      post(page, { type: "loop" });
+      expect(iframes(container)).toHaveLength(0);
+      expect(blockOf(container).dataset.visualState).toBe("failed");
+      expect(preOf(container).hidden).toBe(false);
+      expect(preOf(container).textContent.trim()).toBe(code);
+      expect(noteOf(container)).toBe(
+        "Drawing stopped because a loop ran too long.",
+      );
+      expect(container.querySelector(".ohb-visual-toggle")).toBeNull();
+    },
+  );
+
+  it("does not run unguarded code if parsing fails", async () => {
+    const { container } = mount(
+      <MarkdownBlock text={fence("<script>while (</script>")} visuals />,
+    );
+    intersect();
+    await vi.dynamicImportSettled();
+    expect(iframes(container)).toHaveLength(0);
+    expect(preOf(container).hidden).toBe(false);
+    expect(blockOf(container).dataset.visualState).toBe("failed");
+  });
+
+  it("does not start a removed block after loading the loop parser", async () => {
+    const { container, update } = mount(
+      <MarkdownBlock text={fence("<script>for (;;) {}</script>")} visuals />,
+    );
+    intersect();
+    const block = blockOf(container);
+    update(<p>gone</p>);
+    await vi.dynamicImportSettled();
+    expect(iframes(block)).toHaveLength(0);
+    expect(block.dataset.visualState).toBeUndefined();
+  });
+
   it("U-6: gives up after five seconds of silence", () => {
     const { container } = started();
     vi.advanceTimersByTime(4_999);

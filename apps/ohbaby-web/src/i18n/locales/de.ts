@@ -1254,6 +1254,8 @@ export const de = {
   "shared.visualError": "In dieser Grafik ist ein Fehler aufgetreten: {reason}",
   "shared.visualFailed": "Grafik konnte nicht angezeigt werden: {reason}",
   "shared.visualThree": "Three.js konnte nicht geladen werden",
+  "shared.visualLoop":
+    "Die Darstellung wurde gestoppt, weil eine Schleife zu lange lief.",
   "shared.visualTimeout": "nicht innerhalb von 5 Sekunden gestartet",
   "shared.visualTooLong": "der Code hat mehr als 50.000 Zeichen",
   "shared.visualUnfinished":

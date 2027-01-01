@@ -1213,6 +1213,7 @@ export const ja = {
   "shared.visualError": "図の操作中にエラーが発生しました：{reason}",
   "shared.visualFailed": "図を表示できませんでした：{reason}",
   "shared.visualThree": "Three.js を読み込めませんでした",
+  "shared.visualLoop": "ループが長く続いたため、描画を停止しました。",
   "shared.visualTimeout": "5 秒以内に起動しませんでした",
   "shared.visualTooLong": "コードが 50,000 文字を超えています",
   "shared.visualUnfinished":

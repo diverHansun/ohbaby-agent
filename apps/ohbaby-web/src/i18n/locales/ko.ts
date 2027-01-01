@@ -1184,6 +1184,7 @@ export const ko = {
   "shared.visualError": "그림에서 오류가 발생했습니다: {reason}",
   "shared.visualFailed": "그림을 표시하지 못했습니다: {reason}",
   "shared.visualThree": "Three.js를 불러오지 못했습니다",
+  "shared.visualLoop": "반복문이 너무 오래 실행되어 그리기를 중지했습니다.",
   "shared.visualTimeout": "5초 안에 시작되지 않았습니다",
   "shared.visualTooLong": "코드가 50,000자를 넘습니다",
   "shared.visualUnfinished":
