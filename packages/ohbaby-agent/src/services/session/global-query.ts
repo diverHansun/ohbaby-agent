@@ -1,5 +1,6 @@
 import {
   getDatabase,
+  runWriteTransaction,
   schema,
   type DatabaseConnection,
 } from "../database/index.js";
@@ -46,6 +47,8 @@ export interface GlobalSession extends Session {
   readonly lastTurnEndedAt?: number;
   /** Set while a main turn runs in a live process, this one or another. */
   readonly running?: true;
+  /** Set when `lastTurnEndedAt` is later than the turn end last seen in any client. */
+  readonly unread?: true;
 }
 
 export interface GlobalSessionPage {
@@ -138,14 +141,41 @@ const runLedger = schema.runLedger.columns;
 
 /**
  * Main turns only: subagent turns share the root session but carry a context
- * scope. Correlated with the outer `page` alias, so it runs per listed row.
+ * scope. `sessionId` is a column of the enclosing query, so it runs per row.
  */
-const LAST_TURN_ENDED_AT = `(SELECT MAX(r.${runLedger.endedAt}) FROM ${schema.runLedger.tableName} r
-  WHERE r.${runLedger.sessionId} = page.id
+function lastTurnEndedAtSql(sessionId: string): string {
+  return `(SELECT MAX(r.${runLedger.endedAt}) FROM ${schema.runLedger.tableName} r
+  WHERE r.${runLedger.sessionId} = ${sessionId}
     AND r.${runLedger.contextScopeId} IS NULL
     AND r.${runLedger.status} IN ('succeeded', 'failed'))`;
+}
 
-type ListedRow = SessionRow & { readonly last_turn_ended_at: number | null };
+type ListedRow = SessionRow & {
+  readonly last_turn_ended_at: number | null;
+  readonly seen_turn_ended_at: number | null;
+};
+
+/**
+ * Records that replies up to `endedAt` (epoch ms) were seen. The mark never
+ * moves back and never passes the latest turn's real end, so a late or wrong
+ * report cannot hide a newer reply. An unknown session is ignored. Leaves
+ * `updated_at` alone: reading a chat must not reorder the list.
+ */
+export function markSessionSeen(
+  sessionId: string,
+  endedAt: number,
+  db: DatabaseConnection = getDatabase(),
+): Promise<void> {
+  const { tableName, columns } = schema.session;
+  const seen = `MIN(?, ${lastTurnEndedAtSql(`${tableName}.${columns.id}`)})`;
+  // Without a finished turn MIN is NULL, and the comparison skips the row.
+  return runWriteTransaction(db, (tx) => {
+    tx.prepare(
+      `UPDATE ${tableName} SET ${columns.seenTurnEndedAt} = ${seen}
+         WHERE ${columns.id} = ? AND ${seen} > COALESCE(${columns.seenTurnEndedAt}, 0)`,
+    ).run(endedAt, sessionId, endedAt);
+  });
+}
 
 /**
  * Sessions with a main turn in progress. A crashed process leaves its runs
@@ -182,6 +212,9 @@ function rowToGlobalSession(
       ? { lastTurnEndedAt: row.last_turn_ended_at }
       : {}),
     ...(running.has(session.id) ? { running: true } : {}),
+    ...((row.last_turn_ended_at ?? 0) > (row.seen_turn_ended_at ?? 0)
+      ? { unread: true }
+      : {}),
   };
 }
 
@@ -196,7 +229,7 @@ export function listGlobalSessions(
   const running = runningSessionIds(db);
   const query = db.prepare<ListedRow>(
     // The page is cut first so the turn end time is read for its rows only.
-    `SELECT page.*, ${LAST_TURN_ENDED_AT} AS last_turn_ended_at
+    `SELECT page.*, ${lastTurnEndedAtSql("page.id")} AS last_turn_ended_at
        FROM (
          SELECT * FROM ${schema.session.tableName}
          WHERE parent_id IS NULL AND json_extract(data, '$.sideChat') IS NULL AND status = ?

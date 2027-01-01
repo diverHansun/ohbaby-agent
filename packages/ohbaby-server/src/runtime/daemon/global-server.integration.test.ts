@@ -998,6 +998,7 @@ describe("global daemon session routes", () => {
       },
       sessionCatalog: {
         get: () => session,
+        markSeen: vi.fn(),
         list: vi.fn(),
         search: vi.fn(),
         delete: vi.fn(),
@@ -1045,6 +1046,7 @@ describe("global daemon session routes", () => {
       createWorkspaceBackend: load,
       sessionCatalog: {
         get: () => session,
+        markSeen: vi.fn(),
         list: vi.fn(),
         search: vi.fn(),
         delete: vi.fn(),
@@ -1120,6 +1122,7 @@ describe("global daemon session routes", () => {
       }),
       sessionCatalog: {
         get: () => session,
+        markSeen: vi.fn(),
         planMove: () => ({
           sessionId: session.id,
           change: repoB,
@@ -1201,10 +1204,12 @@ describe("global daemon session routes", () => {
         };
       },
     );
+    const markSeen = vi.fn();
     const catalog: GlobalSessionCatalog = {
       restore: vi.fn(),
       delete: vi.fn(),
       list,
+      markSeen,
       search,
       get: () =>
         coreSession({
@@ -1294,6 +1299,32 @@ describe("global daemon session routes", () => {
           })
         ).status,
       ).toBe(400);
+
+      // No directory header: the mark is global and loads no workspace.
+      const seen = (body: string, auth = headers): Promise<Response> =>
+        fetch(`${server.url}/v1/sessions/s1/seen`, {
+          method: "POST",
+          body,
+          headers: auth,
+        });
+      const endedAt = "2027-01-01T00:00:00.000Z";
+      const marked = await seen(JSON.stringify({ endedAt }));
+      expect(marked.status).toBe(200);
+      await expect(marked.json()).resolves.toEqual({ ok: true });
+      expect(markSeen.mock.calls).toEqual([["s1", Date.parse(endedAt)]]);
+      for (const body of ["", "{}", '{"endedAt":"soon"}', '{"endedAt":5}']) {
+        const refused = await seen(body);
+        expect(refused.status).toBe(400);
+        await expect(refused.json()).resolves.toMatchObject({
+          error: { code: "INVALID_QUERY" },
+        });
+      }
+      expect(
+        (await seen(JSON.stringify({ endedAt }), { authorization: "no" }))
+          .status,
+      ).toBe(401);
+      expect((await seen(" ".repeat(1024 * 1024 + 1))).status).toBe(413);
+      expect(markSeen).toHaveBeenCalledTimes(1);
 
       const post = (body: unknown): Promise<Response> =>
         fetch(`${server.url}/v1/sessions/s1/workspace`, {

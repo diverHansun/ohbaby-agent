@@ -1,5 +1,6 @@
 import type {
   UiForkSessionInput,
+  UiMarkSessionSeenInput,
   UiRewindSessionInput,
   UiPreviewRewindInput,
   UiUndoRewindInput,
@@ -104,6 +105,25 @@ export function parseRewindSessionInput(
   return { ...input, files: body.files, planHash: body.planHash };
 }
 
+/** REST and RPC share the error code: this input has no session-command errors. */
+export function parseMarkSessionSeenInput(
+  value: unknown,
+  pathSessionId?: string,
+): UiMarkSessionSeenInput {
+  const { sessionId, body } = parseSessionCommand(
+    value,
+    pathSessionId,
+    ["endedAt"],
+    "INVALID_QUERY",
+  );
+  if (
+    typeof body.endedAt !== "string" ||
+    !Number.isFinite(Date.parse(body.endedAt))
+  )
+    return invalidSessionInput("INVALID_QUERY", "endedAt must be a date time");
+  return { sessionId, endedAt: body.endedAt };
+}
+
 export function parsePreviewRewindInput(
   value: unknown,
   pathSessionId?: string,
@@ -186,6 +206,11 @@ export interface UiGlobalSession {
   readonly lastTurnEndedAt?: string;
   /** Set while a main turn is in progress. Absent in search results. */
   readonly running?: true;
+  /**
+   * Set when the reply that ended at `lastTurnEndedAt` has not been seen in
+   * any client. Absent in search results.
+   */
+  readonly unread?: true;
 }
 
 export interface UiGlobalSessionPage {

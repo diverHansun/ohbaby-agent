@@ -20,6 +20,7 @@ import {
 } from "./index.js";
 import { NodeSqliteConnection } from "./connection.js";
 import { INITIAL_MIGRATIONS } from "./migrations.js";
+import { listGlobalSessions } from "../session/global-query.js";
 
 const cleanupPaths: string[] = [];
 
@@ -271,6 +272,7 @@ describe("services/database", () => {
       { version: "039_remote_shell_job" },
       { version: "040_remote_write" },
       { version: "041_remote_workspace" },
+      { version: "042_session_seen_turn" },
     ]);
   });
 
@@ -332,6 +334,44 @@ describe("services/database", () => {
     expect(
       db.prepare("PRAGMA index_info(idx_file_history_session)").all(),
     ).toMatchObject([{ name: "session_id" }, { name: "created_at" }]);
+  });
+
+  it("counts replies from before the upgrade as seen, not turns still running", async () => {
+    const dbPath = await tempDbPath();
+    initDatabase({
+      dbPath,
+      migrations: INITIAL_MIGRATIONS.filter(({ version }) => version < "042"),
+    });
+    getDatabase().exec(`
+      INSERT INTO session(id,project_id,working_directory,created_at,updated_at)
+      VALUES ('replied','p','/tmp',1,1), ('running','p','/tmp',1,1), ('empty','p','/tmp',1,1);
+      INSERT INTO run_ledger(run_id,session_id,trigger,status,created_at,ended_at,context_scope_id)
+      VALUES ('r1','replied','user','succeeded',1,1000,NULL),
+             ('r2','replied','user','failed',1,2000,NULL),
+             ('r3','replied','user','interrupted',1,3000,NULL),
+             ('r4','replied','user','succeeded',1,4000,'subagent'),
+             ('r5','running','user','running',1,NULL,NULL);
+    `);
+    closeDatabase();
+    initDatabase({ dbPath });
+    expect(
+      getDatabase()
+        .prepare("SELECT id, seen_turn_ended_at FROM session ORDER BY id")
+        .all(),
+    ).toEqual([
+      { id: "empty", seen_turn_ended_at: null },
+      { id: "replied", seen_turn_ended_at: 2_000 },
+      { id: "running", seen_turn_ended_at: null },
+    ]);
+    const unread = (): readonly string[] =>
+      listGlobalSessions()
+        .sessions.filter((session) => session.unread)
+        .map((session) => session.id);
+    expect(unread()).toEqual([]);
+    getDatabase().exec(
+      "UPDATE run_ledger SET status = 'succeeded', ended_at = 5000 WHERE run_id = 'r5'",
+    );
+    expect(unread()).toEqual(["running"]);
   });
 
   it("upgrades a real 014 prompt submission fixture with idempotency and lease columns", async () => {

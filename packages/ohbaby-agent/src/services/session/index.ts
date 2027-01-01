@@ -38,6 +38,7 @@ export {
   InvalidGlobalSessionCursorError,
   getGlobalSession,
   listGlobalSessions,
+  markSessionSeen,
   searchGlobalSessions,
   splitSearchKeywords,
   type GlobalSession,

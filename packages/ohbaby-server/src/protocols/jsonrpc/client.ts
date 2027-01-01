@@ -26,6 +26,7 @@ import type {
   UiBackendClient,
   UiEvent,
   UiEventHandler,
+  UiMarkSessionSeenInput,
   UiRewindClient,
   UiSessionRecoveryClient,
   UiSessionScope,
@@ -596,6 +597,10 @@ class RemoteDaemonClient implements RemoteUiBackendClient {
     input: Parameters<UiBackendClient["renameSession"]>[0],
   ): ReturnType<UiBackendClient["renameSession"]> {
     return this.rpc("renameSession", [input]);
+  }
+
+  markSessionSeen(input: UiMarkSessionSeenInput): Promise<void> {
+    return this.rpc("markSessionSeen", [input]);
   }
 
   exportSession(

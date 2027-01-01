@@ -4,7 +4,11 @@ import { TerminalManager } from "../../terminal/terminal-manager.js";
 import { GitSnapshotEngine } from "../../../../ohbaby-agent/src/snapshot/diff-engine.js";
 import { once } from "node:events";
 import WebSocket from "ws";
-import type { TerminalInfo, UiGlobalSessionPage } from "ohbaby-sdk";
+import type {
+  TerminalInfo,
+  UiGlobalSessionPage,
+  UiMarkSessionSeenInput,
+} from "ohbaby-sdk";
 import {
   mkdir,
   mkdtemp,
@@ -30,6 +34,7 @@ import {
   recoverArchivedSessionShellJobs,
   getGlobalSession,
   listGlobalSessions,
+  markSessionSeen,
   planSessionWorkspaceMove,
   restoreArchivedSession,
   searchGlobalSessions,
@@ -40,6 +45,7 @@ import {
   getDatabase,
   initDatabase,
 } from "../../../../ohbaby-agent/src/services/database/index.js";
+import { createRemoteUiBackendClient } from "../../protocols/jsonrpc/client.js";
 import {
   createDaemonHttpServer,
   type DaemonHttpServerHandle,
@@ -88,6 +94,12 @@ async function start(
   const backend = {
     dispose: vi.fn(),
     getLocalActiveRunId: () => Promise.resolve("run-A"),
+    initialize: () => Promise.resolve(),
+    markSessionSeen: ({
+      sessionId,
+      endedAt,
+    }: UiMarkSessionSeenInput): Promise<void> =>
+      markSessionSeen(sessionId, Date.parse(endedAt)),
     subscribeEvents: () => vi.fn(),
     subscribePermissionEvents: () => vi.fn(),
     getSessionIndex: () => Promise.resolve([]),
@@ -120,6 +132,7 @@ async function start(
       ? undefined
       : {
           list: listGlobalSessions,
+          markSeen: markSessionSeen,
           search: searchGlobalSessions,
           get: getGlobalSession,
           planMove: (id, directory, leaveTo) =>
@@ -152,6 +165,48 @@ it("locates a running turn on a single backend with a catalog", async () => {
   expect(await response.json()).toMatchObject({
     activeRun: { runId: "run-A", directory: workspace },
   });
+});
+it("shares one read mark between HTTP and remote terminal clients", async () => {
+  add("web", "active");
+  add("tui", "active");
+  await start();
+  const finish = (id: string, endedAt: number): void => {
+    getDatabase()
+      .prepare(
+        "INSERT INTO run_ledger (run_id, session_id, trigger, status, created_at, ended_at) VALUES (?, ?, 'user', 'succeeded', 1, ?)",
+      )
+      .run(`${id}-${String(endedAt)}`, id, endedAt);
+  };
+  const unread = async (): Promise<readonly string[]> => {
+    const response = await fetch(server.url + "/v1/sessions", { headers });
+    const page = (await response.json()) as UiGlobalSessionPage;
+    return page.sessions.filter(({ unread }) => unread).map(({ id }) => id);
+  };
+  finish("web", 1_000);
+  finish("tui", 1_000);
+  expect(await unread()).toHaveLength(2);
+
+  const endedAt = new Date(1_000).toISOString();
+  const marked = await fetch(server.url + "/v1/sessions/web/seen", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ endedAt }),
+  });
+  expect(marked.status).toBe(200);
+  expect(await unread()).toEqual(["tui"]);
+
+  const remote = createRemoteUiBackendClient({
+    authToken: "test-token",
+    directory: workspace,
+    port: Number(new URL(server.url).port),
+  });
+  await remote.markSessionSeen?.({ sessionId: "tui", endedAt });
+  expect(await unread()).toEqual([]);
+  await expect(
+    remote.markSessionSeen?.({ sessionId: "tui", endedAt: "soon" }),
+  ).rejects.toThrow("endedAt");
+  finish("tui", 2_000);
+  expect(await unread()).toEqual(["tui"]);
 });
 function saveWorkspaces(body: unknown): Promise<Response> {
   return fetch(server.url + "/v1/sessions/chat/workspace", {

@@ -29,6 +29,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import type {
   UiBackendClient,
+  UiMarkSessionSeenInput,
   UiRewindClient,
   UiSubagentInstanceSnapshot,
   UiSubagentStopResult,
@@ -56,6 +57,7 @@ import {
   createDatabaseSessionStore,
   createSessionManager,
   applySessionWorkspaceMove,
+  markSessionSeen,
   type SessionWorkspaceMovePlan,
 } from "../services/session/index.js";
 import { createSqliteGoalPersistence } from "../goals/index.js";
@@ -120,6 +122,7 @@ export interface PersistentUiBackendClient
   listSubagentExecutions: NonNullable<
     UiBackendClient["listSubagentExecutions"]
   >;
+  markSessionSeen: NonNullable<UiBackendClient["markSessionSeen"]>;
   listShellJobs: NonNullable<UiBackendClient["listShellJobs"]>;
   getShellJobOutput: NonNullable<UiBackendClient["getShellJobOutput"]>;
   readShellJobLog: NonNullable<UiBackendClient["readShellJobLog"]>;
@@ -289,6 +292,7 @@ function withStartupRecovery(
   | "adoptSessionWorkspaceMove"
   | "getActivityReasons"
   | "getSharedActivityReasons"
+  | "markSessionSeen"
 > {
   let recovered = false;
   let startupFailureReported = false;
@@ -1061,6 +1065,13 @@ export function createPersistentUiBackendClient(
     goalPersistence.releaseOwner(),
   );
   return Object.assign(client, {
+    async markSessionSeen({
+      sessionId,
+      endedAt,
+    }: UiMarkSessionSeenInput): Promise<void> {
+      await startupReady;
+      await markSessionSeen(sessionId, Date.parse(endedAt), db);
+    },
     async getActivityReasons(): Promise<readonly string[]> {
       await startupReady;
       const prompts = promptSubmissionStore.listOwnedUnfinished(promptScopeKey);

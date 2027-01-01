@@ -17,6 +17,7 @@ import {
   isDefaultDirectory,
   matchRecordedProcess,
   listGlobalSessions,
+  markSessionSeen,
   listRemoteGroups,
   listKnownSessionWorkingDirectories,
   McpManager,
@@ -634,6 +635,7 @@ async function startFreshDaemon(input: {
           remoteGroups: () => listRemoteGroups(),
           search: (query) => searchGlobalSessions(query),
           get: (sessionId) => getGlobalSession(sessionId),
+          markSeen: (sessionId, endedAt) => markSessionSeen(sessionId, endedAt),
           planMove: (sessionId, change, leaveTo) =>
             planSessionWorkspaceMove(sessionId, change, undefined, leaveTo),
           commitMove: (plan) => commitSessionWorkspaceMove(plan),

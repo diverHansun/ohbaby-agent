@@ -96,6 +96,7 @@ export const schema = {
     rewindNotice: "rewind_notice",
     rewindUndo: "rewind_undo",
     rewindWriterPid: "rewind_writer_pid",
+    seenTurnEndedAt: "seen_turn_ended_at",
     lastMessageAt: "last_message_at",
     data: "data",
   }),

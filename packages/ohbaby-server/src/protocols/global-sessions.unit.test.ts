@@ -90,6 +90,13 @@ describe("global session wire format", () => {
     ).toMatchObject({ lastTurnEndedAt: new Date(5_000).toISOString() });
   });
 
+  it("sends unread only when set", () => {
+    expect(toUiGlobalSession(session)).not.toHaveProperty("unread");
+    expect(toUiGlobalSession({ ...session, unread: true })).toMatchObject({
+      unread: true,
+    });
+  });
+
   it("parses page sizes", () => {
     expect(parseGlobalSessionLimit(undefined)).toBeUndefined();
     expect(parseGlobalSessionLimit("20")).toBe(20);

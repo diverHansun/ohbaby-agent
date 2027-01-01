@@ -197,6 +197,12 @@ export interface UiRenameSessionInput {
   readonly title: string;
 }
 
+export interface UiMarkSessionSeenInput {
+  readonly sessionId: string;
+  /** End time of the latest turn on screen; earlier replies are seen with it. */
+  readonly endedAt: string;
+}
+
 export interface UiExportSessionInput {
   readonly sessionId: string;
   readonly format: "html" | "jsonl";
@@ -366,6 +372,8 @@ export interface UiCommandClient
   }): Promise<UiSession>;
   /** Renames a primary session without changing its place in the list. */
   renameSession(input: UiRenameSessionInput): Promise<UiSession>;
+  /** Clears the unread mark in every client. Absent without a shared database. */
+  markSessionSeen?(input: UiMarkSessionSeenInput): Promise<void>;
   connectModel(input: UiConnectModelInput): Promise<UiConnectModelResult>;
   setSearchApiKey(
     input: UiSetSearchApiKeyInput,

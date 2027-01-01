@@ -64,6 +64,7 @@ function createDeps(movePlan: SessionWorkspaceMovePlan): {
     list: vi.fn(),
     search: vi.fn(),
     get: vi.fn(() => session({ pendingWorkingDirectory: "/repo/b" })),
+    markSeen: vi.fn(),
     planMove,
     commitMove,
   };

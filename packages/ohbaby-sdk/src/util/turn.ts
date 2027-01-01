@@ -53,6 +53,31 @@ export interface UiTurn {
 const ENDED = new Set(["succeeded", "failed", "cancelled", "interrupted"]);
 const PENDING = new Set(["queued", "retained", "starting", "running"]);
 
+/**
+ * Epoch ms of the session's latest turn end among `turns`, or undefined. Only
+ * a turn that succeeded or failed counts: a stop leaves nothing new to read.
+ * Takes runs and prompts alike, since a turn that failed before it wrote a
+ * message may be missing from a view's runs.
+ */
+export function latestTurnEnd(
+  turns: readonly (
+    | Pick<UiRun, "sessionId" | "outcome" | "endedAt">
+    | Pick<UiPromptSubmission, "promptId" | "sessionId" | "status" | "endedAt">
+  )[],
+  sessionId: string | null | undefined,
+): number | undefined {
+  let latest: number | undefined;
+  for (const turn of turns) {
+    if (turn.sessionId !== sessionId || turn.endedAt === undefined) continue;
+    const ending = "promptId" in turn ? turn.status : turn.outcome;
+    if (ending !== "succeeded" && ending !== "failed") continue;
+    const ended = Date.parse(turn.endedAt);
+    if (Number.isFinite(ended) && (latest === undefined || ended > latest))
+      latest = ended;
+  }
+  return latest;
+}
+
 /** Whether a prompt can still change: queued, held back or running. */
 export function isPromptPending(prompt: UiPromptSubmission): boolean {
   return PENDING.has(prompt.status);

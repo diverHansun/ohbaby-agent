@@ -33,6 +33,7 @@ import {
   parseForkSessionInput,
   parsePreviewRewindInput,
   parseUndoRewindInput,
+  parseMarkSessionSeenInput,
   parseRewindSessionInput,
   REWIND_TARGET_INVALID_ERROR_CODE,
 } from "ohbaby-sdk";
@@ -825,6 +826,11 @@ export async function callDaemonBackend(input: {
       return backend.renameSession(
         request.params[0] as Parameters<UiBackendClient["renameSession"]>[0],
       );
+    case "markSessionSeen": {
+      const seen = parseMarkSessionSeenInput(request.params[0]);
+      if (!backend.markSessionSeen) throw new Error("Read marks unavailable");
+      return backend.markSessionSeen(seen);
+    }
     case "archiveSession":
       return backend.archiveSession(
         request.params[0] as Parameters<UiBackendClient["archiveSession"]>[0],
@@ -1148,6 +1154,7 @@ const methodsWithoutAdmission = new Set([
   "listSideChats",
   "exportSession",
   "waitForPrompt",
+  "markSessionSeen",
   "abortRun",
   "respondPermission",
   "respondInteraction",
@@ -1255,6 +1262,7 @@ export function registerRpcRoute(app: Hono, ctx: DaemonRouteContext): void {
         "checkUndoRewind",
         "undoRewind",
         "rewindSession",
+        "markSessionSeen",
         "archiveSession",
         "forkSession",
         "openSideChat",

@@ -827,4 +827,14 @@ export const INITIAL_MIGRATIONS: readonly MigrationDefinition[] = [
                additional_workspace_directories IS NULL AND pending_working_directory IS NULL));
           ALTER TABLE prompt_submission ADD COLUMN initial_workspace_key TEXT;`,
   },
+  {
+    // Replies that ended before the upgrade count as seen.
+    version: "042_session_seen_turn",
+    sql: `ALTER TABLE session ADD COLUMN seen_turn_ended_at INTEGER;
+          UPDATE session SET seen_turn_ended_at = (
+            SELECT MAX(r.ended_at) FROM run_ledger r
+            WHERE r.session_id = session.id AND r.context_scope_id IS NULL
+              AND r.status IN ('succeeded', 'failed')
+          );`,
+  },
 ];

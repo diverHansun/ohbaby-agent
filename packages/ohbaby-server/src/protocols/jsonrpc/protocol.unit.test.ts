@@ -198,6 +198,7 @@ describe("daemon protocol", () => {
       "closeSideChat",
       "updateSessionReasoning",
       "renameSession",
+      "markSessionSeen",
       "updateSessionModel",
       "selectDefaultModel",
       "selectSubagentModel",

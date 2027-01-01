@@ -12,6 +12,7 @@ import {
   getGlobalSession,
   invalidateSessionTargets,
   listGlobalSessions,
+  markSessionSeen,
   listRemoteGroups,
   readRemoteWorkspace,
   searchGlobalSessions,
@@ -122,6 +123,7 @@ it("commits the SSH choice through HTTP on first send and edits only the bound s
     sessionCatalog: {
       get: getGlobalSession,
       list: listGlobalSessions,
+      markSeen: markSessionSeen,
       remoteGroups: listRemoteGroups,
       search: searchGlobalSessions,
       restore: vi.fn(),

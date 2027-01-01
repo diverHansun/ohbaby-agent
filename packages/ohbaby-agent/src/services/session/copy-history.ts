@@ -135,7 +135,11 @@ type PromptRow = Row & {
   user_message_id: string;
   resend_of_prompt_id: string | null;
 };
-type RunRow = Row & { run_id: string };
+type RunRow = Row & {
+  run_id: string;
+  status: string;
+  ended_at: number | null;
+};
 type InputRow = Row & { input_id: string; run_id: string };
 
 const createSessionId = createSessionIdGenerator();
@@ -267,6 +271,16 @@ export function copySessionHistory(
   const ids = new Map([[input.sourceSessionId, sessionId]]);
   const now = Date.now();
   const lastMessageAt = messages.at(-1)?.created_at ?? null;
+  // Copied replies are not news: only a later turn makes the copy unread.
+  const seenTurnEndedAt = runs.reduce<number | null>(
+    (latest, { status, ended_at }) =>
+      (status === "succeeded" || status === "failed") &&
+      ended_at !== null &&
+      ended_at > (latest ?? 0)
+        ? ended_at
+        : latest,
+    null,
+  );
   // Page cursors compare (created_at, id). At equal times the ranked "-copy_"
   // suffixes must sort before the side chat's "-side_" boundary and before
   // normal UUID/timestamp suffixes. Model history retains insertion order.
@@ -306,8 +320,8 @@ export function copySessionHistory(
   tx.prepare(
     `
     INSERT INTO session (id, project_id, working_directory, remote_workspace, workspace_directory, additional_workspace_directories, pending_working_directory,
-      agent, title, status, parent_id, created_at, updated_at, message_count, last_message_at, data)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', NULL, ?, ?, ?, ?, ?)
+      agent, title, status, parent_id, created_at, updated_at, message_count, last_message_at, seen_turn_ended_at, data)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', NULL, ?, ?, ?, ?, ?, ?)
   `,
   ).run(
     sessionId,
@@ -323,6 +337,7 @@ export function copySessionHistory(
     now,
     messages.length,
     lastMessageAt,
+    seenTurnEndedAt,
     JSON.stringify({
       reasoning: normalizeSessionReasoning(reasoning),
       modelEntryId,

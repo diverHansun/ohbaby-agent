@@ -3,12 +3,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { listRetriedAttemptIds } from "ohbaby-sdk";
+import { createDatabaseSessionStore } from "./database-store.js";
 import { isSearchableMessage } from "./search-visibility.js";
+import { NodeSqliteConnection } from "../database/connection.js";
 import { closeDatabase, getDatabase, initDatabase } from "../database/index.js";
 import {
   buildSearchSnippet,
   InvalidGlobalSessionCursorError,
   listGlobalSessions,
+  markSessionSeen,
   searchGlobalSessions,
   splitSearchKeywords,
 } from "./global-query.js";
@@ -280,6 +283,107 @@ describe("listGlobalSessions", () => {
     expect(() => listGlobalSessions({ cursor: "not-a-cursor" })).toThrow(
       InvalidGlobalSessionCursorError,
     );
+  });
+});
+
+describe("markSessionSeen", () => {
+  function addRun(
+    sessionId: string,
+    endedAt: number,
+    status = "succeeded",
+    contextScopeId: string | null = null,
+  ): void {
+    getDatabase()
+      .prepare(
+        `INSERT INTO run_ledger
+          (run_id, session_id, trigger, status, created_at, ended_at, context_scope_id)
+         VALUES (?, ?, 'user', ?, ?, ?, ?)`,
+      )
+      .run(
+        `${sessionId}-${String(endedAt)}`,
+        sessionId,
+        status,
+        endedAt,
+        endedAt,
+        contextScopeId,
+      );
+  }
+  const unread = (): readonly string[] =>
+    listGlobalSessions()
+      .sessions.filter((session) => session.unread)
+      .map((session) => session.id);
+
+  it("clears the mark until a later turn ends, without reordering", async () => {
+    addSession({ id: "newer", updatedAt: 20 });
+    addSession({ id: "chat", updatedAt: 10 });
+    expect(unread()).toEqual([]);
+    addRun("chat", 1_000);
+    expect(unread()).toEqual(["chat"]);
+
+    await markSessionSeen("chat", 1_000);
+    expect(unread()).toEqual([]);
+    expect(
+      listGlobalSessions().sessions.map(({ id, updatedAt }) => [id, updatedAt]),
+    ).toEqual([
+      ["newer", 20],
+      ["chat", 10],
+    ]);
+
+    await createDatabaseSessionStore().update("chat", { title: "Renamed" });
+    expect(unread()).toEqual([]);
+    addRun("chat", 1_500, "cancelled");
+    addRun("chat", 2_000, "interrupted");
+    addRun("chat", 3_000, "succeeded", "subagent");
+    expect(unread()).toEqual([]);
+    addRun("chat", 4_000, "failed");
+    expect(unread()).toEqual(["chat"]);
+  });
+
+  it("never moves back, and never past the latest turn", async () => {
+    addSession({ id: "chat", updatedAt: 1 });
+    // Nothing has finished yet, so there is nothing to have seen.
+    await markSessionSeen("chat", 9_000);
+    addRun("chat", 1_000);
+    addRun("chat", 2_000);
+    expect(unread()).toEqual(["chat"]);
+    await markSessionSeen("chat", 1_000);
+    expect(unread()).toEqual(["chat"]);
+    // A wrong, far-future report must not hide the next reply.
+    await markSessionSeen("chat", Number.MAX_SAFE_INTEGER);
+    expect(unread()).toEqual([]);
+    await markSessionSeen("chat", 1_000);
+    expect(unread()).toEqual([]);
+    addRun("chat", 2_001);
+    expect(unread()).toEqual(["chat"]);
+  });
+
+  it("ignores an unknown session and marks no other", async () => {
+    addSession({ id: "a", updatedAt: 2 });
+    addSession({ id: "b", updatedAt: 1 });
+    addRun("a", 1_000);
+    addRun("b", 1_000);
+    await markSessionSeen("gone", 1_000);
+    await markSessionSeen("a", 1_000);
+    expect(unread()).toEqual(["b"]);
+  });
+
+  it("waits for another process to finish writing, which then reads it", async () => {
+    addSession({ id: "chat", updatedAt: 1 });
+    addRun("chat", 1_000);
+    const other = new NodeSqliteConnection(join(root, "agent.db"));
+    try {
+      other.exec("BEGIN IMMEDIATE");
+      const marked = markSessionSeen("chat", 1_000);
+      // Longer than one connection-level wait for the lock (25 ms).
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      other.exec("COMMIT");
+      await marked;
+      expect(
+        other.prepare("SELECT seen_turn_ended_at AS seen FROM session").get(),
+      ).toEqual({ seen: 1_000 });
+    } finally {
+      other.close();
+    }
   });
 });
 

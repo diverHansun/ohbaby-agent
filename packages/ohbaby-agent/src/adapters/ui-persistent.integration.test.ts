@@ -30,7 +30,12 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { UiEvent, UiPromptReceipt, UiRun } from "ohbaby-sdk";
+import {
+  latestTurnEnd,
+  type UiEvent,
+  type UiPromptReceipt,
+  type UiRun,
+} from "ohbaby-sdk";
 import type {
   InterfaceProviderRequest,
   InterfaceProviderStreamEvent,
@@ -58,6 +63,7 @@ import {
   createTemporarySessionTitle,
   commitSessionWorkspaceMove,
   planSessionWorkspaceMove,
+  listGlobalSessions,
   searchGlobalSessions,
 } from "../services/session/index.js";
 import {
@@ -6199,6 +6205,38 @@ describe("persistent conversation rewind", () => {
     expect(
       db.prepare("SELECT title FROM session WHERE id=?").get(sessionId),
     ).toEqual({ title: "Release checklist" });
+  });
+
+  it("lists a finished turn as unread until a client reports it as seen", async () => {
+    client = open();
+    const getSessionView = client.getSessionView?.bind(client);
+    if (!getSessionView)
+      throw new Error("Expected persistent session recovery support");
+    const { sessionId } = (await client.submitPromptAndWait("first")).prompt;
+    const unread = (): boolean =>
+      listGlobalSessions().sessions.some(
+        (session) => session.id === sessionId && session.unread,
+      );
+    const markSeen = async (): Promise<void> => {
+      const view = await getSessionView({ sessionId });
+      const endedAt = latestTurnEnd(view.runs, sessionId);
+      if (endedAt === undefined) throw new Error("Expected an ended turn");
+      // Prompts alone must reach as far: a run without messages is not listed.
+      expect(latestTurnEnd(view.prompts, sessionId)).toBeGreaterThanOrEqual(
+        endedAt,
+      );
+      await client.markSessionSeen({
+        sessionId,
+        endedAt: new Date(endedAt).toISOString(),
+      });
+    };
+    expect(unread()).toBe(true);
+    await markSeen();
+    expect(unread()).toBe(false);
+    await client.submitPromptAndWait("second", { sessionId });
+    expect(unread()).toBe(true);
+    await markSeen();
+    expect(unread()).toBe(false);
   });
 
   it("rejects inaccessible sessions, foreign prompts and cuts before compaction without marking any history", async () => {

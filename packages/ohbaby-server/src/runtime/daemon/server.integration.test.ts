@@ -1265,6 +1265,13 @@ describe("createDaemonHttpServer", () => {
                   ).status,
                 ).toBe(503);
               });
+              // A read mark starts no work: it gets past the check, to a
+              // server that here has no session catalog.
+              const seen = await fetch(`${url}/v1/sessions/s/seen`, {
+                method: "POST",
+                headers: authHeaders(),
+              });
+              expect(seen.status).toBe(501);
               expect(onShutdown).not.toHaveBeenCalled();
             } finally {
               finishCreating.resolve();

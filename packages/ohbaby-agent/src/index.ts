@@ -203,6 +203,7 @@ export {
   commitSessionWorkspaceMove,
   createSessionIdGenerator,
   listGlobalSessions,
+  markSessionSeen,
   listKnownSessionWorkingDirectories,
   getGlobalSession,
   planSessionWorkspaceMove,

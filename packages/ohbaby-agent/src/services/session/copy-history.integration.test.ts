@@ -36,7 +36,7 @@ import {
   listRewindPrompts,
   markPromptsRewound,
 } from "../../runtime/prompt-scheduler/database-store.js";
-import { searchGlobalSessions } from "./global-query.js";
+import { listGlobalSessions, searchGlobalSessions } from "./global-query.js";
 import { HistoryCutInvalidError } from "./errors.js";
 import {
   copySessionHistory,
@@ -254,6 +254,31 @@ describe("copySessionHistory", () => {
       vi.unstubAllEnvs();
       await rm(home, { recursive: true, force: true });
     }
+  });
+
+  it("counts copied replies as seen, whatever the source had seen", async () => {
+    const db = getDatabase();
+    run("answered", 1);
+    message("answer", "answered", 1, "assistant");
+    part("answer", "text", { text: "Answer" });
+    run("stopped", 10, "interrupted");
+    message("partial", "stopped", 10, "assistant");
+    part("partial", "text", { text: "Part" });
+    const unread = (): Record<string, boolean> =>
+      Object.fromEntries(
+        listGlobalSessions({}, db).sessions.map((session) => [
+          session.id,
+          session.unread ?? false,
+        ]),
+      );
+    const fork = await forkSession(db, { sessionId: main }, "/next");
+    expect(unread()).toEqual({ [main]: true, [fork.id]: false });
+
+    db.prepare(
+      `INSERT INTO run_ledger(run_id,session_id,trigger,status,created_at,ended_at)
+       VALUES ('later',?,'user','succeeded',20,20)`,
+    ).run(fork.id);
+    expect(unread()).toEqual({ [main]: true, [fork.id]: true });
   });
 
   it("copies only visible history and prompts into a fork and side chat after a rewind", async () => {

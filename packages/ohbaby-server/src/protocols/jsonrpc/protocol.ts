@@ -55,6 +55,7 @@ export const DAEMON_RPC_METHODS = [
   "closeSideChat",
   "updateSessionReasoning",
   "renameSession",
+  "markSessionSeen",
   "updateSessionModel",
   "selectDefaultModel",
   "selectSubagentModel",

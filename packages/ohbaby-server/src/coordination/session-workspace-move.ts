@@ -38,6 +38,8 @@ export interface GlobalSessionCatalog {
   prepareDelete?(sessionId: string): Promise<void>;
   delete(sessionId: string): Promise<DeletedSessionData>;
   get(sessionId: string): CoreSession | null;
+  /** Replies up to `endedAt` (epoch ms) were seen in some client. */
+  markSeen(sessionId: string, endedAt: number): Promise<void>;
   planMove(
     sessionId: string,
     change: SessionWorkspaceUpdate,

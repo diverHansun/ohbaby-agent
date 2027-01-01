@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { UiPromptSubmission } from "../contract/prompt.js";
 import type { UiMessage, UiRun, UiToolResult } from "../contract/snapshot.js";
-import { isToolStoppedByUser, listEndedTurns, promptEnding } from "./turn.js";
+import {
+  isToolStoppedByUser,
+  latestTurnEnd,
+  listEndedTurns,
+  promptEnding,
+} from "./turn.js";
 
 const prompt = (
   patch: Partial<UiPromptSubmission> = {},
@@ -259,5 +264,45 @@ describe("how an unfinished turn reads", () => {
     expect(ended("rejected", "Denied by policy")).toBe(false);
     expect(ended("timed-out")).toBe(false);
     expect(ended("error", "exit code 1")).toBe(false);
+  });
+});
+
+describe("latestTurnEnd", () => {
+  const ended = (ms: number): string => new Date(ms).toISOString();
+
+  it("takes the session's latest succeeded or failed run or prompt", () => {
+    const runs = [
+      { sessionId: "a", outcome: "succeeded", endedAt: ended(10) },
+      { sessionId: "a", outcome: "failed", endedAt: ended(30) },
+      { sessionId: "a", outcome: "interrupted", endedAt: ended(50) },
+      { sessionId: "a", outcome: "cancelled", endedAt: ended(60) },
+      { sessionId: "a", endedAt: "not a time", outcome: "succeeded" },
+      { sessionId: "a" },
+      { sessionId: "b", outcome: "succeeded", endedAt: ended(90) },
+    ] as const;
+    expect(latestTurnEnd(runs, "a")).toBe(30);
+    expect(latestTurnEnd(runs, "c")).toBeUndefined();
+    expect(latestTurnEnd(runs, null)).toBeUndefined();
+    expect(
+      latestTurnEnd(
+        [
+          ...runs,
+          {
+            promptId: "p0",
+            sessionId: "a",
+            status: "failed",
+            endedAt: ended(40),
+          },
+          {
+            promptId: "p1",
+            sessionId: "a",
+            status: "steered",
+            endedAt: ended(70),
+          },
+          { promptId: "p2", sessionId: "a", status: "running" },
+        ],
+        "a",
+      ),
+    ).toBe(40);
   });
 });

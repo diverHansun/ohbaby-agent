@@ -14,6 +14,7 @@ import {
 } from "../../files/generation.js";
 import { dirname } from "node:path";
 import { homedir } from "node:os";
+import { readJsonWithLimit } from "../../protocols/web/request-helpers.js";
 import { registerGlobalSettingsRoutes } from "../../protocols/web/routes/global-settings.js";
 import type {
   InstanceSettingsReader,
@@ -22,6 +23,7 @@ import type {
 } from "ohbaby-agent";
 import {
   isLoopbackHost,
+  parseMarkSessionSeenInput,
   REQUEST_DIRECTORY_ENCODING_HEADER,
   REQUEST_DIRECTORY_ENCODING_PERCENT_UTF8,
   REQUEST_DIRECTORY_HEADER,
@@ -570,9 +572,10 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
       });
       this.app.use("/v1/*", async (context, next) => {
         const { method, path } = context.req;
+        // Like the RPC methods without admission: none of these starts work.
         const controlsExistingWork =
           method === "POST" &&
-          /^\/v1\/(?:sessions\/[^/]+\/abort|permissions\/[^/]+|interactions\/[^/]+\/respond)$/.test(
+          /^\/v1\/(?:sessions\/[^/]+\/(?:abort|seen)|permissions\/[^/]+|interactions\/[^/]+\/respond)$/.test(
             path,
           );
         if (
@@ -690,6 +693,9 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
     this.app.get("/v1/sessions", (context) => this.listGlobalSessions(context));
     this.app.post("/v1/sessions/:sessionId/workspace", (context) =>
       this.moveSessionWorkspace(context),
+    );
+    this.app.post("/v1/sessions/:sessionId/seen", (context) =>
+      this.markSessionSeen(context),
     );
     this.app.post("/v1/sessions/:sessionId/unarchive", (context) =>
       this.restoreArchivedSession(context),
@@ -1539,6 +1545,25 @@ class DaemonHttpServer implements DaemonHttpServerHandle {
       return context.json({
         scratchFileCount,
       } satisfies UiSessionArchiveImpact);
+    } catch (error) {
+      return this.globalSessionFailure(context, error);
+    }
+  }
+
+  /** Only a timestamp write: no workspace is loaded and no session lock taken. */
+  private async markSessionSeen(context: Context): Promise<Response> {
+    const catalog = this.globalSessionCatalog(context);
+    if (catalog instanceof Response) return catalog;
+    try {
+      const body = await readJsonWithLimit(context.req.raw);
+      if (!body.ok && body.status === 413)
+        return context.json({ error: { message: body.message } }, 413);
+      const { sessionId, endedAt } = parseMarkSessionSeenInput(
+        body.ok ? body.value : undefined,
+        context.req.param("sessionId"),
+      );
+      await catalog.markSeen(sessionId, Date.parse(endedAt));
+      return context.json({ ok: true });
     } catch (error) {
       return this.globalSessionFailure(context, error);
     }

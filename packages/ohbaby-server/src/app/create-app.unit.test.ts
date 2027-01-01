@@ -5545,6 +5545,49 @@ it("forwards session renames through REST and maps refusals to 400", async () =>
   }
 });
 
+it("forwards seen marks over RPC, also during an idle check", async () => {
+  const markSessionSeen = vi.fn(() => Promise.resolve());
+  const backend = Object.assign(new FakeBackend(), { markSessionSeen });
+  const handle = createApp(backend, {
+    tryEnterMaintenanceAdmission: () => undefined,
+  });
+  await handle.start();
+  try {
+    const call = (params: readonly unknown[]): Promise<Response> =>
+      Promise.resolve(
+        handle.app.request("/api/rpc", {
+          method: "POST",
+          headers: { ...authHeaders(), "content-type": "application/json" },
+          body: JSON.stringify({
+            id: "1",
+            clientId: "tui",
+            method: "markSessionSeen",
+            params,
+          }),
+        }),
+      );
+    const input = { sessionId: "s", endedAt: "2027-01-01T00:00:00.000Z" };
+    const ok = await call([input]);
+    expect(ok.status).toBe(200);
+    await expect(ok.json()).resolves.toMatchObject({ ok: true });
+    for (const params of [
+      [],
+      [{ sessionId: "s" }],
+      [{ ...input, endedAt: "soon" }],
+      [{ ...input, sessionId: " " }],
+    ]) {
+      const refused = await call(params);
+      expect(refused.status).toBe(400);
+      await expect(refused.json()).resolves.toMatchObject({
+        error: { code: "INVALID_QUERY" },
+      });
+    }
+    expect(markSessionSeen.mock.calls).toEqual([[input]]);
+  } finally {
+    await handle.dispose();
+  }
+});
+
 describe("session export transports", () => {
   const artifact = {
     filename: "archived-session.html",

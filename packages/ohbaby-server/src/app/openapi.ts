@@ -1605,7 +1605,7 @@ export function createOpenApiDocument(
           responses: {
             "200": {
               description:
-                "Session page with optional nextCursor; archived pages include hidden workspaces. A row carries lastTurnEndedAt once a main turn has succeeded or failed, and running: true while a main turn is in progress",
+                "Session page with optional nextCursor; archived pages include hidden workspaces. A row carries lastTurnEndedAt once a main turn has succeeded or failed, running: true while a main turn is in progress, and unread: true until the latest reply has been seen in some client",
             },
             "400": { description: "INVALID_QUERY or INVALID_CURSOR" },
           },
@@ -2193,6 +2193,28 @@ export function createOpenApiDocument(
             "401": { description: "Unauthorized" },
             "404": { description: "SESSION_NOT_FOUND" },
             "409": { description: "SESSION_NOT_ROOT or SESSION_NOT_ARCHIVED" },
+            "501": { description: "Session catalog unavailable" },
+          },
+        },
+      },
+      "/v1/sessions/{id}/seen": {
+        post: {
+          security: [{ daemonBearer: [] }],
+          parameters: [sessionIdParameter],
+          summary:
+            "Mark replies that ended up to endedAt as seen, for every client",
+          requestBody: jsonBody(
+            { endedAt: { type: "string", format: "date-time" } },
+            ["endedAt"],
+          ),
+          responses: {
+            "200": {
+              description:
+                "Recorded; an older time or an unknown session changes nothing",
+            },
+            "400": { description: "INVALID_QUERY" },
+            "401": { description: "Unauthorized" },
+            "413": { description: "Request body too large" },
             "501": { description: "Session catalog unavailable" },
           },
         },
