@@ -107,6 +107,13 @@ export class GlobalSessionsClient {
     return response.session;
   }
 
+  async markSessionSeen(sessionId: string, endedAt: string): Promise<void> {
+    await this.http.request<{ readonly ok: true }>(
+      `/v1/sessions/${encodeURIComponent(sessionId)}/seen`,
+      { body: { endedAt }, includeDirectory: false, method: "POST" },
+    );
+  }
+
   /** How many session files a permanent delete removes along with the chat. */
   async archiveImpact(
     sessionId: string,

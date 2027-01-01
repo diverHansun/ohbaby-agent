@@ -149,6 +149,8 @@ export interface OhbabyWebRuntime {
   listArchivedSessions(cursor?: string): Promise<UiGlobalSessionPage>;
   /** Puts an archived chat back in the sidebar, in its workspace or Recents. */
   unarchiveSession(sessionId: string): Promise<void>;
+  /** Clears a chat's unread dot in every client, up to the turn that ended then. */
+  markSessionSeen(sessionId: string, endedAt: string): Promise<void>;
   /** Permanently deletes an archived chat; the server refuses any other. */
   deleteSession(sessionId: string): Promise<void>;
   /**
@@ -1006,6 +1008,10 @@ class BrowserOhbabyWebRuntime implements OhbabyWebRuntime {
 
   unarchiveSession(sessionId: string): Promise<void> {
     return this.global.unarchiveSession(sessionId);
+  }
+
+  markSessionSeen(sessionId: string, endedAt: string): Promise<void> {
+    return this.global.markSessionSeen(sessionId, endedAt);
   }
 
   deleteSession(sessionId: string): Promise<void> {

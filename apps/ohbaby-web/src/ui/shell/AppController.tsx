@@ -1,3 +1,4 @@
+import { latestTurnEnd } from "ohbaby-sdk";
 import { sessionActionErrorText } from "../shared/error-text.js";
 import { t, useI18n } from "../../i18n/index.js";
 import type { UiRemoteWorkspace, UiWorkspaceSelection } from "ohbaby-sdk";
@@ -49,7 +50,6 @@ import {
 } from "../side-panel/files/use-files-panel.js";
 import { ConfirmDialog } from "../shared/ConfirmDialog.js";
 import { Sidebar } from "../sidebar/Sidebar.js";
-import { latestTurnEnd } from "../sidebar/session-seen.js";
 import type {
   SessionActivity,
   SidebarSessionItem,
@@ -772,6 +772,9 @@ export function AppController(props: {
                   activeSessionId={view.activeSession?.id ?? null}
                   activity={activity}
                   activeTurnEndedAt={activeTurnEndedAt}
+                  onSessionSeen={(sessionId, endedAt) =>
+                    runtime.markSessionSeen(sessionId, endedAt)
+                  }
                   disabled={view.composer.disabled}
                   onCollapse={close}
                   onNewChat={(workspaceDirectory) => {

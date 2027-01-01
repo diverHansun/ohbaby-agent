@@ -1,151 +1,96 @@
-import type { UiGlobalSession, UiRun } from "ohbaby-sdk";
-import { serverOrigin } from "./session-pins.js";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import type { UiGlobalSession } from "ohbaby-sdk";
 
 /**
- * Which replies this browser has seen, per server (unread dot topic). A
- * session is unread when its latest turn ended after the time recorded for
- * it, or after `since` (first use) when none is recorded. Turn end times come
- * from the server; `seen` only ever stores those, so the browser clock is
- * compared with them only through `since`.
+ * Turn end times (epoch ms) this page has reported as seen, by session. The
+ * server owns the read mark; this only covers the gap until the list is read
+ * again, so a dot does not come back from rows read before the report.
  */
-export interface SessionSeenSnapshot {
-  /** Epoch ms of first use; older replies count as seen. */
-  readonly since: number;
-  /** Session id to the turn end time (epoch ms) last seen. */
-  readonly seen: Readonly<Record<string, number>>;
-}
+export type SeenReports = ReadonlyMap<string, number>;
 
-export interface SessionSeenStore {
-  getSnapshot(): SessionSeenSnapshot;
-  subscribe(listener: () => void): () => void;
-  /** Records a turn end as seen; an older time is ignored. */
-  markSeen(id: string, at: number): void;
-}
-
-export function globalSessionSeenKey(serverUrl: string | undefined): string {
-  return `ohbaby.web.session-seen.v1:${JSON.stringify([serverOrigin(serverUrl)])}`;
-}
-
-/** Unread: a turn ended after it was last seen, and the chat is not open. */
+/** Unread for every client, not open here and not just reported from here. */
 export function isUnread(
-  session: Pick<UiGlobalSession, "id" | "lastTurnEndedAt">,
-  snapshot: SessionSeenSnapshot,
+  session: Pick<UiGlobalSession, "id" | "lastTurnEndedAt" | "unread">,
+  reported: SeenReports,
   activeId: string | null | undefined,
 ): boolean {
-  if (session.id === activeId || session.lastTurnEndedAt === undefined)
-    return false;
-  const ended = Date.parse(session.lastTurnEndedAt);
   return (
-    Number.isFinite(ended) &&
-    ended > (snapshot.seen[session.id] ?? snapshot.since)
+    session.unread === true &&
+    session.id !== activeId &&
+    turnEnd(session) > (reported.get(session.id) ?? 0)
   );
 }
 
 /**
- * Epoch ms of the session's latest main turn that succeeded or failed, from
- * its own runs (main turns only, ledger times), or undefined.
+ * Reports the open chat's replies as seen while this window has focus. A
+ * failed report is forgotten and sent again once the list has been re-read,
+ * so an unreachable daemon is asked at most once per refresh.
  */
-export function latestTurnEnd(
-  runs: readonly Pick<UiRun, "sessionId" | "outcome" | "endedAt">[],
-  sessionId: string | null | undefined,
-): number | undefined {
-  let latest: number | undefined;
-  for (const run of runs) {
-    if (run.sessionId !== sessionId || run.endedAt === undefined) continue;
-    if (run.outcome !== "succeeded" && run.outcome !== "failed") continue;
-    const ended = Date.parse(run.endedAt);
-    if (Number.isFinite(ended) && (latest === undefined || ended > latest))
-      latest = ended;
-  }
-  return latest;
+export function useSeenReports(input: {
+  readonly sessions: readonly UiGlobalSession[];
+  readonly activeSessionId: string | null;
+  /** Epoch ms the open chat's latest reply ended, from its own runs. */
+  readonly activeTurnEndedAt: number | undefined;
+  readonly report: (sessionId: string, endedAt: string) => Promise<void>;
+}): SeenReports {
+  const { sessions, activeSessionId, activeTurnEndedAt } = input;
+  const focused = useSyncExternalStore(subscribeFocus, pageFocused);
+  const latest = useRef<SeenReports>(new Map());
+  const [reported, setReported] = useState<SeenReports>(latest.current);
+  const record = (sessionId: string, at: number | undefined): void => {
+    const next = new Map(latest.current);
+    if (at === undefined) next.delete(sessionId);
+    else next.set(sessionId, at);
+    latest.current = next;
+    setReported(next);
+  };
+  const reportSeen = useEffectEvent((): void => {
+    // Focus inside an embedded page changes without an event here.
+    if (!activeSessionId || !pageFocused()) return;
+    const row = sessions.find((session) => session.id === activeSessionId);
+    const listed = row ? turnEnd(row) : 0;
+    const at = Math.max(listed, activeTurnEndedAt ?? 0);
+    const known = Math.max(
+      row && !row.unread ? listed : 0,
+      latest.current.get(activeSessionId) ?? 0,
+    );
+    if (at <= known) return;
+    record(activeSessionId, at);
+    input.report(activeSessionId, new Date(at).toISOString()).catch(() => {
+      if (latest.current.get(activeSessionId) === at)
+        record(activeSessionId, undefined);
+    });
+  });
+  // `sessions` is a new array after every refresh, which is what retries.
+  useEffect(() => {
+    reportSeen();
+  }, [sessions, activeSessionId, activeTurnEndedAt, focused]);
+  return reported;
 }
 
-function parse(raw: string | null): SessionSeenSnapshot | null {
-  if (raw === null) return null;
-  try {
-    const value: unknown = JSON.parse(raw);
-    if (value === null || typeof value !== "object" || Array.isArray(value))
-      return null;
-    const { since, seen } = value as { since?: unknown; seen?: unknown };
-    if (typeof since !== "number" || !Number.isFinite(since)) return null;
-    const entries =
-      seen !== null && typeof seen === "object" && !Array.isArray(seen)
-        ? Object.entries(seen).filter(
-            (entry): entry is [string, number] =>
-              typeof entry[1] === "number" && Number.isFinite(entry[1]),
-          )
-        : [];
-    return { since, seen: Object.fromEntries(entries) };
-  } catch {
-    return null;
-  }
+function turnEnd(session: Pick<UiGlobalSession, "lastTurnEndedAt">): number {
+  const ended = Date.parse(session.lastTurnEndedAt ?? "");
+  return Number.isFinite(ended) ? ended : 0;
 }
 
-function createStore(key: string): SessionSeenStore {
-  const read = (): SessionSeenSnapshot | null => {
-    try {
-      return parse(window.localStorage.getItem(key));
-    } catch {
-      return null;
-    }
-  };
-  const write = (next: SessionSeenSnapshot): void => {
-    try {
-      window.localStorage.setItem(key, JSON.stringify(next));
-    } catch {
-      // Unwritable storage: this page still remembers what it has seen.
-    }
-  };
-  const stored = read();
-  let snapshot: SessionSeenSnapshot = stored ?? { since: Date.now(), seen: {} };
-  if (!stored) write(snapshot);
-  const listeners = new Set<() => void>();
-  const publish = (next: SessionSeenSnapshot): void => {
-    snapshot = next;
-    for (const listener of listeners) listener();
-  };
-  const onStorage = (event: StorageEvent): void => {
-    if (event.key !== null && event.key !== key) return;
-    const next = read();
-    if (next) publish(next);
-  };
-  return {
-    getSnapshot: () => snapshot,
-    subscribe: (listener) => {
-      if (listeners.size === 0) window.addEventListener("storage", onStorage);
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-        if (listeners.size === 0)
-          window.removeEventListener("storage", onStorage);
-      };
-    },
-    markSeen: (id, at): void => {
-      // Another tab may have written since our last read: merge over it.
-      const base = read() ?? snapshot;
-      const known = Math.max(base.seen[id] ?? 0, snapshot.seen[id] ?? 0);
-      if (at <= known) return;
-      const next = {
-        since: base.since,
-        seen: { ...snapshot.seen, ...base.seen, [id]: at },
-      };
-      write(next);
-      publish(next);
-    },
+function subscribeFocus(listener: () => void): () => void {
+  window.addEventListener("focus", listener);
+  window.addEventListener("blur", listener);
+  document.addEventListener("visibilitychange", listener);
+  return () => {
+    window.removeEventListener("focus", listener);
+    window.removeEventListener("blur", listener);
+    document.removeEventListener("visibilitychange", listener);
   };
 }
 
-const stores = new Map<string, SessionSeenStore>();
-
-/** One store per server for the lifetime of the page. */
-export function getSessionSeenStore(
-  serverUrl: string | undefined,
-): SessionSeenStore {
-  const key = globalSessionSeenKey(serverUrl);
-  let store = stores.get(key);
-  if (!store) {
-    store = createStore(key);
-    stores.set(key, store);
-  }
-  return store;
+/** A visible window on another screen is not being read; a focused one is. */
+function pageFocused(): boolean {
+  return document.visibilityState === "visible" && document.hasFocus();
 }

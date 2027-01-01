@@ -16,7 +16,6 @@ import {
   type ReactElement,
   type ReactNode,
   useCallback,
-  useEffect,
   useMemo,
   useLayoutEffect,
   useRef,
@@ -51,7 +50,7 @@ import { GroupFooter } from "./GroupFooter.js";
 import { SidebarCollapse } from "./SidebarCollapse.js";
 import { WorkspaceGroup } from "./WorkspaceGroup.js";
 import { getGlobalSessionPinsStore } from "./session-pins.js";
-import { getSessionSeenStore, isUnread } from "./session-seen.js";
+import { isUnread, useSeenReports } from "./session-seen.js";
 import type { SessionExportFormat } from "./SessionMenu.js";
 import { SessionList } from "./SessionList.js";
 import { SidebarUpdate } from "./SidebarUpdate.js";
@@ -70,6 +69,8 @@ export interface SidebarProps {
   readonly activity: ReadonlyMap<string, SessionActivity>;
   /** Epoch ms the open chat's latest reply ended, from its own runs. */
   readonly activeTurnEndedAt?: number;
+  /** The open chat's reply that ended at `endedAt` was seen here. */
+  readonly onSessionSeen: (sessionId: string, endedAt: string) => Promise<void>;
   readonly disabled: boolean;
   readonly onCollapse: () => void;
   /** `null` starts a draft in No workspace. */
@@ -148,35 +149,13 @@ export function Sidebar(props: SidebarProps): ReactElement {
     ),
     () => pinsStore.getSnapshot(),
   );
-  const seenStore = useMemo(
-    () => getSessionSeenStore(props.serverUrl),
-    [props.serverUrl],
-  );
-  const seen = useSyncExternalStore(
-    useCallback(
-      (listener: () => void) => seenStore.subscribe(listener),
-      [seenStore],
-    ),
-    () => seenStore.getSnapshot(),
-  );
   const { catalog } = props;
-  const visible = useSyncExternalStore(subscribeVisibility, pageVisible);
-  // The open chat's replies are seen as they arrive, but only on a visible
-  // page: a background tab must not clear the dot in the others (02 F4).
-  const listedTurnEnd = catalog.sessions.find(
-    (session) => session.id === props.activeSessionId,
-  )?.lastTurnEndedAt;
-  const { activeSessionId, activeTurnEndedAt } = props;
-  useEffect(() => {
-    if (!activeSessionId || !visible) return;
-    const listed =
-      listedTurnEnd === undefined ? Number.NaN : Date.parse(listedTurnEnd);
-    const at = Math.max(
-      Number.isFinite(listed) ? listed : 0,
-      activeTurnEndedAt ?? 0,
-    );
-    if (at > 0) seenStore.markSeen(activeSessionId, at);
-  }, [seenStore, activeSessionId, visible, listedTurnEnd, activeTurnEndedAt]);
+  const reported = useSeenReports({
+    sessions: catalog.sessions,
+    activeSessionId: props.activeSessionId,
+    activeTurnEndedAt: props.activeTurnEndedAt,
+    report: props.onSessionSeen,
+  });
   // The open chat's live state wins. Other chats' running state comes from the
   // list, and wins over an unseen reply.
   const activity = useMemo((): ReadonlyMap<string, SessionActivity> => {
@@ -185,11 +164,11 @@ export function Sidebar(props: SidebarProps): ReactElement {
       if (merged.has(session.id) || session.id === props.activeSessionId)
         continue;
       if (session.running) merged.set(session.id, "running");
-      else if (isUnread(session, seen, props.activeSessionId))
+      else if (isUnread(session, reported, props.activeSessionId))
         merged.set(session.id, "unread");
     }
     return merged;
-  }, [props.activity, catalog.sessions, seen, props.activeSessionId]);
+  }, [props.activity, catalog.sessions, reported, props.activeSessionId]);
   const [collapsed, setCollapsed] = useState(readCollapsedGroups);
   const [extra, setExtra] = useState<
     Readonly<Partial<Record<SidebarGroupKey, number>>>
@@ -581,15 +560,4 @@ function SidebarSection(props: {
       </SidebarCollapse>
     </section>
   );
-}
-
-function subscribeVisibility(listener: () => void): () => void {
-  document.addEventListener("visibilitychange", listener);
-  return () => {
-    document.removeEventListener("visibilitychange", listener);
-  };
-}
-
-function pageVisible(): boolean {
-  return document.visibilityState === "visible";
 }

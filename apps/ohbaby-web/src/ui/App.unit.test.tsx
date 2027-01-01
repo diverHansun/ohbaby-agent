@@ -5627,6 +5627,7 @@ function createFakeRuntime(input: {
       },
       listArchivedSessions: () => Promise.resolve({ sessions: [] }),
       unarchiveSession: () => Promise.resolve(),
+      markSessionSeen: () => Promise.resolve(),
       deleteSession: () => Promise.resolve(),
       deleteActiveSession,
       archiveImpact: () => Promise.resolve(0),

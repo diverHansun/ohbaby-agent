@@ -521,6 +521,13 @@ export function createMockRuntime(name: string): OhbabyWebRuntime {
         ...(next < archived.length ? { nextCursor: String(next) } : {}),
       };
     },
+    markSessionSeen: (id): Promise<void> => {
+      // The sidebar clears the dot itself; a later read of the list agrees.
+      sessions = sessions.map(({ unread, ...row }) =>
+        unread && row.id !== id ? { ...row, unread } : row,
+      );
+      return Promise.resolve();
+    },
     unarchiveSession: async (id): Promise<void> => {
       await new Promise((resolve) => setTimeout(resolve, delayMs));
       const row = sessions.find((entry) => entry.id === id);

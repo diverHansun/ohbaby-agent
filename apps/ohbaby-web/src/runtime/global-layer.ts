@@ -250,6 +250,11 @@ export class GlobalLayer {
     }
   }
 
+  /** No refresh: the sidebar already treats the reply as seen. */
+  markSessionSeen(sessionId: string, endedAt: string): Promise<void> {
+    return this.sessions.markSessionSeen(sessionId, endedAt);
+  }
+
   async deleteSession(sessionId: string): Promise<void> {
     await this.sessions.deleteSession(sessionId);
   }

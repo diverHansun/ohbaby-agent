@@ -12,7 +12,6 @@ import type {
   SessionActivity,
   SidebarSessionItem,
 } from "../../store/sidebar-groups.js";
-import { globalSessionSeenKey } from "./session-seen.js";
 import { Sidebar, type SidebarProps } from "./Sidebar.js";
 
 (
@@ -26,6 +25,7 @@ const select = vi.fn<(session: SidebarSessionItem) => void>();
 const archive = vi.fn<(session: SidebarSessionItem) => Promise<boolean>>();
 const deleteActive = vi.fn<SidebarProps["deletion"]["deleteActiveSession"]>();
 const archiveImpact = vi.fn<SidebarProps["deletion"]["archiveImpact"]>();
+const sessionSeen = vi.fn<SidebarProps["onSessionSeen"]>();
 const deletion = { deleteActiveSession: deleteActive, archiveImpact };
 const rename = vi.fn<(session: SidebarSessionItem, title: string) => void>();
 const exportSession = vi.fn();
@@ -106,6 +106,7 @@ function render(overrides: Partial<SidebarProps> = {}): void {
         onRetry={() => undefined}
         onOpenSettings={() => undefined}
         onLoadMore={loadMore}
+        onSessionSeen={sessionSeen}
         {...overrides}
       />,
     );
@@ -155,6 +156,7 @@ beforeEach(() => {
   archive.mockReset().mockResolvedValue(true);
   deleteActive.mockReset().mockResolvedValue(undefined);
   archiveImpact.mockReset().mockResolvedValue(0);
+  sessionSeen.mockReset().mockResolvedValue(undefined);
   rename.mockReset();
   exportSession.mockReset();
   newChat.mockReset();
@@ -614,10 +616,6 @@ it("marks running and awaiting rows left of the title and shows no time", () => 
 
 it("keeps the running mark on a chat after switching to another one", () => {
   serverUrl = "http://running.test";
-  window.localStorage.setItem(
-    globalSessionSeenKey(serverUrl),
-    JSON.stringify({ since: 0, seen: {} }),
-  );
   const labels = (id: string): (string | null)[] =>
     Array.from(
       container.querySelectorAll(`[data-session-id="${id}"] .ohb-session-lead`),
@@ -629,6 +627,7 @@ it("keeps the running mark on a chat after switching to another one", () => {
           ...entry,
           running: true as const,
           lastTurnEndedAt: "2026-09-05T00:00:00.000Z",
+          unread: true as const,
         }
       : entry,
   );
@@ -642,22 +641,23 @@ it("keeps the running mark on a chat after switching to another one", () => {
 });
 
 it("shows a blue dot for a reply not yet seen, never on the open chat", () => {
-  serverUrl = "http://unread.test";
-  window.localStorage.setItem(
-    globalSessionSeenKey(serverUrl),
-    JSON.stringify({ since: 0, seen: {} }),
-  );
+  const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  onTestFinished(() => {
+    hasFocus.mockRestore();
+  });
   const ended = "2026-09-05T00:00:00.000Z";
   const sessions = entries.map((entry) => ({
     ...entry,
     lastTurnEndedAt: ended,
+    unread: true as const,
   }));
   const leads = (id: string): Element[] =>
     Array.from(
       container.querySelectorAll(`[data-session-id="${id}"] .ohb-session-lead`),
     );
+  const rows = catalog(sessions);
   render({
-    catalog: catalog(sessions),
+    catalog: rows,
     activeSessionId: "B",
     activity: new Map<string, SessionActivity>([["C", "awaiting"]]),
   });
@@ -668,17 +668,11 @@ it("shows a blue dot for a reply not yet seen, never on the open chat", () => {
     expect(lead.getAttribute("aria-label")).toBe("New reply");
     expect(lead.querySelector(".ohb-session-unread")).not.toBeNull();
   }
-  // The open chat records its reply as seen; approval wins over unread.
+  // The open chat reports its reply as seen; approval wins over unread.
   expect(leads("B")).toHaveLength(0);
   for (const lead of leads("C"))
     expect(lead.getAttribute("aria-label")).toBe("Waiting for approval");
-  const stored = (): Record<string, number> =>
-    (
-      JSON.parse(
-        window.localStorage.getItem(globalSessionSeenKey(serverUrl)) ?? "",
-      ) as { seen: Record<string, number> }
-    ).seen;
-  expect(stored()).toEqual({ B: Date.parse(ended) });
+  expect(sessionSeen.mock.calls).toEqual([["B", ended]]);
   // An unread chat can still be archived.
   click("Actions for Chat A");
   expect(button("Archive").disabled).toBe(false);
@@ -689,68 +683,24 @@ it("shows a blue dot for a reply not yet seen, never on the open chat", () => {
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
       );
   });
-  // Opening A clears its dot, and it stays clear after moving on.
-  render({ catalog: catalog(sessions), activeSessionId: "A" });
+  // Opening A clears its dot, and it stays clear after moving on, although
+  // the rows were read before the report.
+  render({ catalog: rows, activeSessionId: "A" });
   expect(leads("A")).toHaveLength(0);
-  render({ catalog: catalog(sessions), activeSessionId: "C" });
+  render({ catalog: rows, activeSessionId: "C" });
   expect(leads("A")).toHaveLength(0);
   expect(leads("B")).toHaveLength(0);
-  expect(stored()).toEqual({
-    A: Date.parse(ended),
-    B: Date.parse(ended),
-    C: Date.parse(ended),
-  });
+  expect(sessionSeen.mock.calls.map(([id]) => id)).toEqual(["B", "A", "C"]);
 });
 
-it("records the open chat's own reply time, only while the page is visible", () => {
-  serverUrl = "http://unread-visible.test";
-  window.localStorage.setItem(
-    globalSessionSeenKey(serverUrl),
-    JSON.stringify({ since: 0, seen: {} }),
-  );
-  const stored = (): Record<string, number> =>
-    (
-      JSON.parse(
-        window.localStorage.getItem(globalSessionSeenKey(serverUrl)) ?? "",
-      ) as { seen: Record<string, number> }
-    ).seen;
-  const listed = Date.parse("2026-09-05T00:00:00.000Z");
-  const sessions = entries.map((entry) => ({
-    ...entry,
-    lastTurnEndedAt: new Date(listed).toISOString(),
-  }));
-  let visibility: DocumentVisibilityState = "hidden";
-  const spy = vi
-    .spyOn(document, "visibilityState", "get")
-    .mockImplementation(() => visibility);
-  onTestFinished(() => {
-    spy.mockRestore();
-  });
-  // A background tab records nothing, so other tabs keep their dots.
-  render({
-    catalog: catalog(sessions),
-    activeSessionId: "B",
-    activeTurnEndedAt: listed + 5_000,
-  });
-  expect(stored()).toEqual({});
-  // Once shown, the later of the listed and the chat's own time is recorded,
-  // so a reply that ended before the list was re-read stays seen.
-  visibility = "visible";
-  act(() => {
-    document.dispatchEvent(new Event("visibilitychange"));
-  });
-  expect(stored()).toEqual({ B: listed + 5_000 });
-  // A later reply while the chat stays open is recorded too.
-  render({
-    catalog: catalog(sessions),
-    activeSessionId: "B",
-    activeTurnEndedAt: listed + 9_000,
-  });
-  expect(stored()).toEqual({ B: listed + 9_000 });
-  render({ catalog: catalog(sessions), activeSessionId: "C" });
-  expect(
-    container.querySelectorAll('[data-session-id="B"] .ohb-session-unread'),
-  ).toHaveLength(0);
+it("clears the dot once another client has seen the reply", () => {
+  const row = { ...entries[0], lastTurnEndedAt: "2026-09-05T00:00:00.000Z" };
+  const dots = (): number =>
+    container.querySelectorAll(".ohb-session-unread").length;
+  render({ catalog: catalog([{ ...row, unread: true }]) });
+  expect(dots()).toBeGreaterThan(0);
+  render({ catalog: catalog([row]) });
+  expect(dots()).toBe(0);
 });
 
 it("keeps Archive and Delete unavailable while a chat runs or awaits approval", () => {

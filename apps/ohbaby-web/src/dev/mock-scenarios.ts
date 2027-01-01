@@ -760,7 +760,13 @@ function typicalSessions(): readonly UiGlobalSession[] {
   ["Port the session tree", "Search snippet styling", "Pinned layout"].forEach(
     (title, index) => {
       rows.push(
-        globalRow(`pi_${String(index)}`, title, 45 + index * 400, piWorkspace),
+        globalRow(
+          `pi_${String(index)}`,
+          title,
+          45 + index * 400,
+          piWorkspace,
+          index === 0 ? { unread: true } : {},
+        ),
       );
     },
   );
@@ -782,7 +788,13 @@ function typicalSessions(): readonly UiGlobalSession[] {
     "Weekend plan",
   ].forEach((title, index) => {
     rows.push(
-      globalRow(`loose_${String(index)}`, title, 5 + index * 700, null),
+      globalRow(
+        `loose_${String(index)}`,
+        title,
+        5 + index * 700,
+        null,
+        index === 0 ? { unread: true } : {},
+      ),
     );
   });
   return byRecency(rows);
