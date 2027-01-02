@@ -134,6 +134,7 @@ export type CompactionRung = "none" | "summary" | "force";
 export function decideCompactionRung(input: {
   readonly usage: ContextUsage;
   readonly capacityPressure?: boolean;
+  readonly compactWindow?: number;
   readonly force: boolean;
   readonly thresholds?: CompactionThresholds;
 }): CompactionRung {
@@ -143,7 +144,7 @@ export function decideCompactionRung(input: {
   const thresholds = input.thresholds ?? DEFAULT_COMPACTION_THRESHOLDS;
   if (
     input.capacityPressure === true ||
-    needsSummaryCompaction(input.usage, thresholds)
+    needsSummaryCompaction(input.usage, thresholds, input.compactWindow)
   ) {
     return "summary";
   }
@@ -153,10 +154,10 @@ export function decideCompactionRung(input: {
 export function needsSummaryCompaction(
   usage: ContextUsage,
   thresholds: CompactionThresholds,
+  compactWindow = usage.contextLimit,
 ): boolean {
-  // Auto summary follows the same full-window occupancy shown in the UI.
   const occupancy =
-    usage.contextLimit <= 0 ? 1 : usage.currentTokens / usage.contextLimit;
+    compactWindow <= 0 ? 1 : usage.currentTokens / compactWindow;
   return occupancy >= thresholds.summary;
 }
 

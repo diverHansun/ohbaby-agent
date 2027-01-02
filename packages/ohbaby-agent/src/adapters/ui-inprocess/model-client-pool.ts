@@ -34,6 +34,7 @@ type ConfiguredSubagentClient =
   | {
       readonly status: "configured";
       readonly entryId: string;
+      readonly autoCompactWindowTokens?: number;
       readonly client: LLMClientInstance;
       readonly reasoning?: ReasoningConfig;
     };
@@ -192,12 +193,18 @@ export function createModelClientPool(options: {
           document,
           entry.id,
         );
-        return { status: "configured", setting, config } as const;
+        return {
+          status: "configured",
+          setting,
+          config,
+          autoCompactWindowTokens: entry.autoCompactWindowTokens,
+        } as const;
       });
       if (snapshot?.status !== "configured") return snapshot;
       return {
         status: "configured",
         ...snapshot.setting,
+        autoCompactWindowTokens: snapshot.autoCompactWindowTokens,
         client: await clientFor(projectDirectory, snapshot.config),
       };
     },

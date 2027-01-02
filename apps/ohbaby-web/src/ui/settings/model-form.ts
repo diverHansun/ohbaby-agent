@@ -1,4 +1,4 @@
-import { t } from "../../i18n/index.js";
+import { getLocale, t } from "../../i18n/index.js";
 import type {
   UiReasoningConfig,
   UiSettingsFieldError,
@@ -18,7 +18,7 @@ export const PROTOCOLS: readonly { value: ModelProtocol; label: string }[] = [
 ];
 
 /**
- * Field values as typed; numbers stay text until submit (06 §2.2). The two
+ * Field values as typed; numbers stay text until submit (06 §2.2). The
  * token fields hold only the user's overrides: empty means automatic.
  */
 export interface ModelForm {
@@ -31,6 +31,9 @@ export interface ModelForm {
   readonly secret: SecretChange;
   readonly apiKeyEnv: string;
   readonly contextWindowTokens: string;
+  readonly autoCompactWindowTokens: string;
+  /** Custom is chosen or being typed: empty is then an error, not Auto. */
+  readonly autoCompactCustom: boolean;
   readonly maxOutputTokens: string;
   readonly promptCache: PromptCacheChoice;
 }
@@ -47,6 +50,8 @@ export const EMPTY_MODEL_FORM: ModelForm = {
   secret: "keep",
   apiKeyEnv: "",
   contextWindowTokens: "",
+  autoCompactWindowTokens: "",
+  autoCompactCustom: false,
   maxOutputTokens: "",
   promptCache: "",
 };
@@ -61,6 +66,8 @@ export function modelFormFrom(entry: UiSettingsModel): ModelForm {
     secret: "keep",
     apiKeyEnv: entry.apiKeyEnv ?? "",
     contextWindowTokens: override(entry.contextWindowTokens),
+    autoCompactWindowTokens: override(entry.autoCompactWindowTokens),
+    autoCompactCustom: false,
     maxOutputTokens: override(entry.maxOutputTokens),
     promptCache: entry.promptCache ?? "",
   };
@@ -79,6 +86,7 @@ export const UNCLEARABLE = [
 /** Token overrides: empty means automatic, otherwise a positive integer. */
 export const TOKEN_FIELDS = [
   "contextWindowTokens",
+  "autoCompactWindowTokens",
   "maxOutputTokens",
 ] as const satisfies readonly (keyof ModelForm)[];
 
@@ -95,13 +103,46 @@ function tokenError(value: string): string | undefined {
     : t("settings.validation.large");
 }
 
+/** Fixed auto compact windows, offered below a known context window. */
+const AUTO_COMPACT_PRESETS = [300_000, 600_000] as const;
+/** Mirrors the server's summary threshold; used for the preview only. */
+const AUTO_COMPACT_PERCENT = 90;
+
+/** The presets smaller than the context window; none while it is unknown. */
+export function autoCompactPresets(
+  contextWindowTokens: number | undefined,
+): readonly number[] {
+  return AUTO_COMPACT_PRESETS.filter(
+    (preset) => preset < (contextWindowTokens ?? 0),
+  );
+}
+
+/** The select value: a preset's number, `auto` or `custom`. */
+export function autoCompactChoice(
+  form: Pick<ModelForm, "autoCompactWindowTokens" | "autoCompactCustom">,
+  presets: readonly number[],
+): string {
+  const value = form.autoCompactWindowTokens.trim();
+  if (form.autoCompactCustom) return "custom";
+  if (value === "") return "auto";
+  return presets.some((preset) => String(preset) === value) ? value : "custom";
+}
+
+/** The first whole token count that reaches the auto compact threshold. */
+export function autoCompactTrigger(windowTokens: number): number {
+  return Math.ceil((windowTokens * AUTO_COMPACT_PERCENT) / 100);
+}
+
 /**
  * Format checks only; the server validates the rest (D19). Returns the
- * errors that block Save, keyed by field.
+ * errors that block Save, keyed by field. A changed auto compact window must
+ * be below `contextWindowTokens` when that is known; a saved one may exceed
+ * it, since detection can shrink the window later.
  */
 export function validateModelForm(
   form: ModelForm,
   saved: ModelForm | null,
+  contextWindowTokens?: number,
 ): FieldErrors {
   const errors: FieldErrors = {};
   if (form.provider.trim() === "")
@@ -123,6 +164,17 @@ export function validateModelForm(
     const error = tokenError(form[field]);
     if (error) errors[field] = error;
   }
+  const autoCompact = form.autoCompactWindowTokens.trim();
+  if (form.autoCompactCustom && autoCompact === "")
+    errors.autoCompactWindowTokens = t("settings.validation.required");
+  else if (
+    contextWindowTokens !== undefined &&
+    autoCompact !== (saved?.autoCompactWindowTokens ?? "") &&
+    Number(autoCompact) >= contextWindowTokens
+  )
+    errors.autoCompactWindowTokens ??= t("settings.validation.autoCompact", {
+      amount: contextWindowTokens.toLocaleString(getLocale()),
+    });
   if (
     form.apiKeyEnv.trim() !== "" &&
     !/^[A-Za-z_][A-Za-z0-9_]*$/u.test(form.apiKeyEnv.trim())
@@ -156,6 +208,7 @@ export function modelCreateRequest(form: ModelForm): UiSettingsModelCreate {
   const label = text(form.label);
   const apiKeyEnv = text(form.apiKeyEnv);
   const contextWindowTokens = count(form.contextWindowTokens);
+  const autoCompactWindowTokens = count(form.autoCompactWindowTokens);
   const maxOutputTokens = count(form.maxOutputTokens);
   return {
     provider: form.provider.trim(),
@@ -169,6 +222,9 @@ export function modelCreateRequest(form: ModelForm): UiSettingsModelCreate {
     ...(apiKey ? { apiKey } : {}),
     ...(apiKeyEnv === undefined ? {} : { apiKeyEnv }),
     ...(contextWindowTokens === undefined ? {} : { contextWindowTokens }),
+    ...(autoCompactWindowTokens === undefined
+      ? {}
+      : { autoCompactWindowTokens }),
     ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
     ...(form.promptCache === "" ? {} : { promptCache: form.promptCache }),
   };
@@ -224,8 +280,10 @@ export function modelFormSavable(
   form: ModelForm,
   saved: ModelForm | null,
   needsSetup: boolean,
+  contextWindowTokens?: number,
 ): boolean {
-  if (Object.keys(validateModelForm(form, saved)).length > 0) return false;
+  const errors = validateModelForm(form, saved, contextWindowTokens);
+  if (Object.keys(errors).length > 0) return false;
   if (saved === null) return true;
   return (
     needsSetup ||
@@ -242,6 +300,7 @@ const FIELD_NAMES: ReadonlySet<string> = new Set<ModelField>([
   "apiKey",
   "apiKeyEnv",
   "contextWindowTokens",
+  "autoCompactWindowTokens",
   "maxOutputTokens",
   "promptCache",
 ]);

@@ -1514,6 +1514,11 @@ function bindModel(
     let req = initial;
     const { contextLimit: window, safetyMarginTokens: margin = 0 } =
       req.usageBefore;
+    // Only the automatic trigger and quote refill use the soft window.
+    const compactWindow = Math.min(
+      window,
+      runModel.autoCompactWindowTokens ?? window,
+    );
     const ordinaryOutput =
       req.request.settings?.maxTokens ??
       req.usageBefore.reservedOutputTokens ??
@@ -1627,6 +1632,7 @@ function bindModel(
           force: false,
           capacityPressure,
           thresholds: compactionThresholds,
+          compactWindow,
           usage: req.usageBefore,
         });
     if (!req.force && automatic === "none") {
@@ -1763,7 +1769,7 @@ function bindModel(
       summaryCapacity.currentTokens - req.usageBefore.currentTokens;
     const trigger = Math.min(
       budget.ordinaryInputBudget,
-      window * compactionThresholds.summary,
+      compactWindow * compactionThresholds.summary,
       window -
         margin -
         budget.summaryOutput -

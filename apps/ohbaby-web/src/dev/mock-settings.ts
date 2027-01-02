@@ -373,7 +373,7 @@ function notFound(): Error {
 
 type NumericPatch = Pick<
   UiSettingsModelPatch,
-  "contextWindowTokens" | "maxOutputTokens"
+  "contextWindowTokens" | "autoCompactWindowTokens" | "maxOutputTokens"
 >;
 
 /** A Patch number sets an override; `null` removes it (back to automatic). */
@@ -382,7 +382,11 @@ function applyOverrides(
   patch: NumericPatch,
 ): UiSettingsModel {
   let next = model;
-  for (const field of ["contextWindowTokens", "maxOutputTokens"] as const) {
+  for (const field of [
+    "contextWindowTokens",
+    "autoCompactWindowTokens",
+    "maxOutputTokens",
+  ] as const) {
     const value = patch[field];
     if (value === undefined) continue;
     const { [field]: _removed, ...rest } = next;
@@ -568,6 +572,7 @@ export function createMockSettingsApi(
           apiKeyEnv,
           reasoning: reasoningDefault,
           contextWindowTokens,
+          autoCompactWindowTokens,
           maxOutputTokens,
           ...fields
         } = patch;
@@ -594,7 +599,11 @@ export function createMockSettingsApi(
             ? { ...current, reasoning }
             : current;
         const merged: UiSettingsModel = {
-          ...applyOverrides(base, { contextWindowTokens, maxOutputTokens }),
+          ...applyOverrides(base, {
+            contextWindowTokens,
+            autoCompactWindowTokens,
+            maxOutputTokens,
+          }),
           ...fields,
           ...(reasoningDefault === undefined
             ? {}

@@ -37,6 +37,7 @@ export interface ModelEntry extends Omit<
 > {
   id: string;
   provider: string;
+  autoCompactWindowTokens?: number;
   contextWindowTokens?: number;
   detectedContextWindowTokens?: number;
   detectedMaxOutputTokens?: number;
@@ -201,6 +202,7 @@ export function projectModelEntry(
   entry: ModelEntry,
 ): ModelJsonModelProfile & { maxOutputTokens: number } {
   const {
+    autoCompactWindowTokens: _compactWindow,
     apiKeyEnv: _key,
     promptCache: _cache,
     needsConfiguration: _needs,
@@ -503,6 +505,12 @@ function validateEntry(entry: ModelEntry): void {
     typeof entry.needsConfiguration !== "boolean"
   )
     throw new ConfigError("Invalid configuration marker", "INVALID_FIELD");
+  if (
+    entry.autoCompactWindowTokens !== undefined &&
+    (!Number.isSafeInteger(entry.autoCompactWindowTokens) ||
+      entry.autoCompactWindowTokens <= 0)
+  )
+    throw new ConfigError("Invalid auto compact window", "INVALID_MAX_TOKENS");
   for (const value of [
     entry.contextWindowTokens,
     entry.maxOutputTokens,

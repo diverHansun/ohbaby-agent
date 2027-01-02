@@ -40,6 +40,10 @@ export function createOpenApiDocument(
   const string = { type: "string" };
   const strings = { type: "array", items: string };
   const positiveInteger = { type: "integer", minimum: 1 };
+  const autoCompactWindowTokens = {
+    ...positiveInteger,
+    maximum: Number.MAX_SAFE_INTEGER,
+  };
   const nullableOverride = {
     type: ["integer", "null"],
     minimum: 1,
@@ -104,6 +108,7 @@ export function createOpenApiDocument(
     label: string,
     apiKeyEnv: keyEnv,
     apiKey,
+    autoCompactWindowTokens,
     contextWindowTokens: positiveInteger,
     maxOutputTokens: positiveInteger,
     reasoning: ref("ReasoningConfig"),
@@ -166,6 +171,10 @@ export function createOpenApiDocument(
       additionalProperties: false,
       properties: {
         ...modelFields,
+        autoCompactWindowTokens: {
+          ...nullableOverride,
+          maximum: Number.MAX_SAFE_INTEGER,
+        },
         contextWindowTokens: nullableOverride,
         maxOutputTokens: nullableOverride,
         reasoning: { anyOf: [ref("ReasoningConfig"), { type: "null" }] },
@@ -258,6 +267,7 @@ export function createOpenApiDocument(
         interfaceProvider: modelFields.interfaceProvider,
         promptCache: modelFields.promptCache,
         conversationUpdates: modelFields.conversationUpdates,
+        autoCompactWindowTokens,
         apiKeyEnv: string,
         apiKeyConfigured: { type: "boolean" },
         configurationComplete: { type: "boolean" },

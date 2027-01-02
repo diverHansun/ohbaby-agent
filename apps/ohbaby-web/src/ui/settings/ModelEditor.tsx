@@ -14,6 +14,7 @@ import type { SettingsLayer } from "../../runtime/settings-layer.js";
 import { ConfirmDialog } from "../shared/ConfirmDialog.js";
 import { IconButton } from "../shared/IconButton.js";
 import { Spinner } from "../shared/Spinner.js";
+import { AutoCompactField } from "./AutoCompactField.js";
 import { FieldRow, fieldErrorId, MoreOptions } from "./FieldRow.js";
 import {
   EMPTY_MODEL_FORM,
@@ -43,6 +44,7 @@ import { errorText } from "./useSettingsResource.js";
 const MORE_OPTIONS_FIELDS = [
   "apiKeyEnv",
   "contextWindowTokens",
+  "autoCompactWindowTokens",
   "maxOutputTokens",
   "promptCache",
 ] as const;
@@ -119,11 +121,11 @@ const REASONING_NOTICE = {
 
 /**
  * The add and edit sub-page of Models (03 §4.7). Common fields are listed;
- * Key variable, Context window, Max output and Prompt cache sit under More
- * options. Only changed fields are sent. The server makes the first complete
+ * Key variable, Context window, Auto compact window, Max output and Prompt
+ * cache sit under More options. Only changed fields are sent. The server makes the first complete
  * entry the default when there is none (session-model 02 P16). Editing a
  * complete entry also shows its Thinking switch and Reasoning Effort levels,
- * with Detect again and the level its chats start from (D13). The two token fields hold the
+ * with Detect again and the level its chats start from (D13). The token fields hold the
  * user's overrides only. Detection is shown as a placeholder.
  */
 export function ModelEditor(props: {
@@ -153,12 +155,13 @@ export function ModelEditor(props: {
     form.interfaceProvider === (entry.interfaceProvider ?? "")
       ? entry
       : undefined;
-  // What an empty Max output falls back to: the context typed here, else what
-  // was detected for this route, else the default.
-  const effectiveContextWindowTokens =
+  // The context typed here, else what was detected for this route.
+  const knownContextWindowTokens =
     tokenOverride(form.contextWindowTokens) ??
-    contextEvidence?.detectedContextWindowTokens ??
-    DEFAULT_CONTEXT_WINDOW_TOKENS;
+    contextEvidence?.detectedContextWindowTokens;
+  // What an empty Max output and Auto compact window fall back to.
+  const effectiveContextWindowTokens =
+    knownContextWindowTokens ?? DEFAULT_CONTEXT_WINDOW_TOKENS;
   const [touched, setTouched] = useState<ReadonlySet<ModelField>>(new Set());
   const [serverErrors, setServerErrors] = useState<FieldErrors>({});
   const [moreOpen, setMoreOpen] = useState(
@@ -191,11 +194,15 @@ export function ModelEditor(props: {
   const probeRun = useRef(0);
   const needsSetup = entry?.configurationComplete === false;
   const busy = saving || deleting;
-  const localErrors = validateModelForm(form, baseline);
+  const localErrors = validateModelForm(
+    form,
+    baseline,
+    knownContextWindowTokens,
+  );
   const savable =
     !busy &&
     !invalidReasoningDraft &&
-    (modelFormSavable(form, baseline, needsSetup) ||
+    (modelFormSavable(form, baseline, needsSetup, knownContextWindowTokens) ||
       (reasoningChanged && Object.keys(localErrors).length === 0));
   const providers = useMemo(
     () => [...new Set(props.models.models.map((model) => model.provider))],
@@ -290,7 +297,10 @@ export function ModelEditor(props: {
   };
 
   const input = (
-    field: Exclude<ModelField, "apiKey" | "interfaceProvider" | "promptCache">,
+    field: Exclude<
+      ModelField,
+      "apiKey" | "interfaceProvider" | "promptCache" | "autoCompactCustom"
+    >,
     options: {
       readonly type?: string;
       readonly list?: string;
@@ -525,6 +535,18 @@ export function ModelEditor(props: {
                 </p>
               ) : null}
             </FieldRow>
+            <AutoCompactField
+              id={id("autoCompactWindowTokens")}
+              form={form}
+              knownContextWindowTokens={knownContextWindowTokens}
+              valid={localErrors.autoCompactWindowTokens === undefined}
+              error={errorFor("autoCompactWindowTokens")}
+              onChange={(value, custom) => {
+                set("autoCompactWindowTokens", value);
+                set("autoCompactCustom", custom);
+                touch("autoCompactWindowTokens");
+              }}
+            />
             <FieldRow
               id={id("maxOutputTokens")}
               label={t("settings.model.maxOutput")}

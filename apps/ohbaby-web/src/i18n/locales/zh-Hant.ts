@@ -937,6 +937,15 @@ export const zhHant = {
   "settings.memory": "記憶",
   "settings.model.again": "重新偵測",
   "settings.model.alwaysOn": "一律開啟",
+  "settings.model.autoCompact": "自動壓縮視窗",
+  "settings.model.autoCompactCapped": "上下文視窗較小，目前以 {amount} 生效。",
+  "settings.model.autoCompactCustom": "自訂",
+  "settings.model.autoCompactFallback":
+    "上下文視窗大小未知，暫以預設值 {amount} 計算。",
+  "settings.model.autoCompactInput": "自訂自動壓縮視窗（Token）",
+  "settings.model.autoCompactSmall": "視窗過小可能導致頻繁壓縮。",
+  "settings.model.autoCompactTrigger":
+    "達到 {amount} Token 時自動壓縮，空間不足時會提前壓縮。",
   "settings.model.budget":
     "最大輸出量（{output}）超過上下文視窗（{context}）。請降低最大輸出量或修正上下文視窗大小。",
   "settings.model.cache": "Prompt 快取",
@@ -1064,6 +1073,8 @@ export const zhHant = {
   "settings.title": "設定",
   "settings.untitled": "未命名的工作階段",
   "settings.upToDate": "已是最新版本。",
+  "settings.validation.autoCompact":
+    "必須小於 {amount}。如需使用完整的上下文視窗，請選擇「自動」。",
   "settings.validation.clear": "請按 API 金鑰旁的「清除」將其移除。",
   "settings.validation.credentials": "請替換完整 URL，隱藏的憑證無法重複使用。",
   "settings.validation.large": "數值過大",

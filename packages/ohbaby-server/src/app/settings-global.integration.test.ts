@@ -1285,7 +1285,7 @@ it("finishes an otherwise complete legacy entry without requiring a key", async 
   expect((await request("models/active", "POST", { id })).status).toBe(200);
 });
 
-it.each(["contextWindowTokens", "maxOutputTokens"])(
+it.each(["contextWindowTokens", "maxOutputTokens", "autoCompactWindowTokens"])(
   "rejects null %s on Create but accepts it as an explicit Patch clear",
   async (field) => {
     const profile = {
@@ -1308,6 +1308,7 @@ it.each(["contextWindowTokens", "maxOutputTokens"])(
     const created = await request("models/profiles", "POST", {
       ...profile,
       contextWindowTokens: 48000,
+      autoCompactWindowTokens: 30000,
       maxOutputTokens: 4096,
     });
     expect(created.status).toBe(200);
@@ -1324,6 +1325,7 @@ it.each(["contextWindowTokens", "maxOutputTokens"])(
       (await omitted.json()) as import("ohbaby-sdk").UiSettingsModelsResponse;
     expect(unchanged.models.find((model) => model.id === id)).toMatchObject({
       contextWindowTokens: 48000,
+      autoCompactWindowTokens: 30000,
       maxOutputTokens: 4096,
     });
     const cleared = await request(`models/profiles/${id}`, "PATCH", {
@@ -1336,17 +1338,22 @@ it.each(["contextWindowTokens", "maxOutputTokens"])(
     const model = required(current.models.find((entry) => entry.id === id));
     expect(model).not.toHaveProperty(field);
     expect(model).toMatchObject(
-      field === "contextWindowTokens"
+      field === "autoCompactWindowTokens"
         ? {
-            effectiveContextWindowTokens: 1000000,
-            maxOutputTokens: 4096,
+            effectiveContextWindowTokens: 48000,
             effectiveMaxOutputTokens: 4096,
           }
-        : {
-            contextWindowTokens: 48000,
-            effectiveContextWindowTokens: 48000,
-            effectiveMaxOutputTokens: 12000,
-          },
+        : field === "contextWindowTokens"
+          ? {
+              effectiveContextWindowTokens: 1000000,
+              maxOutputTokens: 4096,
+              effectiveMaxOutputTokens: 4096,
+            }
+          : {
+              contextWindowTokens: 48000,
+              effectiveContextWindowTokens: 48000,
+              effectiveMaxOutputTokens: 12000,
+            },
     );
   },
 );

@@ -16,6 +16,8 @@ import {
   type SilentModelMetadataRefreshOptions,
 } from "../config/llm/metadata-refresh.js";
 import { deleteModelEntry } from "../config/llm/writer.js";
+import { createModelClientPool } from "./ui-inprocess/model-client-pool.js";
+import { createSubagentModelResolver } from "./ui-inprocess/subagent-model.js";
 import { createInProcessUiBackendClient } from "./ui-inprocess.js";
 
 type Client = ReturnType<typeof createInProcessUiBackendClient>;
@@ -233,6 +235,27 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   await rm(directory, { recursive: true, force: true });
+});
+
+it("loads a separate child compact window with the selected model snapshot", async () => {
+  const models = [
+    entry("default", { autoCompactWindowTokens: 600_000 }),
+    entry("child", { autoCompactWindowTokens: 300_000 }),
+  ];
+  await writeModels({ entryId: "child" }, models);
+  const pool = createModelClientPool({});
+  const resolve = createSubagentModelResolver(
+    (project) => pool.resolveSubagent(project),
+    directory,
+    vi.fn(),
+  );
+  const child = await resolve();
+  expect(child?.runModel.autoCompactWindowTokens).toBe(300_000);
+  expect(
+    JSON.stringify(child?.runModel.client.config.modelProfiles),
+  ).not.toContain("autoCompactWindowTokens");
+  await writeModels(undefined, models);
+  expect(await resolve()).toBeUndefined();
 });
 
 it("routes every child role with its explicit effort without changing the parent", async () => {

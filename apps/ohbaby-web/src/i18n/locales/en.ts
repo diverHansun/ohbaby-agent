@@ -991,6 +991,17 @@ export const en = {
   "settings.memory": "Memory",
   "settings.model.again": "Detect again",
   "settings.model.alwaysOn": "Always on",
+  "settings.model.autoCompact": "Auto compact window",
+  "settings.model.autoCompactCapped":
+    "{amount} applies because the context window is smaller.",
+  "settings.model.autoCompactCustom": "Custom",
+  "settings.model.autoCompactFallback":
+    "Context window unknown. Using the default of {amount}.",
+  "settings.model.autoCompactInput": "Custom auto compact window in tokens",
+  "settings.model.autoCompactSmall":
+    "A small window may cause frequent compaction.",
+  "settings.model.autoCompactTrigger":
+    "Compacts at {amount} tokens, or earlier if space runs low.",
   "settings.model.budget":
     "Max output ({output}) doesn't fit the context window ({context}). Lower Max output or correct Context window.",
   "settings.model.cache": "Prompt cache",
@@ -1126,6 +1137,8 @@ export const en = {
   "settings.title": "Settings",
   "settings.untitled": "Untitled session",
   "settings.upToDate": "You're up to date.",
+  "settings.validation.autoCompact":
+    "Must be less than {amount}. To use the full context window, choose Auto.",
   "settings.validation.clear": "Use Clear on the API key to remove it.",
   "settings.validation.credentials":
     "Replace the entire URL; hidden credentials cannot be reused.",

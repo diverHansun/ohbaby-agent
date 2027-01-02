@@ -28,6 +28,7 @@ import type {
   CompactResult,
   ContextLLMClient,
   PreparedModelRequest,
+  PreparedStep,
 } from "../../../../packages/ohbaby-agent/src/core/context/types.js";
 
 const input = {
@@ -191,6 +192,79 @@ async function addUser(
   await f.messages.appendPart(info.id, { type: "text", text });
   return info.id;
 }
+
+describe("per-model auto compact window", () => {
+  function prepareWithWindow(
+    f: Awaited<ReturnType<typeof fixture>>,
+    autoCompactWindowTokens?: number,
+  ): () => Promise<PreparedStep> {
+    const manager = createUnboundManager({
+      bus: f.bus,
+      messageManager: f.messages,
+      systemPromptProvider: { build: () => Promise.resolve("SYSTEM") },
+    });
+    const runModel = {
+      entryId: "test",
+      autoCompactWindowTokens,
+      summaryClient: { generateSummary: f.generate },
+      tokenCounter: {
+        ...createHeuristicTokenCounter({ defaultLimit: 1_000_000 }),
+        estimateTokens: (text: string): number => text.length,
+      },
+    };
+    return () => manager.prepareStep({ ...input, force: false, runModel });
+  }
+
+  it.each([
+    [300_000, 270_000],
+    [600_000, 540_000],
+    [123_457, 111_112],
+    [2_000_000, 900_000],
+    [undefined, 900_000],
+  ] as const)(
+    "triggers at the first whole token for %s without shrinking the model budget",
+    async (autoCompactWindowTokens, trigger) => {
+      const f = await fixture(1_000_000, []);
+      const step = prepareWithWindow(f, autoCompactWindowTokens);
+      await f.append("x");
+      await f.append("recent".repeat(4000));
+      const part = (await f.history())[0].parts[0];
+      const overhead = (await step()).usage.currentTokens - 1;
+      await f.messages.updatePart(part.id, {
+        text: "x".repeat(trigger - overhead - 1),
+      });
+      const below = await step();
+      expect(below.usage).toMatchObject({
+        currentTokens: trigger - 1,
+        contextLimit: 1_000_000,
+        inputBudgetTokens: 1_000_000 - 4096 - 1024,
+      });
+      expect(f.generate).not.toHaveBeenCalled();
+      await f.messages.updatePart(part.id, {
+        text: "x".repeat(trigger - overhead),
+      });
+      const crossed = await step();
+      expect(crossed.compaction?.status).toBe("compacted");
+      expect(f.generate).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("keeps the latest group but omits user quotes when the soft window is already full", async () => {
+    const f = await fixture(1_000_000, []);
+    await addUser(f, "old instructions");
+    await f.append("discard".repeat(5000));
+    await f.append("latest".repeat(5000));
+    const step = prepareWithWindow(f, 32_000);
+    const result = await step();
+    expect(result.compaction?.status).toBe("compacted");
+    expect(result.usage.currentTokens).toBeGreaterThan(28_800);
+    expect(JSON.stringify(result.request.messages)).not.toContain(
+      "old instructions",
+    );
+    await step();
+    expect(f.generate).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("compaction user quotes", () => {
   it.each(entries)(

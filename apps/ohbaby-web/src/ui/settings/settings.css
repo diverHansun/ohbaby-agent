@@ -465,6 +465,34 @@
   border-color: var(--danger-border);
 }
 
+/* Custom: the number covers the select's text and leaves its arrow free, so
+   both read as one field. The select draws the border and focus ring. */
+.ohb-auto-compact {
+  display: flex;
+  max-width: 400px;
+  position: relative;
+}
+
+.ohb-auto-compact .ohb-settings-input {
+  border: 0;
+  height: calc(100% - 2px);
+  left: 1px;
+  min-height: 0;
+  padding-right: 0;
+  position: absolute;
+  top: 1px;
+  width: calc(100% - 33px);
+}
+
+.ohb-auto-compact .ohb-settings-input:focus-visible {
+  outline: none;
+}
+
+.ohb-auto-compact .ohb-settings-input:focus-visible + .ohb-settings-select {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
 .ohb-field-error {
   align-items: center;
   color: var(--danger-ink);
@@ -688,6 +716,7 @@
 
   .ohb-settings-input,
   .ohb-settings-select,
+  .ohb-auto-compact,
   .ohb-secret-field {
     font-size: 16px;
     min-height: 44px;
