@@ -126,7 +126,7 @@ function call(win, fn, ...args) {
 }
 
 async function inspect(win, sessionId) {
-  const state = await call(
+  const { messages, page, ...state } = await call(
     win,
     async (r, id) => {
       const search = await r.searchSessions({ query: "Renamed shared" });
@@ -153,21 +153,27 @@ async function inspect(win, sessionId) {
       const resources = r.settings.cache.getSnapshot().resources;
       return {
         found: search.results.some((row) => row.session.id === id),
-        exportOk:
-          json.content.includes("OHBABY_REPLY_TWO") &&
-          messages.length === 4 &&
-          JSON.stringify(exported.messages) === JSON.stringify(messages),
+        messages,
+        page: exported.messages,
         ready: keys.every((key) => resources.get(key)?.status === "ready"),
         history: resources.get("history")?.data?.enabled,
       };
     },
     sessionId,
   );
+  // Only the HTML reader groups replies by turn.
+  assert.equal(messages.length, 4);
+  assert.match(JSON.stringify(messages[3]), /OHBABY_REPLY_TWO/);
+  assert.deepEqual(
+    page.map(({ segment }) => segment),
+    [undefined, 1, undefined, 2],
+  );
+  assert.deepEqual(
+    page.map(({ segment, ...message }) => message),
+    messages,
+  );
   assert.ok(
-    state.found &&
-      state.exportOk &&
-      state.ready &&
-      typeof state.history === "boolean",
+    state.found && state.ready && typeof state.history === "boolean",
     JSON.stringify(state),
   );
   return state;
