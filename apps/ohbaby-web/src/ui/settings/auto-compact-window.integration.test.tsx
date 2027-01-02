@@ -251,6 +251,36 @@ it("stays on Custom while a preset's number is typed or edited", async () => {
   expect(button("Save").disabled).toBe(false);
 });
 
+it("focuses and selects the number only when Custom is chosen", async () => {
+  await open(model(1_000_000, 450_000));
+  expect(customInput()).not.toBeNull();
+  expect(document.activeElement).not.toBe(customInput());
+  const menu = select();
+  await choose("300000");
+  expect(customInput()).toBeNull();
+  await choose("custom");
+  // The same select stays in place, so its menu and focus are not reset.
+  expect(select()).toBe(menu);
+  expect(options()).toEqual(["Auto", "300K", "600K", "Custom"]);
+  const control = customInput();
+  expect(document.activeElement).toBe(control);
+  expect(control?.selectionStart).toBe(0);
+  expect(control?.selectionEnd).toBe("300000".length);
+  // Typing must not select the text again.
+  await type(control, "3000001");
+  expect(customInput()).toBe(control);
+  expect(control?.selectionStart).toBe(control?.selectionEnd);
+});
+
+it("does not take focus when a narrower window turns a preset into Custom", async () => {
+  await open(model(1_000_000, 600_000));
+  const context = labelled("Context window");
+  context?.focus();
+  await type(context, "400000");
+  expect(select().value).toBe("custom");
+  expect(document.activeElement).toBe(context);
+});
+
 it("keeps Custom open when a saved custom number is emptied", async () => {
   const editor = await open(model(1_000_000, 450_000));
   await type(customInput(), "");
